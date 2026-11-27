@@ -4760,6 +4760,28 @@ class _CustomApps extends CustomAppsStrings {
   @override
   String get formStepDetails => 'Program details';
   @override
+  String get formInfoSource =>
+      'From the developer site: every download to the drive checks for a new '
+      'version and, if there is one, downloads it.\n'
+      'A file on this computer: for a program that is not on GitHub. To '
+      'update it, choose a new file when editing the program.';
+  @override
+  String get formInfoGithubFile =>
+      'Paste the program address on the developer site, or a direct link to '
+      'the installer file. With a direct link, the file is chosen '
+      'automatically.\n'
+      'The choice is saved, and each new version downloads its matching '
+      'file.';
+  @override
+  String get formInfoLocalFile =>
+      'An EXE or MSI installer, or a ZIP archive. The file is kept on the '
+      'drive, so it is available even on a computer without internet.';
+  @override
+  String get formInfoDetails =>
+      'Only the name is required. The tool detects the installation folder '
+      'and the executable file name by itself after the first install, so '
+      'you can leave them empty.';
+  @override
   String get sourceGithubOption =>
       'From the developer site — GitHub (recommended)';
   @override

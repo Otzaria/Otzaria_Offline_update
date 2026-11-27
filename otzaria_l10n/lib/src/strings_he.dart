@@ -4493,6 +4493,25 @@ class _CustomApps extends CustomAppsStrings {
   @override
   String get formStepDetails => 'פרטי התוכנה';
   @override
+  String get formInfoSource =>
+      'מאתר המפתחים: בכל הורדה לכונן נבדק אם יצאה גרסה חדשה, ואם כן היא '
+      'יורדת.\n'
+      'קובץ שיש במחשב הזה: לתוכנה שאינה ב-GitHub. כדי לעדכן אותה, בוחרים '
+      'קובץ חדש בעריכת התוכנה.';
+  @override
+  String get formInfoGithubFile =>
+      'אפשר להדביק את כתובת התוכנה באתר המפתחים, או קישור ישיר לקובץ '
+      'ההתקנה. עם קישור ישיר, הקובץ נבחר אוטומטית.\n'
+      'הבחירה נשמרת, ובכל גרסה חדשה יורד הקובץ המקביל לה.';
+  @override
+  String get formInfoLocalFile =>
+      'קובץ התקנה מסוג EXE או MSI, או ארכיון ZIP. הקובץ נשמר בכונן, ולכן '
+      'הוא זמין גם במחשב בלי אינטרנט.';
+  @override
+  String get formInfoDetails =>
+      'רק השם חובה. את תיקיית ההתקנה ואת שם קובץ ההרצה הכלי מזהה לבד אחרי '
+      'ההתקנה הראשונה, ולכן אפשר להשאיר אותם ריקים.';
+  @override
   String get sourceGithubOption => 'מאתר המפתחים — GitHub (מומלץ)';
   @override
   String get sourceGithubOptionHint => 'התוכנה תתעדכן לבד בכל הורדה לכונן.';

@@ -217,4 +217,58 @@ void main() {
     }
     expect(GithubSource.fromJson({'owner': 'o', 'repo': 'r.js'}).repo, 'r.js');
   });
+
+  group('קישור ישיר לקובץ ב-release (#341)', () {
+    test('קישור לתגית ולגרסה האחרונה מחזיר את שם הקובץ', () {
+      expect(
+        GithubSource.linkedAssetName(
+          'https://github.com/KleiKodesh/KleiKodeshProject/releases/download/v9.0.1/KleiKodeshSetup-v9.0.1-x64.exe',
+        ),
+        'KleiKodeshSetup-v9.0.1-x64.exe',
+      );
+      expect(
+        GithubSource.linkedAssetName(
+          'github.com/o/r/releases/latest/download/My%20App.msi?x=1',
+        ),
+        'My App.msi',
+      );
+    });
+
+    test('קישור לריפו או לדף release אינו קישור לקובץ', () {
+      for (final raw in [
+        'https://github.com/o/r',
+        'https://github.com/o/r/releases',
+        'https://github.com/o/r/releases/tag/v1',
+        'https://example.com/o/r/releases/download/v1/a.exe',
+        'https://github.com/o/r/releases/download/v1/a.exe/extra',
+        'https://github.com/o/r/releases/download/v1/%FF',
+        'https://github.com/o/r/releases/download/v1/%',
+      ]) {
+        expect(GithubSource.linkedAssetName(raw), isNull, reason: raw);
+      }
+      expect(
+        GithubSource.parseUrl(
+          'https://github.com/o/r/releases/download/v1/a.exe',
+        ),
+        (owner: 'o', repo: 'r'),
+      );
+    });
+
+    test('הקובץ המקושר נמצא גם בגרסה חדשה יותר, ובלי לבלבל x64 ו-x86', () {
+      const names = [
+        'KitveiHakodeshPortable-v10.0.0.zip',
+        'KleiKodeshSetup-v10.0.0-x64.exe',
+        'KleiKodeshSetup-v10.0.0-x86.exe',
+      ];
+      expect(
+        GithubAssetPattern.linkedIn(names, 'KleiKodeshSetup-v9.0.1-x64.exe'),
+        'KleiKodeshSetup-v10.0.0-x64.exe',
+      );
+      expect(
+        GithubAssetPattern.linkedIn(names, 'kleikodeshsetup-v10.0.0-x86.exe'),
+        'KleiKodeshSetup-v10.0.0-x86.exe',
+      );
+      expect(GithubAssetPattern.linkedIn(names, 'Other-1.0.exe'), isNull);
+    });
+  });
 }
