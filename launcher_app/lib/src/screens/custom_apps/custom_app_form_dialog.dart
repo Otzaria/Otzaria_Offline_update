@@ -89,7 +89,6 @@ class _CustomAppFormDialogState extends State<CustomAppFormDialog> {
 
   /// רק ה-fetch האחרון מעדכן את הטופס; תשובה של קישור קודם נזרקת.
   int _fetchRun = 0;
-  String? _autoFetchedUrl;
   Timer? _autoFetchTimer;
 
   bool get _isEditing => widget.existing != null;
@@ -199,20 +198,14 @@ class _CustomAppFormDialogState extends State<CustomAppFormDialog> {
       _selectedAsset = null;
     });
 
-    Future<GithubRelease?> latest(String pattern) =>
-        widget.controller.github.fetchLatest(
-          GithubSource(
-            owner: parsed.owner,
-            repo: parsed.repo,
-            assetPattern: pattern,
-          ),
-        );
+    final source = GithubSource(
+      owner: parsed.owner,
+      repo: parsed.repo,
+      assetPattern:
+          linked == null ? '' : GithubAssetPattern.fromAssetName(linked),
+    );
     try {
-      // ה-release החדש ביותר שיש בו את הקובץ המקושר, כמו ההורדה הבאה.
-      // `fetchLatest` כבר נופל לאחרון כשאין בו כזה.
-      final release = await latest(
-        linked == null ? '' : GithubAssetPattern.fromAssetName(linked),
-      );
+      final release = await widget.controller.github.fetchLatest(source);
       if (stale()) return;
       setState(() {
         _release = release;
@@ -220,11 +213,18 @@ class _CustomAppFormDialogState extends State<CustomAppFormDialog> {
         // שם ברירת מחדל מהריפו, רק כשהמשתמש עוד לא כתב אחד משלו.
         if (_name.text.isEmpty) _name.text = parsed.repo;
       });
-      final assets = release?.assets ?? const <GithubAsset>[];
-      if (linked != null) {
+      if (linked != null && release != null) {
+        final assets = release.assets;
         final name =
             GithubAssetPattern.linkedIn(assets.map((a) => a.name), linked);
-        final asset = assets.where((a) => a.name == name).firstOrNull;
+        // מיגרציה ידועה מותרת כשאין התאמה לתבנית, לא כשיש כמה.
+        final noPatternMatch = !assets.any(
+          (a) => GithubAssetPattern.matches(source.assetPattern, a.name),
+        );
+        final asset = assets.where((a) => a.name == name).firstOrNull ??
+            (noPatternMatch
+                ? GithubAppClient.selectSourceAsset(release, source)
+                : null);
         if (asset != null) _selectAsset(asset);
       }
     } catch (e) {
@@ -242,10 +242,8 @@ class _CustomAppFormDialogState extends State<CustomAppFormDialog> {
     setState(() {});
     _autoFetchTimer?.cancel();
     if (GithubSource.linkedAssetName(text) == null) return;
-    if (text == _autoFetchedUrl) return;
     _autoFetchTimer = Timer(const Duration(milliseconds: 400), () {
       if (!mounted || _githubUrl.text != text) return;
-      _autoFetchedUrl = text;
       unawaited(_fetchAssets());
     });
   }
