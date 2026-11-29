@@ -16,6 +16,7 @@ export 'focus_ring.dart';
 export 'form_check_row.dart';
 export 'icon_tile.dart';
 export 'info_rows.dart';
+export 'info_tip.dart';
 export 'library_changes_view.dart';
 export 'news_card.dart';
 export 'notice_banner.dart';

@@ -11,6 +11,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:launcher_app/src/controllers/custom_apps_controller.dart';
 import 'package:launcher_app/src/screens/custom_apps/custom_app_detail_view.dart';
 import 'package:launcher_app/src/screens/custom_apps/custom_app_form_fields.dart';
@@ -564,6 +566,31 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('הסברי הטופס מוסתרים מאחורי אייקון מידע בריחוף (#341)',
+        (tester) async {
+      await openForm(tester);
+      final t = AppL10n.strings.customApps;
+      String tipOf(String label) => tester
+          .widget<InfoTip>(find.descendant(
+            of: find.ancestor(
+              of: find.text(label),
+              matching: find.byType(SectionLabel),
+            ),
+            matching: find.byType(InfoTip),
+          ))
+          .message;
+
+      expect(tipOf(t.formStepSource), t.formInfoSource);
+      expect(tipOf(t.formStepGithubFile), t.formInfoGithubFile);
+      expect(tipOf(t.formStepDetails), t.formInfoDetails);
+      // ההסבר עצמו אינו טקסט קבוע במסך.
+      expect(find.text(t.formInfoGithubFile), findsNothing);
+
+      await tester.tap(find.text(t.sourceFileOption));
+      await tester.pumpAndSettle();
+      expect(tipOf(t.formStepLocalFile), t.formInfoLocalFile);
+    });
+
     testWidgets('הטופס שואל אם הקובץ הוא התוכנה עצמה', (tester) async {
       await openForm(tester);
 
@@ -597,6 +624,271 @@ void main() {
       await tester.pumpAndSettle();
       expect(section().selectedAsset, installer);
       expect(section().error, isNull);
+    });
+
+    Future<void> openGithubForm(
+      WidgetTester tester,
+      Future<http.Response> Function(http.Request) respond,
+    ) async {
+      final root = p.join(tempDir.path, 'mirror');
+      controller.dispose();
+      controller = CustomAppsController(
+        mirrorRootDir: root,
+        manager: CustomAppsManager(
+          resolveMirrorDir: () async => root,
+          readVersion: (_) => null,
+          githubClient: GithubAppClient(httpClient: MockClient(respond)),
+        ),
+      );
+      await openForm(tester);
+    }
+
+    http.Response releaseResponse(List<String> names) => http.Response(
+          jsonEncode([
+            {
+              'tag_name': 'v10.0.0',
+              'assets': [
+                for (final name in names)
+                  {
+                    'name': name,
+                    'browser_download_url': 'https://example.test/$name',
+                    'size': 1,
+                  },
+              ],
+            },
+          ]),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+
+    CustomAppGithubSection githubSection(WidgetTester tester) =>
+        tester.widget(find.byType(CustomAppGithubSection));
+
+    void pasteGithubUrl(WidgetTester tester, String url) {
+      final section = githubSection(tester);
+      section.urlController.text = url;
+      section.onUrlChanged(url);
+    }
+
+    Future<void> finishGithubFetch(WidgetTester tester) async {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('#341 regression: קישור קודם נבחר שוב אחרי הבאה ידנית',
+        (tester) async {
+      final requests = <Uri>[];
+      await openGithubForm(tester, (request) async {
+        requests.add(request.url);
+        return releaseResponse([
+          request.url.path.contains('/a/') ? 'AppA-1.0.exe' : 'AppB-1.0.exe',
+        ]);
+      });
+      const first = 'https://github.com/o/a/releases/download/v1/AppA-1.0.exe';
+      pasteGithubUrl(tester, first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await finishGithubFetch(tester);
+      expect(githubSection(tester).selectedAsset?.name, 'AppA-1.0.exe');
+
+      pasteGithubUrl(tester, 'https://github.com/o/b');
+      githubSection(tester).onFetch();
+      await finishGithubFetch(tester);
+      expect(githubSection(tester).release?.assets.single.name, 'AppB-1.0.exe');
+      expect(githubSection(tester).selectedAsset, isNull);
+      expect(requests, hasLength(2));
+
+      pasteGithubUrl(tester, first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await finishGithubFetch(tester);
+      expect(requests, hasLength(3));
+      expect(githubSection(tester).selectedAsset?.name, 'AppA-1.0.exe');
+    });
+
+    testWidgets('#341 regression: הקלדה מושהית ותשובות ישנות ברצף A B A',
+        (tester) async {
+      final responses = <Completer<http.Response>>[];
+      await openGithubForm(tester, (_) {
+        final response = Completer<http.Response>();
+        responses.add(response);
+        return response.future;
+      });
+      const first = 'https://github.com/o/a/releases/download/v1/AppA-1.0.exe';
+      pasteGithubUrl(tester, first.substring(0, first.length - 2));
+      await tester.pump(const Duration(milliseconds: 200));
+      pasteGithubUrl(tester, first.substring(0, first.length - 1));
+      await tester.pump(const Duration(milliseconds: 200));
+      pasteGithubUrl(tester, first);
+      await tester.pump(const Duration(milliseconds: 399));
+      expect(responses, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(responses, hasLength(1));
+      pasteGithubUrl(
+          tester, 'https://github.com/o/b/releases/download/v1/AppB-1.0.exe');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(responses, hasLength(2));
+      pasteGithubUrl(tester, first);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(responses, hasLength(3));
+
+      responses[2].complete(releaseResponse(['AppA-3.0.exe']));
+      await finishGithubFetch(tester);
+      expect(githubSection(tester).selectedAsset?.name, 'AppA-3.0.exe');
+      responses[1].complete(releaseResponse(['AppB-2.0.exe']));
+      responses[0].complete(releaseResponse(['AppA-1.0.exe']));
+      await finishGithubFetch(tester);
+      expect(githubSection(tester).selectedAsset?.name, 'AppA-3.0.exe');
+      expect(githubSection(tester).isFetching, isFalse);
+    });
+
+    for (final scenario in [
+      (
+        label: 'מיגרציית כלי קודש משתמשת בבחירת ההורדה',
+        linked: 'KleiKodeshSetup-v9.0.1-x64.exe',
+        names: ['KleiKodeshSetup-v10.0.0.exe'],
+        expected: 'KleiKodeshSetup-v10.0.0.exe',
+      ),
+      (
+        label: 'התאמה עמומה נשארת לבחירה ידנית',
+        linked: 'KleiKodeshSetup-v9.0.1-x64.exe',
+        names: [
+          'KleiKodeshSetup-v10.0.0-x64.exe',
+          'KleiKodeshSetup-v10.0.1-x64.exe'
+        ],
+        expected: null,
+      ),
+      (
+        label: 'מיגרציית כלי קודש אינה בוחרת x64 עבור x86',
+        linked: 'KleiKodeshSetup-v9.0.1-x86.exe',
+        names: ['KleiKodeshSetup-v10.0.0.exe'],
+        expected: null,
+      ),
+    ]) {
+      testWidgets('#341 regression: ${scenario.label}', (tester) async {
+        await openGithubForm(
+            tester, (_) async => releaseResponse(scenario.names));
+        pasteGithubUrl(
+            tester,
+            'https://github.com/KleiKodesh/'
+            'KleiKodeshProject/releases/download/v9.0.1/${scenario.linked}');
+        await tester.pump(const Duration(milliseconds: 400));
+        await finishGithubFetch(tester);
+        expect(githubSection(tester).selectedAsset?.name, scenario.expected);
+      });
+    }
+
+    testWidgets('קישור ישיר לקובץ ב-GitHub מביא את ה-release ובוחר אותו (#341)',
+        (tester) async {
+      final root = p.join(tempDir.path, 'mirror');
+      controller.dispose();
+      controller = CustomAppsController(
+        mirrorRootDir: root,
+        manager: CustomAppsManager(
+          resolveMirrorDir: () async => root,
+          readVersion: (_) => null,
+          githubClient: GithubAppClient(
+            httpClient: MockClient((request) async => http.Response(
+                  jsonEncode([
+                    {
+                      'tag_name': 'v10.0.0',
+                      'assets': [
+                        for (final arch in ['x64', 'x86'])
+                          {
+                            'name': 'KleiKodeshSetup-v10.0.0-$arch.exe',
+                            'browser_download_url':
+                                'https://example.test/$arch',
+                            'size': 1,
+                          },
+                      ],
+                    },
+                  ]),
+                  200,
+                  headers: {'content-type': 'application/json'},
+                )),
+          ),
+        ),
+      );
+      await openForm(tester);
+      CustomAppGithubSection section() => tester.widget<CustomAppGithubSection>(
+            find.byType(CustomAppGithubSection),
+          );
+
+      section().urlController.text = 'https://github.com/KleiKodesh/'
+          'KleiKodeshProject/releases/download/v9.0.1/'
+          'KleiKodeshSetup-v9.0.1-x64.exe';
+      section().onUrlChanged(section().urlController.text);
+      // ההבאה מחכה להפסקה בהקלדה.
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(section().selectedAsset?.name, 'KleiKodeshSetup-v10.0.0-x64.exe');
+      expect(section().error, isNull);
+    });
+
+    testWidgets('קישור שני בזמן הבאה — התשובה של הראשון נזרקת (#341)',
+        (tester) async {
+      final root = p.join(tempDir.path, 'mirror');
+      controller.dispose();
+      controller = CustomAppsController(
+        mirrorRootDir: root,
+        manager: CustomAppsManager(
+          resolveMirrorDir: () async => root,
+          readVersion: (_) => null,
+          githubClient: GithubAppClient(
+            httpClient: MockClient((request) async {
+              final slow = request.url.path.contains('/a/');
+              if (slow) await Future<void>.delayed(const Duration(seconds: 1));
+              final name = slow ? 'AppA-1.0.exe' : 'AppB-2.0.exe';
+              return http.Response(
+                jsonEncode([
+                  {
+                    'tag_name': 'v1',
+                    'assets': [
+                      {
+                        'name': name,
+                        'browser_download_url': 'https://example.test/$name',
+                        'size': 1,
+                      },
+                    ],
+                  },
+                ]),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }),
+          ),
+        ),
+      );
+      await openForm(tester);
+      CustomAppGithubSection section() => tester.widget<CustomAppGithubSection>(
+            find.byType(CustomAppGithubSection),
+          );
+      Future<void> paste(String url) async {
+        section().urlController.text = url;
+        section().onUrlChanged(url);
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await paste('https://github.com/o/a/releases/download/v1/AppA-1.0.exe');
+      await paste('https://github.com/o/b/releases/download/v1/AppB-2.0.exe');
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      // התשובה האיטית של הקישור הראשון מגיעה אחרונה.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(section().selectedAsset?.name, 'AppB-2.0.exe');
+      expect(section().release?.assets.single.name, 'AppB-2.0.exe');
+      expect(section().isFetching, isFalse);
     });
 
     testWidgets('קובץ מקומי שאינו נתמך נדחה, ובחירת EXE אחריו מנקה את השגיאה',

@@ -2404,6 +2404,10 @@ abstract class CustomAppsStrings {
   String get formStepGithubFile;
   String get formStepLocalFile;
   String get formStepDetails;
+  String get formInfoSource;
+  String get formInfoGithubFile;
+  String get formInfoLocalFile;
+  String get formInfoDetails;
   String get sourceGithubOption;
   String get sourceGithubOptionHint;
   String get sourceFileOption;

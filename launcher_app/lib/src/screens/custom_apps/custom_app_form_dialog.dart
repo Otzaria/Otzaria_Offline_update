@@ -87,6 +87,10 @@ class _CustomAppFormDialogState extends State<CustomAppFormDialog> {
   bool _isFetching = false;
   bool _isSaving = false;
 
+  /// רק ה-fetch האחרון מעדכן את הטופס; תשובה של קישור קודם נזרקת.
+  int _fetchRun = 0;
+  Timer? _autoFetchTimer;
+
   bool get _isEditing => widget.existing != null;
 
   String? _savedId;
@@ -114,6 +118,7 @@ class _CustomAppFormDialogState extends State<CustomAppFormDialog> {
 
   @override
   void dispose() {
+    _autoFetchTimer?.cancel();
     for (final field in [
       _name,
       _description,
@@ -168,11 +173,22 @@ class _CustomAppFormDialogState extends State<CustomAppFormDialog> {
   // ── מקור: גיטהאב ──────────────────────────────────────────────────────────
 
   Future<void> _fetchAssets() async {
+    _autoFetchTimer?.cancel();
     final t = context.strings.customApps;
-    final parsed = GithubSource.parseUrl(_githubUrl.text);
+    final requested = _githubUrl.text;
+    final parsed = GithubSource.parseUrl(requested);
     if (parsed == null) {
       setState(() => _githubError = t.githubUrlInvalid);
       return;
+    }
+    final linked = GithubSource.linkedAssetName(requested);
+    final run = ++_fetchRun;
+    bool stale() {
+      if (!mounted || run != _fetchRun) return true;
+      if (_githubUrl.text == requested) return false;
+      // השדה השתנה בלי fetch חדש — רק מכבים את סימון ההבאה.
+      setState(() => _isFetching = false);
+      return true;
     }
 
     setState(() {
@@ -182,28 +198,54 @@ class _CustomAppFormDialogState extends State<CustomAppFormDialog> {
       _selectedAsset = null;
     });
 
+    final source = GithubSource(
+      owner: parsed.owner,
+      repo: parsed.repo,
+      assetPattern:
+          linked == null ? '' : GithubAssetPattern.fromAssetName(linked),
+    );
     try {
-      final release = await widget.controller.github.fetchLatest(
-        GithubSource(
-          owner: parsed.owner,
-          repo: parsed.repo,
-          assetPattern: '',
-        ),
-      );
-      if (!mounted) return;
+      final release = await widget.controller.github.fetchLatest(source);
+      if (stale()) return;
       setState(() {
         _release = release;
         _isFetching = false;
         // שם ברירת מחדל מהריפו, רק כשהמשתמש עוד לא כתב אחד משלו.
         if (_name.text.isEmpty) _name.text = parsed.repo;
       });
+      if (linked != null && release != null) {
+        final assets = release.assets;
+        final name =
+            GithubAssetPattern.linkedIn(assets.map((a) => a.name), linked);
+        // מיגרציה ידועה מותרת כשאין התאמה לתבנית, לא כשיש כמה.
+        final noPatternMatch = !assets.any(
+          (a) => GithubAssetPattern.matches(source.assetPattern, a.name),
+        );
+        final asset = assets.where((a) => a.name == name).firstOrNull ??
+            (noPatternMatch
+                ? GithubAppClient.selectSourceAsset(release, source)
+                : null);
+        if (asset != null) _selectAsset(asset);
+      }
     } catch (e) {
-      if (!mounted) return;
+      if (stale()) return;
       setState(() {
         _isFetching = false;
         _githubError = '$e';
       });
     }
+  }
+
+  /// קישור ישיר לקובץ שלם כבר מספיק — מביאים את ה-release בלי לחכות ללחיצה,
+  /// אחרי הפסקה קצרה כדי שהקלדה לא תשלח בקשה על כל תו.
+  void _onGithubUrlChanged(String text) {
+    setState(() {});
+    _autoFetchTimer?.cancel();
+    if (GithubSource.linkedAssetName(text) == null) return;
+    _autoFetchTimer = Timer(const Duration(milliseconds: 400), () {
+      if (!mounted || _githubUrl.text != text) return;
+      unawaited(_fetchAssets());
+    });
   }
 
   /// בחירת קובץ מתוך ה-release — ומיד גם זיהוי סוג ההתקנה משמו.
@@ -437,7 +479,11 @@ class _CustomAppFormDialogState extends State<CustomAppFormDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              SectionLabel(t.formStepSource, first: true),
+              SectionLabel(
+                t.formStepSource,
+                first: true,
+                trailing: InfoTip(t.formInfoSource),
+              ),
               OptionCard(
                 icon: FluentIcons.globe_24_regular,
                 title: t.sourceGithubOption,
@@ -455,11 +501,16 @@ class _CustomAppFormDialogState extends State<CustomAppFormDialog> {
                 onSelected: () =>
                     setState(() => _source = AppSourceKind.manual),
               ),
-              SectionLabel(github ? t.formStepGithubFile : t.formStepLocalFile),
+              SectionLabel(
+                github ? t.formStepGithubFile : t.formStepLocalFile,
+                trailing: InfoTip(
+                  github ? t.formInfoGithubFile : t.formInfoLocalFile,
+                ),
+              ),
               if (github)
                 CustomAppGithubSection(
                   urlController: _githubUrl,
-                  onUrlChanged: rebuild,
+                  onUrlChanged: _onGithubUrlChanged,
                   isFetching: _isFetching,
                   onFetch: _fetchAssets,
                   hasKeptAsset: _keptAssetPattern != null,
@@ -492,7 +543,10 @@ class _CustomAppFormDialogState extends State<CustomAppFormDialog> {
                   onChanged: (value) =>
                       setState(() => _interactiveInstall = value),
                 ),
-              SectionLabel(t.formStepDetails),
+              SectionLabel(
+                t.formStepDetails,
+                trailing: InfoTip(t.formInfoDetails),
+              ),
               FormTextField(
                 label: t.nameLabel,
                 controller: _name,
