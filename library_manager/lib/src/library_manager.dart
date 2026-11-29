@@ -453,20 +453,29 @@ class LibraryManager {
   /// יחד איתה למחשב הלא־מקוון בלי שום צעד העתקה נוסף.
   String get mirrorDir => p.join(dataDir, 'mirror', 'library');
 
-  /// מכתיב מחדש את תיאור ה-API של המראה (`otzaria-mirror-api.json`) לפי מה
-  /// שיושב עכשיו ב-[mirrorDir]. נקרא אחרי ייצוא ואחרי ביטול שהחזיר את המראה
-  /// לאחור. כונן נעול אינו נכתב, וכשל אינו זורק — ההורדה אינה תלויה בו.
+  /// מתאים את תיאור ה-API של המראה ל-[mirrorDir]. כשל מוחק את האינדקס
+  /// ונרשם ביומן בלבד — ההורדה אינה תלויה בו.
   Future<void> writeMirrorApiIndex() async {
     if (mirrorReadOnly) return;
     try {
-      final writer = MirrorApiIndexWriter(
-        mirrorRoot: p.join(dataDir, 'mirror'),
-      );
-      await writer.write([await writer.libraryRepository()]);
+      await _mirrorApiIndexWriter.writeLibrary();
     } catch (e) {
       _log?.call('mirror API index not written: $e');
     }
   }
+
+  // The exporter changes assets before releases.json, so the old index and
+  // its still-matching fingerprint must go before it starts.
+  Future<void> _invalidateMirrorApiIndex() async {
+    try {
+      await _mirrorApiIndexWriter.invalidate();
+    } on FileSystemException catch (e) {
+      _log?.call('mirror API index not removed: $e');
+    }
+  }
+
+  MirrorApiIndexWriter get _mirrorApiIndexWriter =>
+      MirrorApiIndexWriter(mirrorRoot: p.join(dataDir, 'mirror'), onLog: _log);
 
   /// `true` אם כבר בוצעה הורדה מוצלחת אחת לפחות. בודק ספציפית את
   /// `releases.json`, שנכתב רק בסוף הורדה מוצלחת — התיקייה עצמה נוצרת מיד
@@ -585,6 +594,7 @@ class LibraryManager {
         : null;
 
     Future<bool> runExport(int? from) async {
+      await _invalidateMirrorApiIndex();
       final exporter = LibraryMirrorExporter(
         supportedDbSchemaVersion: kSupportedDbSchemaVersion,
         client: _exportClient(

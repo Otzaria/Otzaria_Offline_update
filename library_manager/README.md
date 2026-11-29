@@ -463,6 +463,35 @@ otzaria://library/reindex
 `readable_schema_download_test.dart` ובבדיקות הסשן ומסכי המשימה בלאנצ'ר;
 הזרימה המשולבת עדיין לא נבדקה במסע אמיתי בין מחשבים באמצעות כונן נייד.
 
+### תיאור ה-API של המראה
+
+[`MirrorApiIndexWriter`](lib/src/services/mirror_api_index.dart) כותב בשורש
+המראה את `otzaria-mirror-api.json` ואת `api/Otzaria/SeforimLibrary/releases.json`:
+תיאור סטטי בצורת GitHub API, שאוצריא קוראת דרך
+`otzaria://library/update-from-mirror` ומעדכנת ממנו את הספרייה בקוד העדכון
+הרגיל שלה. הוא נגזר תמיד מ-`library/releases.json` ואינו מקור אמת.
+
+- **מה נכנס:** נכס שקובצו בכונן בגודל שנרשם. מניפסט JSON שגודלו לא נרשם (0,
+  כפי שהמייצא שומר מניפסטים) נכנס בגודלו בכונן, אם הוא קטן (עד 1MiB) ותקין.
+  לא נכנסים: סמני אפס-בייט, קבצים חסרים או קטועים, טיוטות, נתיב לא בטוח (אות
+  כונן, `..`, מוחלט או UNC, מקטע שמסתיים בנקודה או ברווח), ומניפסט patch שאחד
+  מקובציו הרשומים נשמט. שם או תג כפול — נכנס פעם אחת. כל השמטה נרשמת ביומן עם
+  הסיבה.
+- **סדר ו-`latest`:** releases מהגרסה החדשה לישנה, ו-`latest` הוא הגבוה שאינו
+  prerelease ויש בו נכס בכונן — לפי `OfflineLibraryUpdateDiscovery.releaseVersionOf`,
+  אותה מדיניות של המייצא והמתכנן של אוצריא, מחושבת על ה-release כפי שנכתב (בלי
+  מניפסטים שנשמטו).
+- **טריות:** `LibraryManager` מוחק את האינדקס לפני כל ייצוא (המייצא משנה נכסים
+  לפני `releases.json`); הכותב מוחק אותו ראשון, כותב אותו אחרון, ומוחק בכל
+  כשל. תחת `source.libraryReleases` נרשמים גודל ו-sha256 של
+  `library/releases.json`, ו-`MirrorApiIndexWriter.isCurrent` משווה אליהם —
+  הצד שמעביר את העדכון לאוצריא חייב לקרוא לו לפני כן.
+- **מתי:** `LibraryManager.writeMirrorApiIndex` רץ אחרי הייצוא, אחרי ביטול
+  שהחזיר את המראה (`CancelledDownloadRollback`) ובסוף הורדה שלא הריצה את
+  הספרייה. לא בכונן לקריאה בלבד; כשל נרשם ביומן ואינו מכשיל את ההורדה.
+- המטאטא ושורשי הביטול אינם נוגעים בקבצים האלה. מאגר נוסף הוא איבר נוסף ברשימה
+  שמועברת ל-`write`.
+
 ## מבנה
 
 - `services/library_db_locator.dart` — איתור נתיב ה-DB (custom → ההגדרה של

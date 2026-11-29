@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
@@ -39,27 +40,49 @@ class MirrorApiRelease {
   final List<MirrorApiAsset> assets;
 }
 
-/// מאגר GitHub שהמראה עונה במקומו. הוספת מאגר היא הוספת איבר לרשימה של
-/// [MirrorApiIndexWriter.write], בלי לשנות את הכותב.
+/// טביעה של הקובץ שממנו נגזר מאגר; נרשמת תחת `source.<key>` באינדקס.
+class MirrorApiSource {
+  const MirrorApiSource({
+    required this.key,
+    required this.size,
+    required this.sha256,
+  });
+
+  final String key;
+  final int size;
+  final String sha256;
+}
+
+/// מאגר GitHub שהמראה עונה במקומו. [releases] בסדר שייכתב.
 class MirrorApiRepository {
-  const MirrorApiRepository({required this.slug, required this.releases});
+  const MirrorApiRepository({
+    required this.slug,
+    required this.releases,
+    this.latest,
+    this.source,
+  });
 
   final String slug;
   final List<MirrorApiRelease> releases;
+  final String? latest;
+  final MirrorApiSource? source;
 }
 
 /// כותב את התיאור הסטטי, בצורת GitHub API, שאוצריא קוראת מהכונן
 /// (`otzaria://library/update-from-mirror`): `otzaria-mirror-api.json`
 /// ו-`api/<owner>/<repo>/releases.json` בשורש המראה.
 class MirrorApiIndexWriter {
-  const MirrorApiIndexWriter({required this.mirrorRoot});
+  const MirrorApiIndexWriter({required this.mirrorRoot, this.onLog});
 
   /// תיקיית `mirror/` — האב של `library/`.
   final String mirrorRoot;
+  final void Function(String message)? onLog;
 
   static const String indexFileName = 'otzaria-mirror-api.json';
   static const String libraryRepositorySlug = 'Otzaria/SeforimLibrary';
+  static const String librarySourceKey = 'libraryReleases';
   static const int formatVersion = 1;
+  static const int _maxUnsizedJsonBytes = 1024 * 1024;
 
   static final RegExp _slug = RegExp(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$');
   static final RegExp _sha256 = RegExp(r'^[0-9a-f]{64}$');
@@ -68,16 +91,65 @@ class MirrorApiIndexWriter {
 
   static String releasesPathOf(String slug) => 'api/$slug/releases.json';
 
-  /// כותב את הכול מחדש: `releases.json` של כל מאגר, ואחריהם האינדקס, בכתיבה
-  /// אטומית. מאגר בלי releases נמחק מהתיאור, ובלי אף מאגר נמחק גם האינדקס —
-  /// כך הוא אינו מצביע על מה שאינו על הכונן. שורש מראה שאינו קיים אינו נוצר.
+  static String _librarySourcePath(String mirrorRoot) => p.join(
+    mirrorRoot,
+    'library',
+    LocalMirrorLibraryReleaseClient.manifestFileName,
+  );
+
+  /// `true` רק אם האינדקס נגזר מ-`library/releases.json` שבכונן עכשיו.
+  /// [mirrorRoot] היא תיקיית `mirror/`. קורא קבצים בלבד ואינו זורק.
+  static Future<bool> isCurrent(String mirrorRoot) async {
+    try {
+      final index = jsonDecode(
+        await File(p.join(mirrorRoot, indexFileName)).readAsString(),
+      );
+      if (index case {
+        'formatVersion': MirrorApiIndexWriter.formatVersion,
+        'source': {
+          MirrorApiIndexWriter.librarySourceKey: {
+            'size': final int size,
+            'sha256': final String hash,
+          },
+        },
+      }) {
+        final bytes = await File(_librarySourcePath(mirrorRoot)).readAsBytes();
+        return bytes.length == size && sha256.convert(bytes).toString() == hash;
+      }
+      return false;
+    } on FileSystemException {
+      return false;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  /// מוחק את האינדקס, לפני כל שינוי בנכסי המראה.
+  Future<void> invalidate() async {
+    final index = File(_indexPath);
+    if (await index.exists()) await index.delete();
+  }
+
+  /// גוזר את מאגר הספרייה וכותב; בכל כשל האינדקס נמחק ואז נזרק.
+  Future<void> writeLibrary() async {
+    try {
+      await write([await libraryRepository()]);
+    } catch (_) {
+      await _deleteQuietly(File(_indexPath));
+      rethrow;
+    }
+  }
+
+  /// האינדקס נמחק ראשון ונכתב אחרון (אטומית), כדי שלא יתאר קבצים שנכתבו
+  /// חלקית. מאגר בלי releases נשמט; בלי אף מאגר אין אינדקס.
   Future<void> write(List<MirrorApiRepository> repositories) async {
     if (!await Directory(mirrorRoot).exists()) return;
-
+    await invalidate();
     final files = <String, Map<String, Object?>>{};
     final repoEntries = <String, Object?>{};
+    final sources = <String, Object?>{};
     for (final repo in repositories) {
-      if (!_slug.hasMatch(repo.slug)) {
+      if (!_slug.hasMatch(repo.slug) || repoEntries.containsKey(repo.slug)) {
         throw ArgumentError.value(repo.slug, 'slug');
       }
       final releasesFile = File(
@@ -90,27 +162,32 @@ class MirrorApiIndexWriter {
         await _deleteQuietly(releasesFile);
         continue;
       }
-      final json = <Map<String, Object?>>[];
-      for (final release in releases) {
-        json.add(_releaseJson(repo.slug, release, files));
-      }
+      final json = [
+        for (final release in releases) _releaseJson(repo.slug, release, files),
+      ];
       await releasesFile.parent.create(recursive: true);
       await writeStringAtomically(
         releasesFile.path,
         const JsonEncoder.withIndent('  ').convert(json),
       );
-      repoEntries[repo.slug] = {'releases': releasesPathOf(repo.slug)};
+      final latest = repo.latest;
+      repoEntries[repo.slug] = {
+        'releases': releasesPathOf(repo.slug),
+        if (latest != null && releases.any((r) => r.tag == latest))
+          'latest': latest,
+      };
+      if (repo.source case final source?) {
+        sources[source.key] = {'size': source.size, 'sha256': source.sha256};
+      }
     }
 
-    if (repoEntries.isEmpty) {
-      await _deleteQuietly(File(_indexPath));
-      return;
-    }
+    if (repoEntries.isEmpty) return;
     await writeStringAtomically(
       _indexPath,
       const JsonEncoder.withIndent('  ').convert({
         'formatVersion': formatVersion,
         'repositories': repoEntries,
+        if (sources.isNotEmpty) 'source': sources,
         'files': files,
       }),
     );
@@ -144,13 +221,14 @@ class MirrorApiIndexWriter {
         'browser_download_url': url,
       });
     }
+    final date = release.publishedAt;
     return {
       'tag_name': release.tag,
       'name': release.tag,
       'draft': false,
       'prerelease': release.prerelease,
-      'created_at': release.publishedAt,
-      'published_at': release.publishedAt,
+      if (date != null) 'created_at': date,
+      if (date != null) 'published_at': date,
       'assets': assets,
     };
   }
@@ -162,71 +240,119 @@ class MirrorApiIndexWriter {
     return 'application/octet-stream';
   }
 
-  /// המאגר של הספרייה, מתוך `library/releases.json` שהייצוא כתב. נכס נכנס רק
-  /// אם הקובץ שלו על הכונן בגודל שנרשם: סמן ריק של מסד מלא בסכמה לא מוכרת,
-  /// קובץ שנגזם וקובץ קטוע אינם מוצעים לאף מחשב. מניפסט patch שאחד מקובציו
-  /// רשום אך אינו שלם נשמט גם הוא; קובץ שהמראה לא רשמה כלל (סכמה לא מוכרת)
-  /// אינו פוסל אותו, כי מניפסט כזה נשמר בכוונה. אין `releases.json` — מאגר ריק;
-  /// פגום — נזרק, והתיאור הקיים נשאר.
+  /// המאגר של הספרייה מתוך `library/releases.json`: רק נכסים שקובצם שלם
+  /// בכונן, מהגרסה החדשה לישנה. פגום — נזרק.
   Future<MirrorApiRepository> libraryRepository() async {
-    final libraryDir = p.join(mirrorRoot, 'library');
-    final manifest = File(
-      p.join(libraryDir, LocalMirrorLibraryReleaseClient.manifestFileName),
-    );
+    final manifest = File(_librarySourcePath(mirrorRoot));
     if (!await manifest.exists()) {
       return const MirrorApiRepository(
         slug: libraryRepositorySlug,
         releases: [],
       );
     }
-    final decoded = jsonDecode(await manifest.readAsString());
+    final bytes = await manifest.readAsBytes();
+    final decoded = jsonDecode(utf8.decode(bytes));
     if (decoded is! Map<String, dynamic> || decoded['releases'] is! List) {
       throw FormatException('unexpected shape of ${manifest.path}');
     }
-    final releases = <MirrorApiRelease>[];
+    final tags = <String>{};
+    final kept = <(MirrorApiRelease, int)>[];
     for (final raw
         in (decoded['releases'] as List).whereType<Map<String, dynamic>>()) {
       final release = LibraryRelease.fromMirrorJson(raw);
-      if (release.isDraft) continue;
-      releases.add(
+      if (release.isDraft || release.tag.isEmpty) continue;
+      if (!tags.add(release.tag)) {
+        _drop(release.tag, '*', 'the tag is listed twice');
+        continue;
+      }
+      final assets = await _usableAssets(release);
+      kept.add((
         MirrorApiRelease(
           tag: release.tag,
           prerelease: release.isPrerelease,
           publishedAt: release.publishedAt?.toUtc().toIso8601String(),
-          assets: await _usableAssets(release),
+          assets: assets,
         ),
-      );
+        _versionAsPublished(release, assets),
+      ));
     }
-    return MirrorApiRepository(slug: libraryRepositorySlug, releases: releases);
+    // Stable: equal versions keep the order of releases.json.
+    final ordered = [for (final (i, e) in kept.indexed) (i, e.$1, e.$2)]
+      ..sort((a, b) => b.$3 != a.$3 ? b.$3.compareTo(a.$3) : a.$1 - b.$1);
+    final releases = [for (final e in ordered) e.$2];
+    return MirrorApiRepository(
+      slug: libraryRepositorySlug,
+      releases: releases,
+      latest: releases
+          .where((r) => !r.prerelease && r.assets.isNotEmpty)
+          .firstOrNull
+          ?.tag,
+      source: MirrorApiSource(
+        key: librarySourceKey,
+        size: bytes.length,
+        sha256: sha256.convert(bytes).toString(),
+      ),
+    );
+  }
+
+  /// הגרסה שאוצריא תחשב מה-release כפי שנכתב, בלי הנכסים שנשמטו.
+  static int _versionAsPublished(
+    LibraryRelease release,
+    List<MirrorApiAsset> kept,
+  ) {
+    final names = {for (final a in kept) a.name};
+    return OfflineLibraryUpdateDiscovery.releaseVersionOf(
+      LibraryRelease(
+        tag: release.tag,
+        isPrerelease: release.isPrerelease,
+        isDraft: false,
+        publishedAt: release.publishedAt,
+        assets: [
+          for (final a in release.assets)
+            if (names.contains(a.name)) a,
+        ],
+      ),
+    );
   }
 
   Future<List<MirrorApiAsset>> _usableAssets(LibraryRelease release) async {
     final usable = <String, MirrorApiAsset>{};
-    final unusable = <String>{};
+    final failed = <String>{};
+    final manifests = <String>{};
     for (final asset in release.assets) {
-      final found = await _checked(asset);
+      if (usable.containsKey(asset.name)) {
+        _drop(release.tag, asset.name, 'the name is listed twice');
+        continue;
+      }
+      final found = await _checked(release.tag, asset);
       if (found == null) {
-        unusable.add(asset.name);
+        failed.add(asset.name);
       } else {
-        usable.putIfAbsent(asset.name, () => found);
+        usable[asset.name] = found;
+        if (asset.isDeltaManifest) manifests.add(asset.name);
       }
     }
+    final unusable = failed.difference(usable.keys.toSet());
     final out = <MirrorApiAsset>[];
     for (final asset in usable.values) {
-      if (_isDeltaManifest(asset.name) &&
-          await _namesUnusable(asset, unusable)) {
-        continue;
+      if (manifests.contains(asset.name)) {
+        final bad = await _unusablePatchFileOf(asset, unusable);
+        if (bad != null) {
+          _drop(release.tag, asset.name, bad);
+          continue;
+        }
       }
       out.add(asset);
     }
     return out;
   }
 
-  static bool _isDeltaManifest(String name) =>
-      name.startsWith('patch-') && name.endsWith('.db.zst.manifest.json');
-
-  Future<bool> _namesUnusable(MirrorApiAsset manifest, Set<String> bad) async {
-    if (bad.isEmpty) return false;
+  /// מניפסט שקובץ רשום שלו נשמט — הסיבה; קובץ שלא נרשם כלל אינו פוסל.
+  Future<String?> _unusablePatchFileOf(
+    MirrorApiAsset manifest,
+    Set<String> unusable,
+  ) async {
+    if (unusable.isEmpty) return null;
     try {
       final decoded = jsonDecode(
         await File(
@@ -234,21 +360,40 @@ class MirrorApiIndexWriter {
         ).readAsString(),
       );
       final files = decoded is Map ? decoded['patchFiles'] : null;
-      if (files is! List) return false;
-      return files.any((f) => f is Map && bad.contains(f['file']));
-    } catch (_) {
-      return true;
+      if (files is! List) return null;
+      for (final f in files) {
+        if (f is Map && unusable.contains(f['file'])) {
+          return 'its patch file ${f['file']} is not usable';
+        }
+      }
+      return null;
+    } on FileSystemException catch (e) {
+      return 'unreadable: ${e.message}';
+    } on FormatException {
+      return 'not valid JSON';
     }
   }
 
-  Future<MirrorApiAsset?> _checked(ReleaseAsset asset) async {
+  Future<MirrorApiAsset?> _checked(String tag, ReleaseAsset asset) async {
+    if (asset.name.isEmpty) return _drop(tag, '(unnamed)', 'no name');
     final relative = _relativeToMirror(asset.downloadUrl);
-    if (relative == null || asset.name.isEmpty || asset.size <= 0) return null;
+    if (relative == null) {
+      return _drop(tag, asset.name, 'unsafe path "${asset.downloadUrl}"');
+    }
+    final file = File(p.joinAll([mirrorRoot, ...relative.split('/')]));
+    final int size;
     try {
-      final file = File(p.joinAll([mirrorRoot, ...relative.split('/')]));
-      if (await file.length() != asset.size) return null;
+      size = await file.length();
     } on FileSystemException {
-      return null;
+      return _drop(tag, asset.name, 'not on the drive');
+    }
+    if (asset.size > 0) {
+      if (size != asset.size) {
+        return _drop(tag, asset.name, '$size bytes, ${asset.size} recorded');
+      }
+    } else if (!await _isSmallJson(asset.name, file, size)) {
+      // המייצא שומר מניפסטים בגודל 0, כפי ש-GitHub מפרסם אותם לפעמים.
+      return _drop(tag, asset.name, 'no recorded size and not a JSON file');
     }
     final digest = asset.digest?.toLowerCase();
     final hex = digest != null && digest.startsWith('sha256:')
@@ -256,7 +401,7 @@ class MirrorApiIndexWriter {
         : null;
     return MirrorApiAsset(
       name: asset.name,
-      size: asset.size,
+      size: size,
       path: relative,
       sha256: hex != null && _sha256.hasMatch(hex) ? hex : null,
       id: asset.id,
@@ -264,14 +409,36 @@ class MirrorApiIndexWriter {
     );
   }
 
+  static Future<bool> _isSmallJson(String name, File file, int size) async {
+    if (!name.toLowerCase().endsWith('.json')) return false;
+    if (size <= 0 || size > _maxUnsizedJsonBytes) return false;
+    try {
+      jsonDecode(await file.readAsString());
+      return true;
+    } on FileSystemException {
+      return false;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  MirrorApiAsset? _drop(String tag, String name, String why) {
+    onLog?.call('mirror API index: $tag/$name left out: $why');
+    return null;
+  }
+
   /// `releases.json` מכיל נתיב יחסי ל-`library/`; כאן הוא יחסי ל-`mirror/`.
-  /// אות כונן, `..` או נתיב מוחלט פוסלים — האות משתנה בין מחשבים.
+  /// אות כונן, `..` או נתיב מוחלט (גם UNC) פוסלים — האות משתנה בין מחשבים.
   static String? _relativeToMirror(String downloadUrl) {
-    final segments = downloadUrl.replaceAll(r'\', '/').split('/')
+    final normalized = downloadUrl.replaceAll(r'\', '/');
+    if (normalized.startsWith('/')) return null;
+    final segments = normalized.split('/')
       ..removeWhere((s) => s.isEmpty || s == '.');
+    // Windows trims a trailing dot or space, so `.. ` would climb up.
     if (segments.isEmpty ||
-        downloadUrl.startsWith('/') ||
-        segments.any((s) => s == '..' || s.contains(':'))) {
+        segments.any(
+          (s) => s.contains(':') || s.endsWith('.') || s.endsWith(' '),
+        )) {
       return null;
     }
     return ['library', ...segments].join('/');
