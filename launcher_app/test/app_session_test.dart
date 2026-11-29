@@ -54,6 +54,7 @@ import 'package:plugins_manager/plugins_manager.dart'
     show
         MirroredStoreApp,
         PluginCatalog,
+        PluginDownloadFilter,
         PluginInstallResult,
         PluginSyncOutcome,
         PluginSyncProgress,
@@ -782,6 +783,47 @@ void main() {
       final s = session();
       expect(s.newPluginsForHome, isEmpty);
       await s.markPluginsVisited();
+    });
+
+    test('החלטות סינון ממתינות: רק במחשב שהוכיח שהוא מקוון, ולא בכונן מוגן',
+        () {
+      StorePlugin pending() => StorePlugin.fromApi(const {
+            'id': 'n',
+            'name': 'חדש',
+            'status': 'stable',
+            'version': '1.0.0',
+          }, 'https://otzaria.org')
+              .copyWith(filteredOut: true);
+
+      AppSession prepared({bool readOnly = false}) {
+        final s = session(readOnly: readOnly);
+        s.plugins.status = PluginsModuleStatus.ready;
+        s.plugins.downloadFilter = const PluginDownloadFilter(
+          decisions: {'x': false},
+        );
+        s.plugins.pendingFilterDecisions = [pending()];
+        return s;
+      }
+
+      final s = prepared();
+      // לא הוכח שהמחשב מקוון: אין פס.
+      expect(s.pendingPluginDecisionsForHome, isEmpty);
+
+      s.plugins.onlineCheckedAt = DateTime(2026, 1, 1);
+      expect([for (final p in s.pendingPluginDecisionsForHome) p.id], ['n']);
+      expect(homeViewModelOf(s).pendingPluginDecisions, ['חדש']);
+
+      s.plugins.onlineCheckError = 'offline';
+      expect(s.pendingPluginDecisionsForHome, isEmpty);
+
+      s.plugins.onlineCheckedAt = DateTime(2026, 1, 1);
+      s.plugins.onlineCheckError = null;
+      s.plugins.downloadFilter = PluginDownloadFilter.none;
+      expect(s.pendingPluginDecisionsForHome, isEmpty);
+
+      final locked = prepared(readOnly: true);
+      locked.plugins.onlineCheckedAt = DateTime(2026, 1, 1);
+      expect(locked.pendingPluginDecisionsForHome, isEmpty);
     });
   });
 

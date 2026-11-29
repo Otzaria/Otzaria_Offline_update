@@ -341,6 +341,14 @@ class _PluginsScreenState extends State<PluginsScreen> {
           ],
         ),
       ),
+      if (ready && _c.hiddenByFilter > 0)
+        StoreBody.block(
+          StoreNote(
+            context.strings.pluginFilter.storeHiddenNotice(_c.hiddenByFilter),
+            key: const ValueKey('store.hiddenByFilter'),
+          ),
+          bottom: 10,
+        ),
       if (_c.isSyncing) StoreBody.block(_syncProgress(context), bottom: 14),
       if (failed)
         StoreBody.block(
@@ -358,7 +366,8 @@ class _PluginsScreenState extends State<PluginsScreen> {
           ),
         )
       // אחרי כשל טעינה הרשימה ריקה כי לא נקראה — לא כי אין תוספים.
-      else if (empty && !_c.isSyncing && !failed)
+      // כשהכול סונן, ההודעה שלמעלה היא ההסבר — לא "החנות ריקה".
+      else if (empty && _c.hiddenByFilter == 0 && !_c.isSyncing && !failed)
         StoreBody.block(
           EmptyState(
             icon: FluentIcons.puzzle_piece_24_regular,

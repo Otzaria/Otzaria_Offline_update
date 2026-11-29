@@ -32,6 +32,8 @@ class SettingsScreen extends StatelessWidget {
     required this.launcherVersion,
     this.customApps,
     this.onManageCustomApps,
+    this.pluginFilter,
+    this.onOpenPluginFilter,
     this.readOnly = false,
     this.driveFull = false,
     this.mirrorLocked = false,
@@ -61,6 +63,12 @@ class SettingsScreen extends StatelessWidget {
 
   /// דף ניהול התוכנות הנוספות (`CustomAppsManageRoute`).
   final VoidCallback? onManageCustomApps;
+
+  /// מצב סינון ההורדה של התוספים; `null` מסתיר את השורה (בדיקות).
+  final ({bool active, int excluded, int pending})? pluginFilter;
+
+  /// דף בחירת התוספים (`PluginFilterRoute`).
+  final VoidCallback? onOpenPluginFilter;
 
   final bool readOnly;
   final bool driveFull;
@@ -224,6 +232,7 @@ class SettingsScreen extends StatelessWidget {
           onChanged: (v) => _confirmAutoInstall(context, enabled: v),
         ),
         _syncTargetsRow(context),
+        if (pluginFilter case final filter?) _pluginFilterRow(context, filter),
         AppSwitchRow(
           key: ShellKeys.settingsShowAndroid,
           leading: const IconTile(
@@ -383,6 +392,35 @@ class SettingsScreen extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _pluginFilterRow(
+    BuildContext context,
+    ({bool active, int excluded, int pending}) filter,
+  ) {
+    final t = context.strings.pluginFilter;
+    final subtitle = readOnly
+        ? t.settingsRowReadOnly
+        : !filter.active
+            ? t.settingsRowOff
+            : filter.excluded == 0 && filter.pending == 0
+                ? t.settingsRowOff
+                : [
+                    if (filter.excluded > 0) t.settingsRowOn(filter.excluded),
+                    if (filter.pending > 0)
+                      t.settingsRowPending(filter.pending),
+                  ].join(' ');
+    return AppRow(
+      key: const ValueKey('settings.pluginFilter'),
+      leading: const IconTile(
+        icon: FluentIcons.filter_24_regular,
+        size: _tile,
+        tone: _quiet,
+      ),
+      title: t.settingsRowTitle,
+      subtitle: subtitle,
+      onTap: readOnly ? null : onOpenPluginFilter,
     );
   }
 

@@ -131,6 +131,7 @@ class StorePlugin extends Equatable {
     this.ratingBreakdown = const [0, 0, 0, 0, 0],
     this.publishedAt = '',
     this.fileUpdatedAt = '',
+    this.filteredOut = false,
   });
 
   /// מזהה מסד-הנתונים של האתר. **אינו** המזהה שאוצריא משתמשת בו לתיקיית
@@ -216,6 +217,10 @@ class StorePlugin extends Equatable {
   /// ה-id האמיתי מתוך `manifest.json` שבקובץ ה-`.otzplugin`. זהו המפתח
   /// היחיד שמותר להשוות מולו את התוספים המותקנים (`installed/<manifestId>/`).
   final String? manifestId;
+
+  /// הרשומה נשמרת בקטלוג, אבל התוסף אינו בכונן (בלי קבצים ובלי תמונות)
+  /// בגלל סינון ההורדה. ראו `PluginDownloadFilter`.
+  final bool filteredOut;
   // Unlike manifestId, this comes only from the website, never from an archive.
   final String? pluginUid;
 
@@ -318,6 +323,7 @@ class StorePlugin extends Equatable {
     Map<String, PluginLocalFile>? localFiles,
     String? manifestId,
     List<PluginVersionEntry>? versions,
+    bool? filteredOut,
   }) {
     return StorePlugin(
       id: id,
@@ -356,6 +362,7 @@ class StorePlugin extends Equatable {
       ratingBreakdown: ratingBreakdown,
       publishedAt: publishedAt,
       fileUpdatedAt: fileUpdatedAt,
+      filteredOut: filteredOut ?? this.filteredOut,
     );
   }
 
@@ -455,6 +462,7 @@ class StorePlugin extends Equatable {
         },
         'manifestId': manifestId,
         if (pluginUid != null) 'pluginUid': pluginUid,
+        if (filteredOut) 'filteredOut': true,
       };
 
   /// קורא רשומה מהקטלוג השמור. שדה חסר או פגום נופל לברירת המחדל שלו,
@@ -501,6 +509,7 @@ class StorePlugin extends Equatable {
       localFiles: _localFiles(json, version),
       manifestId: _nonEmpty(json['manifestId']),
       pluginUid: _nonEmpty(json['pluginUid']),
+      filteredOut: json['filteredOut'] == true,
     );
   }
 
@@ -612,5 +621,6 @@ class StorePlugin extends Equatable {
         imagePath,
         categorySlugs,
         versions,
+        filteredOut,
       ];
 }

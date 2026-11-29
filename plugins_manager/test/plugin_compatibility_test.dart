@@ -298,8 +298,7 @@ void main() {
       List<Map<String, dynamic>> versions,
       String version,
     ) =>
-        supersedingBuilds(plugin(versions).versionEntries, version)
-            .isNotEmpty;
+        supersedingBuilds(plugin(versions).versionEntries, version).isNotEmpty;
 
     test('בילד חדש עם אותו טווח מחליף את הישן', () {
       final versions = [

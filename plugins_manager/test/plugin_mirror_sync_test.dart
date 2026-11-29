@@ -1877,7 +1877,8 @@ void main() {
         await _ageTargets(temp.path, afterWeek);
         final store = PluginMirrorStore(temp.path);
         if (corrupt) {
-          final file = File(store.absolutePath('files/a/plugin-2.0.0.otzplugin'));
+          final file =
+              File(store.absolutePath('files/a/plugin-2.0.0.otzplugin'));
           file.writeAsBytesSync(List<int>.filled(file.lengthSync(), 0));
         }
 

@@ -140,7 +140,7 @@ paths are allowed; dev runs are exempt because only the stub sets
 mirror/library/     releases.json + assets/                               ← LibraryManager.mirrorDir
 mirror/companions/  companions.json + Talmud archive, catalog, dictionary ← LibraryManager.companionsMirrorDir
 mirror/app/         latest-release.json (Latest per platform) + installers/<tag>/ ← OtzariaAppMirror
-mirror/plugins/     catalog.json + files/<id>/plugin-<version>.otzplugin  ← PluginMirrorStore
+mirror/plugins/     catalog.json, download_filter.json + files/<id>/…      ← PluginMirrorStore
 mirror/store-app/   latest-release.json + files/<tag>/<store>.exe         ← StoreAppMirror
 mirror/launcher/    latest-release.json + files/<tag>/                    ← LauncherUpdateMirror
 otzaria-app/        legacy — installs made before the target was fixed
@@ -1769,6 +1769,15 @@ newer Otzaria than the latest stable when this was written.
   compatible build the install button is disabled, and a disabled button with no word
   reads as a fault. Those plugins go into `PluginSyncOutcome.incompatible`, written
   **to the log only**, so "why is that plugin not on the drive" can be answered.
+
+**The download filter lives on the drive, and a filtered plugin keeps its
+catalog record.** The drive moves between online PCs (#345): no active filter =
+no `download_filter.json` = today's behaviour. Sync, peek and apply all use
+`PluginDownloadFilter.decide`; a new plugin is `undecided`, not downloaded until
+chosen. `filteredOut` records (no files) are hidden by the store and export.
+Apply deletes files, so it and every filter read share the catalog lock (an open
+read fails the delete on Windows), it refuses a changed `confirmedRemovals`, and
+`isApplyingFilter` sits in every session download/exit gate.
 
 **A sync plans before it starts, and its counter shows only real work.**
 `PluginMirrorSync._plan` decides per plugin what is missing (metadata comparison +

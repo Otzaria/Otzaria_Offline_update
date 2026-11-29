@@ -116,6 +116,7 @@ class HomeViewModel {
     this.offersElevation = false,
     this.legacyReportsNotice = false,
     this.newPlugins = const [],
+    this.pendingPluginDecisions = const [],
     this.canLaunch = false,
     this.task = HomeTask.other,
     this.downloadBehind = false,
@@ -258,6 +259,9 @@ class HomeViewModel {
   /// בכונן תורי דיווחים ישנים (Hive) שלא הועברו — הסבר עד "הבנתי".
   final bool legacyReportsNotice;
   final List<String> newPlugins;
+
+  /// תוספים חדשים שסינון ההורדה מחכה להחלטה עליהם (שמות).
+  final List<String> pendingPluginDecisions;
   final bool canLaunch;
   final HomeTask task;
 
@@ -307,6 +311,10 @@ class HomeViewModel {
   bool get showsNewPlugins =>
       newPlugins.isNotEmpty &&
       installedVersion != null &&
+      guidance.primary != GuidancePrimary.welcome;
+
+  bool get showsPendingPluginDecisions =>
+      pendingPluginDecisions.isNotEmpty &&
       guidance.primary != GuidancePrimary.welcome;
 }
 
@@ -469,6 +477,9 @@ HomeViewModel homeViewModelOf(AppSession s) {
     offersElevation: s.offersElevation,
     legacyReportsNotice: s.showsLegacyReportsNotice,
     newPlugins: [for (final plugin in s.newPluginsForHome) plugin.name],
+    pendingPluginDecisions: [
+      for (final plugin in s.pendingPluginDecisionsForHome) plugin.name,
+    ],
     canLaunch: otzaria.canLaunch,
     task: task,
     downloadBehind: s.isDownloading && task != HomeTask.downloading,

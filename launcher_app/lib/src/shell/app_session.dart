@@ -622,6 +622,20 @@ class AppSession extends ChangeNotifier {
           ? _plugins.newPluginsForHome
           : const [];
 
+  /// תוספים חדשים שהסינון מחכה להחלטה עליהם. הבחירה צריכה רשת, ולכן רק במחשב
+  /// שהוכיח בריצה הזו שהוא מקוון; נשאר עד שהמשתמש מחליט.
+  List<StorePlugin> get pendingPluginDecisionsForHome {
+    if (_plugins.status != PluginsModuleStatus.ready ||
+        readOnly ||
+        !_plugins.downloadFilter.isActive ||
+        _plugins.pendingFilterDecisions.isEmpty) {
+      return const [];
+    }
+    final online =
+        onlineState(this) == true || _plugins.lastSyncOutcome != null;
+    return online ? _plugins.pendingFilterDecisions : const [];
+  }
+
   /// הכניסה לחנות: התוספים החדשים נרשמים כמוזכרים, פעם אחת במחשב.
   Future<void> markPluginsVisited() async {
     final fresh = newPluginsForHome;
@@ -1082,6 +1096,7 @@ class AppSession extends ChangeNotifier {
       _customApps.isLearning ||
       _customApps.isDownloadingAll ||
       _plugins.isExporting ||
+      _plugins.isApplyingFilter ||
       // הסנכרון שבתוך ההורדה הוא ההורדה עצמה, לא משימה נוספת.
       (_plugins.isSyncing &&
           !_downloads.pendingComponents.contains(MirrorComponent.plugins)) ||
@@ -1115,6 +1130,7 @@ class AppSession extends ChangeNotifier {
         // מסירה נדחית גם בזמן העתקת החנות (`deliver`), ולכן השלב ממתין.
         if (_plugins.isSyncing ||
             _plugins.isExporting ||
+            _plugins.isApplyingFilter ||
             // רצף מסירות שממשיך ברקע — שלב שני היה שולח אותם שוב.
             _plugins.isDeliveryRunActive)
           GuidanceItem.plugins,
@@ -1535,6 +1551,7 @@ class AppSession extends ChangeNotifier {
     final t = AppL10n.strings.plugins;
     if (_plugins.isSyncing) return t.actionsBlockedSyncing;
     if (_plugins.isExporting) return t.actionsBlockedExporting;
+    if (_plugins.isApplyingFilter) return t.actionsBlockedElsewhere;
     return t.actionsBlockedDelivering;
   }
 
@@ -1715,6 +1732,7 @@ class _SessionDownloadHost implements MirrorDownloadHost {
   bool blocksComponent(MirrorComponent component) => switch (component) {
         MirrorComponent.plugins => _session._plugins.isSyncing ||
             _session._plugins.isReadingMirror ||
+            _session._plugins.isApplyingFilter ||
             _session._plugins.isUpdatingAll,
         // סנכרון עצמאי בוחר גרסאות לפי המתקין שהיה מתחלף תחתיו.
         MirrorComponent.app => _session._plugins.isSyncing,
@@ -1727,7 +1745,8 @@ class _SessionDownloadHost implements MirrorDownloadHost {
       _session.tasks.updateInProgress ||
       _session._installingHere ||
       _session._plugins.isSyncing ||
-      _session._plugins.isReadingMirror;
+      _session._plugins.isReadingMirror ||
+      _session._plugins.isApplyingFilter;
 
   @override
   void downloadBlocked() =>

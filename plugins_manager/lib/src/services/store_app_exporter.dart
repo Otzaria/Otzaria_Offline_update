@@ -172,10 +172,18 @@ class StoreAppExporter {
     // ── התוספים ────────────────────────────────────────────────────────────
     final exported = <StorePlugin>[];
     final skipped = <String>[];
-    final total = catalog.plugins.length;
+    final onDrive = [
+      for (final plugin in catalog.plugins)
+        if (!plugin.filteredOut) plugin,
+    ];
+    final filteredIds = {
+      for (final plugin in catalog.plugins)
+        if (plugin.filteredOut) plugin.id,
+    };
+    final total = onDrive.length;
     var done = 0;
 
-    for (final plugin in catalog.plugins) {
+    for (final plugin in onDrive) {
       if (isCancelled?.call() ?? false) {
         throw PluginStoreException(AppL10n.strings.appDomain.downloadCancelled);
       }
@@ -243,7 +251,15 @@ class StoreAppExporter {
     final rewritten = PluginCatalog(
       lastSync: catalog.lastSync,
       home: catalog.home,
-      categories: catalog.categories,
+      categories: [
+        for (final category in catalog.categories)
+          category.copyWith(
+            pluginIds: [
+              for (final id in category.pluginIds)
+                if (!filteredIds.contains(id)) id,
+            ],
+          ),
+      ],
       plugins: exported,
     );
     final catalogPath = p.join(dataDir, PluginMirrorStore.catalogFileName);

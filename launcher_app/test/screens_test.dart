@@ -267,6 +267,76 @@ void main() {
     expect(find.text(t.semanticConsentRowEnable), findsNothing);
   });
 
+  testWidgets('שורת סינון התוספים בהגדרות: ארבעה מצבים ופתיחה בלחיצה', (
+    tester,
+  ) async {
+    final t = stringsOf().pluginFilter;
+    var opened = 0;
+    Widget screen({
+      ({bool active, int excluded, int pending})? filter,
+      bool readOnly = false,
+    }) =>
+        SettingsScreen(
+          key: UniqueKey(),
+          controller: settings,
+          onOpenLog: () {},
+          launcherVersion: launcherVersion,
+          pluginFilter: filter,
+          onOpenPluginFilter: () => opened++,
+          readOnly: readOnly,
+        );
+    const row = ValueKey('settings.pluginFilter');
+
+    await pumpScreen(tester, screen());
+    expect(find.byKey(row), findsNothing);
+
+    await pumpScreen(
+      tester,
+      screen(filter: (active: false, excluded: 0, pending: 0)),
+    );
+    expect(find.text(t.settingsRowOff), findsOneWidget);
+    await tester.tap(find.byKey(row));
+    expect(opened, 1);
+
+    await pumpScreen(
+      tester,
+      screen(filter: (active: true, excluded: 3, pending: 0)),
+    );
+    expect(find.text(t.settingsRowOn(3)), findsOneWidget);
+
+    await pumpScreen(
+      tester,
+      screen(filter: (active: true, excluded: 0, pending: 0)),
+    );
+    expect(find.text(t.settingsRowOff), findsOneWidget);
+
+    await pumpScreen(
+      tester,
+      screen(filter: (active: true, excluded: 0, pending: 2)),
+    );
+    expect(find.text(t.settingsRowPending(2)), findsOneWidget);
+
+    await pumpScreen(
+      tester,
+      screen(filter: (active: true, excluded: 3, pending: 2)),
+    );
+    expect(
+      find.text('${t.settingsRowOn(3)} ${t.settingsRowPending(2)}'),
+      findsOneWidget,
+    );
+
+    await pumpScreen(
+      tester,
+      screen(
+        filter: (active: true, excluded: 3, pending: 2),
+        readOnly: true,
+      ),
+    );
+    expect(find.text(t.settingsRowReadOnly), findsOneWidget);
+    await tester.tap(find.byKey(row), warnIfMissed: false);
+    expect(opened, 1);
+  });
+
   testWidgets('החלון שלפני העדכון: שתי תשובות, Esc בלי תשובה, ו"מה נשלח?"', (
     tester,
   ) async {

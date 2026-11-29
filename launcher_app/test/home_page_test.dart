@@ -454,6 +454,77 @@ void main() {
       expect(find.byKey(ShellKeys.newPluginsBanner), findsNothing);
     });
 
+    testWidgets('סינון ההורדה: פס ההחלטות מציג שמות ופותח את הבחירה', (
+      tester,
+    ) async {
+      var opened = 0;
+      final base = homeScenario('uptodate');
+      final t = AppL10n.strings.pluginFilter;
+      await pumpScreen(
+        tester,
+        HomePage(
+          model: HomeViewModel(
+            guidance: base.guidance,
+            installedVersion: base.installedVersion,
+            driveAppVersion: base.driveAppVersion,
+            pendingPluginDecisions: const ['א', 'ב', 'ג', 'ד', 'ה'],
+          ),
+          actions: HomeActions(onOpenPluginFilter: () => opened++),
+        ),
+      );
+
+      const key = ValueKey('home.pendingPluginDecisions');
+      expect(find.byKey(key), findsOneWidget);
+      expect(find.text(t.homePendingTitle(5)), findsOneWidget);
+      expect(
+        find.text(t.homePendingBody(const ['א', 'ב', 'ג'], 2)),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(t.homePendingButton));
+      expect(opened, 1);
+    });
+
+    testWidgets('סינון ההורדה: בלי תוספים ממתינים אין פס', (tester) async {
+      await pumpScreen(tester, HomePage(model: homeScenario('uptodate')));
+      expect(
+        find.byKey(const ValueKey('home.pendingPluginDecisions')),
+        findsNothing,
+      );
+    });
+
+    test('סינון ההורדה: showsPendingPluginDecisions לא תלוי באוצריא מותקנת',
+        () {
+      final base = homeScenario('uptodate');
+      HomeViewModel model({
+        List<String> pending = const ['א'],
+        String? installed,
+        HomeGuidance? guidance,
+      }) =>
+          HomeViewModel(
+            guidance: guidance ?? base.guidance,
+            installedVersion: installed,
+            pendingPluginDecisions: pending,
+          );
+
+      final welcome = deriveHomeGuidance(
+        const GuidanceFacts(
+          otzariaInstalled: false,
+          otzariaStatus: AppStatusFact.needsDownload,
+          libraryStatus: LibraryStatusFact.needsDownload,
+          onlineApp: true,
+          onlineLibrary: true,
+        ),
+      );
+      expect(welcome.primary, GuidancePrimary.welcome);
+
+      expect(model().showsPendingPluginDecisions, isTrue);
+      expect(model(pending: const []).showsPendingPluginDecisions, isFalse);
+      expect(
+        model(guidance: welcome).showsPendingPluginDecisions,
+        isFalse,
+      );
+    });
+
     testWidgets('open: פס "אוצריא פתוחה כרגע" כמו במוקאפ, בלי כפתור', (
       tester,
     ) async {

@@ -54,6 +54,7 @@ import 'home/whats_new_dialog.dart';
 import 'launcher/launcher_update_page.dart';
 import 'library_screen.dart';
 import 'otzaria_advanced_page.dart';
+import 'plugins/plugin_download_filter_page.dart';
 import 'plugins/plugins_screen.dart';
 import 'reports/reports_page.dart';
 import 'reports_upload_flow.dart';
@@ -528,6 +529,8 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
     onOpenSection: (section) => unawaited(_goTo(section)),
     onOpenNewPlugins: () => unawaited(_openNewPlugins()),
     onOpenSettings: () => unawaited(_goTo(ShellSection.settings)),
+    onOpenPluginFilter: () =>
+        unawaited(_navigator.push(const PluginFilterRoute())),
     onHelp: _openHelp,
     onToggleLanguage: _toggleLanguage,
     onDismissReportsIntro: () => unawaited(_session.dismissReportsIntro()),
@@ -627,6 +630,10 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
       section == ShellSection.settings &&
       _navigator.current is CustomAppsManageRoute;
 
+  bool _filtersPlugins(ShellSection section) =>
+      section == ShellSection.settings &&
+      _navigator.current is PluginFilterRoute;
+
   String? _detailLabel(ShellSection section, String id) => switch (section) {
         ShellSection.plugins => _session.plugins.byId(id)?.name,
         ShellSection.customApps => _session.customApps.apps
@@ -645,7 +652,9 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
     final detailLabel = detail == null
         ? (_managesApps(section)
             ? context.strings.customApps.manageDialogTitle
-            : null)
+            : _filtersPlugins(section)
+                ? context.strings.pluginFilter.pageTitle
+                : null)
         : _detailLabel(section, detail);
     return SubPageHeaderScope(
       header: SubPageHeader(
@@ -766,6 +775,12 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           controller: s.customApps,
           readOnly: widget.readOnly,
         ),
+      ShellSection.settings when _filtersPlugins(section) =>
+        PluginDownloadFilterPage(
+          controller: s.plugins,
+          readOnly: widget.readOnly,
+          onDone: _navigator.back,
+        ),
       ShellSection.settings => SettingsScreen(
           controller: widget.settings,
           onOpenLog: s.openLogFolder,
@@ -774,6 +789,15 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           customApps: s.customApps,
           onManageCustomApps: () =>
               unawaited(_navigator.push(const CustomAppsManageRoute())),
+          pluginFilter: (
+            active: s.plugins.downloadFilter.isActive,
+            excluded: s.plugins.hiddenByFilter -
+                s.plugins.pendingFilterDecisions.length,
+            pending: s.plugins.pendingFilterDecisions.length,
+          ),
+          onOpenPluginFilter: widget.readOnly
+              ? null
+              : () => unawaited(_navigator.push(const PluginFilterRoute())),
           readOnly: widget.readOnly,
           driveFull: widget.driveFull,
           mirrorLocked: widget.mirrorLocked,
