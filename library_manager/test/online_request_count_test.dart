@@ -907,6 +907,55 @@ void main() {
       });
     });
 
+    test(
+      'manual registration extends an existing personal mirror downwards (#344)',
+      () async {
+        await online(() async {
+          github
+            ..libraryTo = 5
+            ..skipPatchesFrom.addAll([1, 2, 3]);
+          final manager = LibraryManager(
+            dataDir: dataDir,
+            personalUpdateMode: true,
+          );
+          addTearDown(manager.dispose);
+          await manager.registerMachineManually(name: 'first', version: 4);
+          await manager.downloadToMirror();
+          final patch = File(
+            p.join(
+              manager.mirrorDir,
+              'assets',
+              'v5-20261011',
+              'patch-v2-v5.db.zst',
+            ),
+          );
+          expect(patch.existsSync(), isFalse);
+
+          await manager.registerMachineManually(name: 'older', version: 2);
+          await manager.downloadToMirror();
+
+          expect(patch.existsSync(), isTrue);
+          final discovery = await OfflineLibraryUpdateDiscovery(
+            client: LocalMirrorLibraryReleaseClient(
+              mirrorDir: manager.mirrorDir,
+            ),
+            supportedDbSchemaVersion: kSupportedDbSchemaVersion,
+          ).discover(allowPrerelease: false);
+          final plan = const OfflineLibraryUpdatePlanner().plan(
+            localVersion: 2,
+            hasLocalVersionMeta: true,
+            latestVersion: discovery.latestVersion,
+            edges: discovery.edges,
+            latestFullDbAsset: discovery.latestFullDbAsset,
+            fullDbReleaseTag: discovery.fullDbReleaseTag,
+            latestFullDbVersion: discovery.latestFullDbVersion,
+          );
+          expect(plan.kind, LibraryUpdatePlanKind.delta);
+          expect(plan.finalTargetVersion, 5);
+        });
+      },
+    );
+
     test('repairing a damaged drive in personal mode is a full export, with '
         'patches from every version (issue #327)', () async {
       await online(() async {

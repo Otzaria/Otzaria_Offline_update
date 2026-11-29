@@ -1514,6 +1514,137 @@ void main() {
     });
   });
 
+  group('manual registration updates the personal mirror coverage (#344)', () {
+    void writeCompleteMirror(List<_MirrorPatch> patches, {bool full = false}) {
+      _writeMirror(tempDir, releases: [
+        _MirrorRelease('v31', patches: patches, hasFullDb: full),
+      ]);
+      final catalog = File(p.join(controller.mirrorDir, 'releases.json'));
+      final json =
+          jsonDecode(catalog.readAsStringSync()) as Map<String, dynamic>;
+      for (final release in json['releases'] as List) {
+        for (final asset in release['assets'] as List) {
+          final file = File(
+              p.join(controller.mirrorDir, asset['downloadUrl'] as String));
+          if (!file.existsSync()) file.writeAsBytesSync(List.filled(1000, 0));
+          asset['size'] = file.lengthSync();
+        }
+      }
+      catalog.writeAsStringSync(jsonEncode(json));
+    }
+
+    Future<void> checkOnlineComputer() async {
+      controller.personalUpdateMode = true;
+      await LibraryStateStore.inDir(tempDir.path).recordOwnDbVersion(31);
+      await controller.setCustomDbPath(_dbWithVersion(tempDir, 'online', 31));
+      controller.onlineLatestVersion = 31;
+      controller.onlineCheckedAt = DateTime.now();
+      expect(controller.hasOnlineLibraryUpdate, isFalse);
+    }
+
+    void settleReadableMirror() {
+      final answers = controller.onlineAnswers;
+      controller.restoreOnlineAnswers((
+        latestVersion: answers.latestVersion,
+        checkError: answers.checkError,
+        checkedAt: answers.checkedAt,
+        pendingCompanions: answers.pendingCompanions,
+        companionsCheckError: answers.companionsCheckError,
+        semanticPending: answers.semanticPending,
+        semanticCheckError: answers.semanticCheckError,
+        semanticChecked: answers.semanticChecked,
+        semanticNotPublished: answers.semanticNotPublished,
+        downloadBytesBound: answers.downloadBytesBound,
+        semanticBytes: answers.semanticBytes,
+        readableMirrorCurrent: true,
+        semanticProofKey: answers.semanticProofKey,
+      ));
+    }
+
+    test(
+        'an older remote computer needs its missing route, including after restart',
+        () async {
+      writeCompleteMirror([const _MirrorPatch(30, 31)]);
+      await checkOnlineComputer();
+      settleReadableMirror();
+
+      await controller.registerMachineManually('offline', 23);
+
+      expect(controller.personalFromVersion, 23);
+      expect(controller.hasOnlineLibraryUpdate, isTrue);
+      expect(controller.onlineUpdateVersion, 31);
+      controller.dispose();
+      controller = LibraryModuleController(dataDir: tempDir.path);
+      controller.personalUpdateMode = true;
+      await controller.checkForUpdate();
+      controller.onlineLatestVersion = 31;
+      expect(controller.hasOnlineLibraryUpdate, isTrue);
+
+      writeCompleteMirror(
+          [const _MirrorPatch(23, 30), const _MirrorPatch(30, 31)]);
+      await controller.checkForUpdate();
+      expect(controller.hasOnlineLibraryUpdate, isFalse);
+    });
+
+    test('a partial route still offers the missing final steps', () async {
+      writeCompleteMirror(
+          [const _MirrorPatch(23, 29), const _MirrorPatch(30, 31)]);
+      await checkOnlineComputer();
+      await controller.registerMachineManually('offline', 23);
+      expect(controller.hasOnlineLibraryUpdate, isTrue);
+    });
+
+    test('a settled readable mirror does not offer unreachable newer schemas',
+        () async {
+      controller.dispose();
+      controller = LibraryModuleController(
+        dataDir: tempDir.path,
+        manager: LibraryManager(
+          dataDir: tempDir.path,
+          operatingSystem: 'linux',
+          environment: {'HOME': p.join(tempDir.path, 'home')},
+          mirroredReadableDbSchema: () async => 2,
+        ),
+      );
+      writeCompleteMirror([
+        const _MirrorPatch(23, 29),
+        const _MirrorPatch(30, 31, toSchema: 3)
+      ]);
+      await checkOnlineComputer();
+      settleReadableMirror();
+
+      await controller.registerMachineManually('offline', 23);
+
+      expect(controller.hasOnlineLibraryUpdate, isFalse);
+      expect(controller.onlineAnswers.readableMirrorCurrent, isTrue);
+    });
+
+    for (final (name, version, patches, full) in [
+      ('direct route', 23, [const _MirrorPatch(23, 31)], false),
+      (
+        'multi-step route',
+        23,
+        [const _MirrorPatch(23, 30), const _MirrorPatch(30, 31)],
+        false
+      ),
+      ('same floor', 30, [const _MirrorPatch(30, 31)], false),
+      ('already current', 31, [const _MirrorPatch(30, 31)], false),
+      ('full database', 23, <_MirrorPatch>[], true),
+    ]) {
+      test('$name does not offer a redundant download', () async {
+        writeCompleteMirror(patches, full: full);
+        await checkOnlineComputer();
+
+        await controller.registerMachineManually('offline', version);
+        await controller.registerMachineManually('another', version);
+
+        expect(controller.personalFromVersion, version);
+        expect(controller.hasOnlineLibraryUpdate, isFalse);
+        expect(controller.downloadNeedsRetry, isFalse);
+      });
+    }
+  });
+
   // המחשב המקוון: הוריד עדכון אישי בשביל מחשב אחר, ולכן אין במראה מסלול
   // שמתאים לו. זו הייתה הודעה אדומה שהבהילה בלי סיבה.
   group('עדכון אישי שנבנה למחשב אחר', () {
