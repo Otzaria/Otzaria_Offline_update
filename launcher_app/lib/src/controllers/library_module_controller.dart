@@ -734,6 +734,10 @@ class LibraryModuleController extends ChangeNotifier
   bool get _hasOnlineDbUpdate {
     final online = onlineLatestVersion;
     if (online == null) return false;
+    if (personalUpdateMode &&
+        (_lastCheck?.personalMirrorNeedsDownload ?? false)) {
+      return true;
+    }
     if (_readableMirrorCurrent) return false;
     // מראה ריקה = יש מה להוריד, נקודה. הנפילה לגרסת המסד החי השוותה את הרשת
     // למחשב הזה במקום לכונן, ולכן כונן ריק במחשב שיש עליו אוצריא מעודכנת

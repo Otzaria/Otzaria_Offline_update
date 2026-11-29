@@ -32,6 +32,7 @@ class LibraryUpdateCheckResult {
     this.semanticStatus,
     this.semanticIncompatibility,
     this.mirrorDownloadIncomplete = false,
+    this.personalMirrorNeedsDownload = false,
     this.readableDbSchemaVersion,
     this.needsNewerOtzaria = false,
   });
@@ -75,6 +76,10 @@ class LibraryUpdateCheckResult {
   /// offered while it is set.
   final SemanticEngineIncompatibleException? semanticIncompatibility;
   final bool mirrorDownloadIncomplete;
+
+  /// The mirror cannot update the lowest registered version to its newest
+  /// readable content, even if this computer is already up to date.
+  final bool personalMirrorNeedsDownload;
   final int? readableDbSchemaVersion;
   final bool needsNewerOtzaria;
 

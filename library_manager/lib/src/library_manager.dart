@@ -1872,6 +1872,10 @@ class LibraryManager {
       semanticStatus: semanticStatus,
       semanticIncompatibility: semanticIncompatibility,
       mirrorDownloadIncomplete: mirrorDownloadIncomplete,
+      personalMirrorNeedsDownload: await _personalMirrorNeedsDownload(
+        discoveryResult,
+        releases,
+      ),
       readableDbSchemaVersion: readableSchema,
       needsNewerOtzaria: !identical(plan, limitedPlan),
     );
@@ -2077,6 +2081,37 @@ class LibraryManager {
           followUpDelta: plan.followUpDelta,
         );
     }
+  }
+
+  Future<bool> _personalMirrorNeedsDownload(
+    OfflineLibraryDiscoveryResult discovery,
+    List<LibraryRelease> releases,
+  ) async {
+    if (!personalUpdateMode) return false;
+    final from = await recordedPersonalDbVersion();
+    if (from == null) return false;
+    final route = ReadableSchemaRoute.limit(
+      discovery: discovery,
+      releases: releases,
+      allowPrerelease: allowPrerelease,
+      readableSchema: await _mirroredReadableDbSchema?.call(),
+    );
+    final latest = [
+      from,
+      ?route.latestFullDbVersion,
+      ...route.edges.map((edge) => edge.toVersion),
+    ].reduce((a, b) => a > b ? a : b);
+    final plan = _planner.plan(
+      localVersion: from,
+      hasLocalVersionMeta: true,
+      latestVersion: latest,
+      edges: route.edges,
+      latestFullDbAsset: route.latestFullDbAsset,
+      fullDbReleaseTag: route.fullDbReleaseTag,
+      latestFullDbVersion: route.latestFullDbVersion,
+    );
+    return plan.kind == LibraryUpdatePlanKind.blocked ||
+        plan.finalTargetVersion != latest;
   }
 
   Future<bool> _mirrorDownloadIncomplete(List<LibraryRelease> releases) async {
