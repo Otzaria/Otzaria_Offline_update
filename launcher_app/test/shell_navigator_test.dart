@@ -94,6 +94,18 @@ void main() {
     expect(nav.section, ShellSection.customApps);
   });
 
+  test('בחירת התוספים להורדה שייכת להגדרות וחוזרת אליהן', () {
+    nav.push(const PluginFilterRoute());
+    expect(nav.section, ShellSection.settings);
+    expect(nav.stack, [
+      const HomeRoute(),
+      const SectionRoute(ShellSection.settings),
+      const PluginFilterRoute(),
+    ]);
+    expect(nav.back(), isTrue);
+    expect(nav.current, const SectionRoute(ShellSection.settings));
+  });
+
   test('שכבת משימה: אין חזרה ואין ניווט עד שהיא נסגרת', () {
     nav.select(ShellSection.library);
     nav.showTask();
@@ -180,6 +192,15 @@ void main() {
       answer.complete(true);
       expect(await entered, isTrue);
       expect(gated.current, const CustomAppsManageRoute());
+    });
+
+    test('בחירת התוספים להורדה עוברת באותו שער של ההגדרות', () async {
+      final entered = gated.push(const PluginFilterRoute());
+      expect(asked, [ShellSection.settings]);
+      expect(gated.current, const HomeRoute());
+      answer.complete(false);
+      expect(await entered, isFalse);
+      expect(gated.current, const HomeRoute());
     });
 
     test('עריכת השאלות עוברת גם בשער ההגדרות — הן במחסנית מתחתיה', () async {

@@ -4,6 +4,7 @@ import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/plugin_catalog.dart';
+import '../models/plugin_download_filter.dart';
 import '../models/plugin_store_category.dart';
 import '../models/plugin_store_home.dart';
 import '../models/plugin_sync_outcome.dart';
@@ -63,6 +64,7 @@ class PluginMirrorSync {
     List<String> appVersions = const [],
     void Function(PluginSyncProgress progress)? onProgress,
     bool Function()? isCancelled,
+    PluginDownloadFilter filter = PluginDownloadFilter.none,
   }) async {
     void report(PluginSyncProgress progress) => onProgress?.call(progress);
     bool cancelRequested() => isCancelled?.call() ?? false;
@@ -86,12 +88,28 @@ class PluginMirrorSync {
       for (final plugin in previousCatalog.plugins) plugin.id: plugin,
     };
 
+    // שיוך לקטגוריות ידוע רק ממבנה החנות, ולכן עם סינון פעיל הוא נמשך לפני
+    // התכנון ולא אחרי ההורדות.
+    final earlyStructure = filter.isActive
+        ? await _syncStructure(
+            {
+              for (final raw in remote)
+                if (raw['id'] is String &&
+                    (StorePlugin.isValidId(raw['id'] as String) ||
+                        existing.containsKey(raw['id'])))
+                  raw['id'] as String,
+            },
+            previousCatalog,
+            report,
+          )
+        : null;
+
     final now = DateTime.now();
     final plans = [
       for (final raw in remote)
         if (StorePlugin.isValidId(
             raw['id'] is String ? raw['id'] as String : ''))
-          await _plan(raw, existing, appVersions, now),
+          await _plan(raw, existing, appVersions, now, filter, earlyStructure),
     ];
     final keptInvalid = <StorePlugin>[];
     for (final raw in remote) {
@@ -223,7 +241,8 @@ class PluginMirrorSync {
             home: previousCatalog.home,
             categories: previousCatalog.categories,
           )
-        : await _syncStructure(syncedIds, previousCatalog, report);
+        : earlyStructure ??
+            await _syncStructure(syncedIds, previousCatalog, report);
 
     final built = PluginCatalog(
       lastSync: DateTime.now(),
@@ -292,7 +311,9 @@ class PluginMirrorSync {
       }
     }
 
-    final skipped = plans.length - done;
+    // מה שסונן לא "כבר היה מעודכן".
+    final skipped =
+        plans.length - done - plans.where((p) => p.plugin.filteredOut).length;
     report(
       PluginSyncProgress(
         phase: PluginSyncPhase.done,
@@ -310,6 +331,10 @@ class PluginMirrorSync {
       storageFailure: storageFailure,
       versionMismatches: versionMismatches,
       cancelled: cancelled,
+      filteredOut: [
+        for (final plan in plans)
+          if (plan.plugin.filteredOut) plan.plugin.name,
+      ],
       incompatible: [
         for (final plan in plans)
           if (plan.isIncompatible)
@@ -317,6 +342,14 @@ class PluginMirrorSync {
       ],
     );
   }
+
+  /// קטגוריות החנות כפי שהסנכרון מחשב אותן, בלי לכתוב דבר. כשל אינו זורק:
+  /// חוזרות הקטגוריות של [previous].
+  Future<List<PluginStoreCategory>> fetchCategories(
+    Set<String> pluginIds,
+    PluginCatalog previous,
+  ) async =>
+      (await _syncStructure(pluginIds, previous, (_) {})).categories;
 
   static PluginCatalog _mergeConcurrentAdditions(
     PluginCatalog built,
@@ -363,9 +396,29 @@ class PluginMirrorSync {
     Map<String, StorePlugin> existing,
     List<String> appVersions,
     DateTime now,
+    PluginDownloadFilter filter,
+    _StoreStructure? structure,
   ) async {
     final remote = StorePlugin.fromApi(raw, client.baseUrl);
     final previous = existing[remote.id];
+
+    if (!filter.allows(remote.id, structure?.slugsOf(remote.id) ?? const [])) {
+      return _PluginPlan(
+        plugin: remote.copyWith(
+          filteredOut: true,
+          localFiles: const {},
+          clearImagePath: true,
+          screenshotPaths: const [],
+          manifestId: remote.manifestId ?? previous?.manifestId,
+        ),
+        previous: previous,
+        needsImage: false,
+        needsScreenshots: false,
+        missingBuilds: const [],
+        isIncompatible: false,
+        needsManifestId: false,
+      );
+    }
 
     var plugin = remote.copyWith(
       imagePath: remote.remoteImageUrl.isEmpty ? null : previous?.imagePath,

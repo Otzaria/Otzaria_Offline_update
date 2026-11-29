@@ -157,6 +157,41 @@ void main() {
       expect(catalog.lastSync, DateTime.utc(2026, 9, 1));
     });
 
+    test('תוסף שסוכם כמסונן אינו מיוצא ואינו נספר', () async {
+      final (:store, :appMirror) = _mirrors(temp);
+      await _seedApp(appMirror);
+      await store.save(
+        PluginCatalog(
+          plugins: [
+            _plugin(id: 'kept', name: 'נשאר'),
+            _plugin(id: 'cut', name: 'מסונן').copyWith(filteredOut: true),
+          ],
+          categories: const [
+            PluginStoreCategory(
+              slug: 'study',
+              name: 'לימוד',
+              pluginIds: ['kept', 'cut'],
+            ),
+          ],
+        ),
+      );
+
+      final dest = p.join(temp.path, 'dest');
+      final outcome = await StoreAppExporter(
+        store: store,
+        appMirror: appMirror,
+      ).exportTo(dest);
+
+      expect(outcome.plugins, 1);
+      final catalog = PluginCatalog.fromJson(
+        jsonDecode(
+          File(p.join(dest, 'Data', 'catalog.json')).readAsStringSync(),
+        ) as Map<String, dynamic>,
+      );
+      expect([for (final plugin in catalog.plugins) plugin.id], ['kept']);
+      expect(catalog.categories.single.pluginIds, ['kept']);
+    });
+
     test('תוסף שקובצו חסר מהדיסק מדווח כהושמט, והשאר נכתב', () async {
       final (:store, :appMirror) = _mirrors(temp);
       await _seedApp(appMirror);

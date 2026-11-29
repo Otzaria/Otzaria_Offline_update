@@ -23,6 +23,7 @@ abstract class AppStrings {
   SettingsScreenStrings get settings;
   SaferModeStrings get saferMode;
   PluginsStrings get plugins;
+  PluginFilterStrings get pluginFilter;
   FaqStrings get faq;
   CustomAppsStrings get customApps;
   ErrorReportsStrings get errorReports;
@@ -2748,4 +2749,62 @@ abstract class AndroidStrings {
   String get exportTarget;
   String version(String version, int code);
   String toolsPath(String path);
+}
+
+// ── סינון התוספים להורדה ──────────────────────────────────────────────────────
+
+abstract class PluginFilterStrings {
+  const PluginFilterStrings();
+
+  // ── שורת ההגדרות ──
+  String get settingsRowTitle;
+  String get settingsRowOff;
+
+  /// [count] התוספים שאינם יורדים לכונן.
+  String settingsRowOn(int count);
+
+  /// [count] התוספים החדשים שממתינים לבחירה.
+  String settingsRowPending(int count);
+  String get settingsRowReadOnly;
+
+  // ── דף הבחירה ──
+  String get pageTitle;
+  String get pageIntro;
+  String get loading;
+  String get offlineTitle;
+  String get offlineBody;
+  String errorDetails(String error);
+
+  /// כשל טעינה שאינו רשת (קובץ הסינון, קטלוג ריק שנדחה).
+  String get loadFailedTitle;
+  String get retry;
+  String get searchHint;
+  String get allPlugins;
+  String get categoriesTitle;
+  String get categoriesHint;
+  String get selectShown;
+  String get clearShown;
+  String selectedSummary(int selected, int total);
+  String get newBadge;
+  String get downloadCheckbox;
+  String get noResults;
+  String get save;
+  String get clearFilter;
+  String confirmDeleteTitle(int count);
+
+  /// [size] מגיע מעוצב מ-`formatBytes`; [more] הוא מספר השמות שלא הוצגו.
+  String confirmDeleteBody(List<String> names, int more, String size);
+  String get confirmDeleteButton;
+  String get saved;
+  String get savedFilterOff;
+  String saveFailed(String error);
+  String get busy;
+
+  // ── חנות לא מקוונת ──
+  String storeHiddenNotice(int count);
+
+  // ── באנר במסך הבית ──
+  String homePendingTitle(int count);
+  String homePendingBody(List<String> names, int more);
+  String get homePendingButton;
 }

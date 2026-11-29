@@ -1,4 +1,5 @@
 import '../models/plugin_catalog.dart';
+import '../models/plugin_download_filter.dart';
 import '../models/plugin_version_entry.dart';
 import '../models/plugins_online_status.dart';
 import '../models/store_plugin.dart';
@@ -24,6 +25,7 @@ class PluginOnlinePeek {
   /// ההצצה אמורה לדווח בדיוק על מה שסנכרון היה מביא.
   Future<PluginsOnlineStatus> peek({
     List<String> appVersions = const [],
+    PluginDownloadFilter filter = PluginDownloadFilter.none,
   }) async {
     final remote = _prepare(
       await client.fetchCatalog(),
@@ -36,10 +38,13 @@ class PluginOnlinePeek {
     final pendingMedia = <String>{};
     final mirrored = {for (final plugin in local.plugins) plugin.id: plugin};
     final sync = PluginMirrorSync(client: client, store: store);
+    final categoriesOf = await _unknownCategories(sync, remote, local, filter);
     for (final entry in remote) {
       final plugin = entry.plugin;
       if (!plugin.hasValidId) continue;
       final known = mirrored[plugin.id];
+      final slugs = known?.categorySlugs ?? categoriesOf[plugin.id] ?? const [];
+      if (!filter.allows(plugin.id, slugs)) continue;
       if (known != null) {
         final have = present.putIfAbsent(plugin.id, () => <String>{});
         for (final target in entry.builds) {
@@ -61,6 +66,8 @@ class PluginOnlinePeek {
       local: local,
       presentBuilds: present,
       pendingMedia: pendingMedia,
+      categoriesOf: categoriesOf,
+      filter: filter,
     );
   }
 
@@ -94,19 +101,52 @@ class PluginOnlinePeek {
     required Map<String, Set<String>> presentBuilds,
     List<String> appVersions = const [],
     Set<String> pendingMedia = const {},
+    Map<String, List<String>> categoriesOf = const {},
+    PluginDownloadFilter filter = PluginDownloadFilter.none,
   }) =>
       _compare(
         remote: _prepare(remote, baseUrl, appVersions),
         local: local,
         presentBuilds: presentBuilds,
         pendingMedia: pendingMedia,
+        categoriesOf: categoriesOf,
+        filter: filter,
       );
+
+  /// שיוך לקטגוריות של תוספים שאינם במראה, כמו שהסנכרון יחשב אותו. רשת רק
+  /// כשיש סינון קטגוריות ותוסף לא מוכר שעוד לא הוחלט עליו.
+  static Future<Map<String, List<String>>> _unknownCategories(
+    PluginMirrorSync sync,
+    List<_PluginTargets> remote,
+    PluginCatalog local,
+    PluginDownloadFilter filter,
+  ) async {
+    if (filter.excludedCategories.isEmpty) return const {};
+    final mirrored = {for (final plugin in local.plugins) plugin.id};
+    final ids = {
+      for (final entry in remote)
+        if (entry.plugin.hasValidId &&
+            !mirrored.contains(entry.plugin.id) &&
+            !filter.decisions.containsKey(entry.plugin.id))
+          entry.plugin.id,
+    };
+    if (ids.isEmpty) return const {};
+    final slugs = <String, List<String>>{};
+    for (final category in await sync.fetchCategories(ids, local)) {
+      for (final id in category.pluginIds) {
+        if (ids.contains(id)) (slugs[id] ??= <String>[]).add(category.slug);
+      }
+    }
+    return slugs;
+  }
 
   static PluginsOnlineStatus _compare({
     required List<_PluginTargets> remote,
     required PluginCatalog local,
     required Map<String, Set<String>> presentBuilds,
     required Set<String> pendingMedia,
+    required Map<String, List<String>> categoriesOf,
+    required PluginDownloadFilter filter,
   }) {
     final mirrored = {for (final plugin in local.plugins) plugin.id: plugin};
     final fresh = <String>[];
@@ -128,6 +168,15 @@ class PluginOnlinePeek {
 
       final targets = entry.builds;
       final known = mirrored[plugin.id];
+      final slugs = known?.categorySlugs ?? categoriesOf[plugin.id] ?? const [];
+      final decision = filter.decide(plugin.id, slugs);
+      if (decision != PluginDownloadDecision.include) {
+        // סנכרון רק רושם את התוסף בקטלוג כדי שאפשר יהיה לשאול עליו.
+        if (known == null && decision == PluginDownloadDecision.undecided) {
+          fresh.add(plugin.name);
+        }
+        continue;
+      }
       if (known == null) {
         // תוסף שאין לו אף בילד שירוץ על מה שבכונן אינו "חדש": סנכרון לא
         // יביא לו כלום, וההצצה חייבת לומר את מה שהסנכרון יעשה.

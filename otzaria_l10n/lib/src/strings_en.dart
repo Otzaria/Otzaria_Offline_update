@@ -45,6 +45,8 @@ class EnglishStrings extends AppStrings {
   @override
   PluginsStrings get plugins => const _Plugins();
   @override
+  PluginFilterStrings get pluginFilter => const _PluginFilter();
+  @override
   FaqStrings get faq => const _Faq();
   @override
   CustomAppsStrings get customApps => const _CustomApps();
@@ -5359,4 +5361,132 @@ class _Android extends AndroidStrings {
   String version(String version, int code) => 'Version $version (code $code)';
   @override
   String toolsPath(String path) => 'Android tools: $path';
+}
+
+class _PluginFilter extends PluginFilterStrings {
+  const _PluginFilter();
+
+  @override
+  String get settingsRowTitle => 'Plugin download filter';
+  @override
+  String get settingsRowOff => 'All plugins are downloaded to the drive.';
+  @override
+  String settingsRowOn(int count) => plural(
+        count,
+        one: 'One plugin is not downloaded to the drive.',
+        many: '$count plugins are not downloaded to the drive.',
+      );
+  @override
+  String settingsRowPending(int count) => plural(
+        count,
+        one: 'One new plugin is waiting for your choice.',
+        many: '$count new plugins are waiting for your choice.',
+      );
+  @override
+  String get settingsRowReadOnly =>
+      'The drive is write-protected, so the filter cannot be changed.';
+
+  @override
+  String get pageTitle => 'Plugin download filter';
+  @override
+  String get pageIntro =>
+      'Tick the plugins to download to the drive. A plugin that is not ticked '
+      'is not downloaded, and if it was already downloaded it is deleted from '
+      'the drive. The choice is saved on the drive and applies to every '
+      'download.';
+  @override
+  String get loading => 'Loading the plugin list from the Otzaria website…';
+  @override
+  String get offlineTitle => 'No network connection';
+  @override
+  String get offlineBody =>
+      'Choose the plugins on a computer with a network connection: the list '
+      'is loaded from the Otzaria website, and nothing is downloaded to the '
+      'drive.';
+  @override
+  String errorDetails(String error) => 'Details: $error';
+  @override
+  String get loadFailedTitle => 'Loading the plugin list failed';
+  @override
+  String get retry => 'Try again';
+  @override
+  String get searchHint => 'Search plugins';
+  @override
+  String get allPlugins => 'All';
+  @override
+  String get categoriesTitle => 'Categories';
+  @override
+  String get categoriesHint =>
+      'Unticking a category unticks all the plugins in it, and a new plugin '
+      'added to it is not downloaded.';
+  @override
+  String get selectShown => 'Select all shown';
+  @override
+  String get clearShown => 'Clear selection of shown';
+  @override
+  String selectedSummary(int selected, int total) =>
+      'Downloaded to the drive: $selected of $total';
+  @override
+  String get newBadge => 'New – waiting for your choice';
+  @override
+  String get downloadCheckbox => 'Download';
+  @override
+  String get noResults => 'No plugins found.';
+  @override
+  String get save => 'Save';
+  @override
+  String get clearFilter => 'Clear the filter';
+  @override
+  String confirmDeleteTitle(int count) => plural(
+        count,
+        one: 'Delete one plugin from the drive?',
+        many: 'Delete $count plugins from the drive?',
+      );
+  @override
+  String confirmDeleteBody(List<String> names, int more, String size) {
+    final suffix = more > 0 ? ' and $more more' : '';
+    return 'These will be deleted from the drive: ${names.join(', ')}$suffix. '
+        'This frees $size. An offline computer that already has the plugin '
+        'installed will keep using it, but will not get updates for it from '
+        'this drive.';
+  }
+
+  @override
+  String get confirmDeleteButton => 'Delete and save';
+  @override
+  String get saved => 'The choice was saved.';
+  @override
+  String get savedFilterOff =>
+      'The filter was cleared – all plugins will be downloaded next time.';
+  @override
+  String saveFailed(String error) => 'Saving the choice failed: $error';
+  @override
+  String get busy =>
+      'Cannot save right now: another operation is using the plugins on the '
+      'drive. Try again when it finishes.';
+
+  @override
+  String storeHiddenNotice(int count) => plural(
+        count,
+        one: 'One plugin is not on this drive, because of the plugin filter '
+            'set at download.',
+        many: '$count plugins are not on this drive, because of the plugin '
+            'filter set at download.',
+      );
+
+  @override
+  String homePendingTitle(int count) => plural(
+        count,
+        one: 'One new plugin is waiting for your choice',
+        many: '$count new plugins are waiting for your choice',
+      );
+  @override
+  String homePendingBody(List<String> names, int more) {
+    final suffix = more > 0 ? ' and $more more' : '';
+    return 'The plugin filter is on, so a new plugin is not downloaded until '
+        'you choose: ${names.join(', ')}$suffix.';
+  }
+
+  @override
+  String get homePendingButton => 'Choose plugins';
 }

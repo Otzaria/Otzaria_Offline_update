@@ -1,5 +1,8 @@
 export 'src/models/plugin_catalog.dart';
+export 'src/models/plugin_download_filter.dart';
+export 'src/models/plugin_filter_impact.dart';
 export 'src/models/plugin_install_status.dart';
+export 'src/models/plugin_selection_snapshot.dart';
 export 'src/models/plugin_store_category.dart';
 export 'src/models/plugin_store_home.dart';
 export 'src/models/plugin_sync_outcome.dart';
@@ -13,6 +16,7 @@ export 'src/services/installed_plugins_registry.dart';
 export 'src/services/installed_plugins_scanner.dart';
 export 'src/services/plugin_compatibility.dart';
 export 'src/services/plugin_direct_installer.dart';
+export 'src/services/plugin_download_filter_store.dart';
 export 'src/services/plugin_install_results.dart';
 export 'src/services/plugin_manifest_reader.dart';
 export 'src/services/plugin_mirror_store.dart';

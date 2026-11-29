@@ -158,6 +158,11 @@ const _noHebrewLettersInHebrew = {
 /// להיות שונה מהפלט ב-2 ובלי אף מונה כמספר; ב-0, 2 ו-1000 הספרה עדיין חובה.
 /// חריג שאינו רשום כאן נופל — כך מונה שנבלע עדיין נתפס.
 const _spelledOne = {
+  'pluginFilter.settingsRowOn#0',
+  'pluginFilter.settingsRowPending#0',
+  'pluginFilter.confirmDeleteTitle#0',
+  'pluginFilter.storeHiddenNotice#0',
+  'pluginFilter.homePendingTitle#0',
   'guide.chipAppsPending#0',
   'guide.chipAppsUpdates#0',
   'task.minutesLeft#0',
@@ -179,6 +184,11 @@ const _spelledOne = {
 
 /// הזוגי העברי ("שתי דקות") — אותו כלל ב-2, בעברית בלבד.
 const _spelledTwoInHebrew = {
+  'pluginFilter.settingsRowOn#0',
+  'pluginFilter.settingsRowPending#0',
+  'pluginFilter.confirmDeleteTitle#0',
+  'pluginFilter.storeHiddenNotice#0',
+  'pluginFilter.homePendingTitle#0',
   'guide.chipAppsPending#0',
   'guide.chipAppsUpdates#0',
   'task.minutesLeft#0',

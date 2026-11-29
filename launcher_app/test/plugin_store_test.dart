@@ -2454,4 +2454,32 @@ void main() {
     expect(sliver, isA<SliverPadding>());
     expect((sliver as SliverPadding).child, isA<SliverToBoxAdapter>());
   });
+
+  testWidgets('סינון ההורדה: הערה שקטה עם מספר המוסתרים, בלי כרטיס להם', (
+    tester,
+  ) async {
+    await seed(tester, catalog: [
+      storePlugin('a', name: 'נראה'),
+      storePlugin('b', name: 'מוסתר ראשון').copyWith(filteredOut: true),
+      storePlugin('c', name: 'מוסתר שני').copyWith(filteredOut: true),
+    ]);
+
+    await pumpScreen(tester, PluginsScreen(controller: plugins));
+    await tester.pumpAndSettle();
+
+    expect(find.text(stringsOf().pluginFilter.storeHiddenNotice(2)),
+        findsOneWidget);
+    expect(find.widgetWithText(PluginStoreCard, 'נראה'), findsOneWidget);
+    expect(find.text('מוסתר ראשון'), findsNothing);
+    expect(find.text('מוסתר שני'), findsNothing);
+  });
+
+  testWidgets('סינון ההורדה: בלי מוסתרים אין הערה', (tester) async {
+    await seed(tester, catalog: [storePlugin('a', name: 'נראה')]);
+
+    await pumpScreen(tester, PluginsScreen(controller: plugins));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('store.hiddenByFilter')), findsNothing);
+  });
 }

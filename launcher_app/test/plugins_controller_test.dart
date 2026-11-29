@@ -2094,6 +2094,171 @@ void main() {
       });
     });
   });
+
+  group('סינון ההורדה', () {
+    StorePlugin filtered(String id, {List<String> categories = const []}) =>
+        plugin(id, id, manifestId: id).copyWith(
+          filteredOut: true,
+          categorySlugs: categories,
+        );
+
+    Future<void> saveFilter(PluginDownloadFilter filter) =>
+        PluginDownloadFilterStore(
+          PluginMirrorStore(p.join(tempDir.path, 'mirror')).pluginsDir,
+        ).save(filter);
+
+    test('load מסתיר רשומות שסוננו וסופר אותן', () async {
+      await saveCatalog(
+        PluginCatalog(
+          plugins: [plugin('a', 'א', manifestId: 'a'), filtered('b')],
+        ),
+      );
+      await saveFilter(const PluginDownloadFilter(decisions: {'b': false}));
+
+      await controller.load();
+
+      expect([for (final p in controller.plugins) p.id], ['a']);
+      expect(controller.hiddenByFilter, 1);
+      expect(controller.downloadFilter.isActive, isTrue);
+    });
+
+    test('ממתינים להחלטה רק חדשים שלא הוחלט עליהם בסינון פעיל', () async {
+      await saveCatalog(
+        PluginCatalog(
+          plugins: [
+            plugin('a', 'א', manifestId: 'a'),
+            filtered('decided'),
+            filtered('fresh'),
+            filtered('byCategory', categories: ['x']),
+          ],
+        ),
+      );
+      await saveFilter(
+        const PluginDownloadFilter(
+          decisions: {'decided': false},
+          excludedCategories: {'x'},
+        ),
+      );
+
+      await controller.load();
+
+      expect(controller.hiddenByFilter, 3);
+      expect([
+        for (final p in controller.pendingFilterDecisions) p.id
+      ], [
+        'fresh',
+      ]);
+    });
+
+    test('בלי סינון פעיל אין רשומות מוסתרות ולא ממתינים', () async {
+      await saveCatalog(
+        PluginCatalog(plugins: [plugin('a', 'א', manifestId: 'a')]),
+      );
+
+      await controller.load();
+
+      expect(controller.hiddenByFilter, 0);
+      expect(controller.pendingFilterDecisions, isEmpty);
+      expect(controller.downloadFilter.isActive, isFalse);
+    });
+
+    test('applyDownloadFilter זורק PluginMirrorBusy כשהמראה תפוסה', () async {
+      await saveCatalog(
+        PluginCatalog(plugins: [plugin('a', 'א', manifestId: 'a')]),
+      );
+      await controller.load();
+      controller.mirrorWrittenElsewhere = () => true;
+
+      expect(controller.filterChangeBlockedReason, isNotNull);
+      await expectLater(
+        controller.applyDownloadFilter(
+          const PluginDownloadFilter(decisions: {'a': false}),
+        ),
+        throwsA(isA<PluginMirrorBusy>()),
+      );
+      expect([for (final p in controller.plugins) p.id], ['a']);
+    });
+
+    test('בזמן החלת הסינון סנכרון, מסירה ושינוי נוסף נחסמים', () async {
+      final manager = _GatedFilterManager(p.join(tempDir.path, 'mirror'));
+      final gated = PluginsModuleController(
+        mirrorRootDir: p.join(tempDir.path, 'mirror'),
+        manager: manager,
+      );
+      addTearDown(gated.dispose);
+
+      final run = gated.applyDownloadFilter(PluginDownloadFilter.none);
+      await manager.entered.future;
+
+      expect(gated.isApplyingFilter, isTrue);
+      expect(gated.syncBlockedReason(forDownload: true), isNotNull);
+      expect(gated.mirrorReadBlockedReason, isNotNull);
+      expect(gated.filterChangeBlockedReason, isNotNull);
+
+      manager.release.complete();
+      await run;
+      expect(gated.isApplyingFilter, isFalse);
+      expect(gated.syncBlockedReason(forDownload: true), isNull);
+    });
+
+    test('מחיקה שהשתנתה אחרי האישור נדחית כ-PluginMirrorBusy', () async {
+      final manager = _GatedFilterManager(p.join(tempDir.path, 'mirror'))
+        ..changed = true;
+      final gated = PluginsModuleController(
+        mirrorRootDir: p.join(tempDir.path, 'mirror'),
+        manager: manager,
+      );
+      addTearDown(gated.dispose);
+      manager.release.complete();
+
+      await expectLater(
+        gated.applyDownloadFilter(
+          PluginDownloadFilter.none,
+          confirmedRemovals: const {},
+        ),
+        throwsA(isA<PluginMirrorBusy>()),
+      );
+      expect(gated.isApplyingFilter, isFalse);
+    });
+
+    test('applyDownloadFilter כשפנוי שומר, מסמן וטוען מחדש', () async {
+      controller.dispose();
+      controller = PluginsModuleController(
+        mirrorRootDir: p.join(tempDir.path, 'mirror'),
+        httpClient: MockClient((_) async => http.Response('[]', 200)),
+      );
+      await saveCatalog(
+        PluginCatalog(
+          plugins: [
+            plugin('a', 'א', manifestId: 'a'),
+            plugin('b', 'ב', manifestId: 'b'),
+          ],
+        ),
+      );
+      await controller.load();
+      expect(controller.plugins, hasLength(2));
+
+      await controller.applyDownloadFilter(
+        const PluginDownloadFilter(decisions: {'a': true, 'b': false}),
+      );
+
+      expect([for (final p in controller.plugins) p.id], ['a']);
+      expect(controller.hiddenByFilter, 1);
+      expect(controller.downloadFilter.isActive, isTrue);
+      expect(controller.isApplyingFilter, isFalse);
+
+      await controller.applyDownloadFilter(PluginDownloadFilter.none);
+
+      expect(controller.plugins, hasLength(2));
+      expect(controller.hiddenByFilter, 0);
+
+      // הבדיקה מחדש של הקטלוג רצה ללא await; לא למחוק את התיקייה תחתיה.
+      for (var i = 0; i < 100 && controller.onlineCheckedAt == null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(controller.onlineCheckedAt, isNotNull);
+    });
+  });
 }
 
 List<int> _le16(int value) => [value & 0xff, (value >> 8) & 0xff];
@@ -2104,6 +2269,29 @@ List<int> _le32(int value) => [
       (value >> 16) & 0xff,
       (value >> 24) & 0xff,
     ];
+
+class _GatedFilterManager extends PluginsManager {
+  _GatedFilterManager(String mirrorRootDir)
+      : super(
+          resolveMirrorDir: () async => mirrorRootDir,
+          httpClient: MockClient((_) async => http.Response('[]', 200)),
+        );
+
+  final Completer<void> entered = Completer<void>();
+  final Completer<void> release = Completer<void>();
+  bool changed = false;
+
+  @override
+  Future<PluginFilterImpact> applyDownloadFilter(
+    PluginDownloadFilter next, {
+    Set<String>? confirmedRemovals,
+  }) async {
+    if (!entered.isCompleted) entered.complete();
+    await release.future;
+    if (changed) throw PluginFilterImpactChanged();
+    return const PluginFilterImpact([]);
+  }
+}
 
 class _RecordingInstallManager extends PluginsManager {
   _RecordingInstallManager(String mirrorRootDir, String launchPath)

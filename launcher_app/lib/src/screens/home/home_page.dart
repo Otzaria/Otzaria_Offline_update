@@ -29,6 +29,7 @@ class HomeActions {
     this.onRecheck = _noop,
     this.onOpenSection = _noopSection,
     this.onOpenNewPlugins = _noop,
+    this.onOpenPluginFilter = _noop,
     this.onOpenSettings = _noop,
     this.onHelp = _noop,
     this.onToggleLanguage = _noop,
@@ -62,6 +63,9 @@ class HomeActions {
 
   /// מהפס שבבית: החנות נפתחת על "חדשים".
   final VoidCallback onOpenNewPlugins;
+
+  /// מהפס של תוספים שממתינים לבחירה: דף סינון ההורדה.
+  final VoidCallback onOpenPluginFilter;
   final VoidCallback onOpenSettings;
   final VoidCallback onHelp;
   final VoidCallback onToggleLanguage;
@@ -157,6 +161,8 @@ class HomePage extends StatelessWidget {
         final below = [
           ..._libraryNotices(context),
           if (model.showsNewPlugins) _newPluginsBanner(context),
+          if (model.showsPendingPluginDecisions)
+            _pendingPluginDecisionsBanner(context),
         ];
         final list = Center(
           child: ConstrainedBox(
@@ -438,6 +444,28 @@ class HomePage extends StatelessWidget {
         ActionButton.ghost(
           text: g.toPluginsButton,
           onPressed: actions.onOpenNewPlugins,
+        ),
+      ],
+    );
+  }
+
+  Widget _pendingPluginDecisionsBanner(BuildContext context) {
+    final t = context.strings.pluginFilter;
+    final names = model.pendingPluginDecisions;
+    const shown = 3;
+    return NoticeBanner(
+      key: const ValueKey('home.pendingPluginDecisions'),
+      kind: NoticeKind.banner,
+      leading: const IconTile(icon: FluentIcons.filter_24_regular),
+      title: t.homePendingTitle(names.length),
+      body: t.homePendingBody(
+        names.take(shown).toList(),
+        names.length > shown ? names.length - shown : 0,
+      ),
+      actions: [
+        ActionButton.ghost(
+          text: t.homePendingButton,
+          onPressed: actions.onOpenPluginFilter,
         ),
       ],
     );

@@ -48,6 +48,8 @@ class HebrewStrings extends AppStrings {
   @override
   PluginsStrings get plugins => const _Plugins();
   @override
+  PluginFilterStrings get pluginFilter => const _PluginFilter();
+  @override
   FaqStrings get faq => const _Faq();
   @override
   CustomAppsStrings get customApps => const _CustomApps();
@@ -5068,4 +5070,130 @@ class _Android extends AndroidStrings {
       'גרסה ${_ltr(version)} (קוד ${_ltr('$code')})';
   @override
   String toolsPath(String path) => 'כלי Android: ${_ltr(path)}';
+}
+
+class _PluginFilter extends PluginFilterStrings {
+  const _PluginFilter();
+
+  @override
+  String get settingsRowTitle => 'סינון תוספים להורדה';
+  @override
+  String get settingsRowOff => 'כל התוספים יורדים לכונן.';
+  @override
+  String settingsRowOn(int count) => plural(
+        count,
+        one: 'תוסף אחד לא יורד לכונן.',
+        two: 'שני תוספים לא יורדים לכונן.',
+        many: '$count תוספים לא יורדים לכונן.',
+      );
+  @override
+  String settingsRowPending(int count) => plural(
+        count,
+        one: 'תוסף חדש אחד ממתין לבחירה.',
+        two: 'שני תוספים חדשים ממתינים לבחירה.',
+        many: '$count תוספים חדשים ממתינים לבחירה.',
+      );
+  @override
+  String get settingsRowReadOnly =>
+      'הכונן מוגן מכתיבה, ולכן אי אפשר לשנות את הסינון.';
+
+  @override
+  String get pageTitle => 'סינון תוספים להורדה';
+  @override
+  String get pageIntro =>
+      'סמן את התוספים שיורדו לכונן. תוסף שאינו מסומן לא יורד, ואם כבר ירד – '
+      'יימחק מהכונן. הבחירה נשמרת בכונן וחלה על כל הורדה.';
+  @override
+  String get loading => 'טוען את רשימת התוספים מאתר אוצריא…';
+  @override
+  String get offlineTitle => 'אין חיבור לרשת';
+  @override
+  String get offlineBody =>
+      'את בחירת התוספים עושים במחשב עם רשת: הרשימה נטענת מאתר אוצריא, בלי '
+      'להוריד דבר לכונן.';
+  @override
+  String errorDetails(String error) => 'פרטים: $error';
+  @override
+  String get loadFailedTitle => 'טעינת רשימת התוספים נכשלה';
+  @override
+  String get retry => 'נסה שוב';
+  @override
+  String get searchHint => 'חיפוש תוסף';
+  @override
+  String get allPlugins => 'הכול';
+  @override
+  String get categoriesTitle => 'קטגוריות';
+  @override
+  String get categoriesHint =>
+      'ביטול סימון של קטגוריה מבטל את כל התוספים שבה, ותוסף חדש שיתווסף אליה '
+      'לא יורד.';
+  @override
+  String get selectShown => 'בחירת כל המוצגים';
+  @override
+  String get clearShown => 'ביטול בחירת המוצגים';
+  @override
+  String selectedSummary(int selected, int total) =>
+      'יורדים לכונן: $selected מתוך $total';
+  @override
+  String get newBadge => 'חדש – ממתין לבחירה';
+  @override
+  String get downloadCheckbox => 'להוריד';
+  @override
+  String get noResults => 'לא נמצאו תוספים.';
+  @override
+  String get save => 'שמירה';
+  @override
+  String get clearFilter => 'ביטול הסינון';
+  @override
+  String confirmDeleteTitle(int count) => plural(
+        count,
+        one: 'למחוק תוסף אחד מהכונן?',
+        two: 'למחוק שני תוספים מהכונן?',
+        many: 'למחוק $count תוספים מהכונן?',
+      );
+  @override
+  String confirmDeleteBody(List<String> names, int more, String size) {
+    final suffix = more > 0 ? ' ועוד $more' : '';
+    return 'יימחקו מהכונן: ${names.join(', ')}$suffix. יתפנו $size. מחשב לא '
+        'מקוון שהתוסף כבר מותקן בו ימשיך להשתמש בו, אבל לא יקבל לו עדכונים '
+        'מהכונן הזה.';
+  }
+
+  @override
+  String get confirmDeleteButton => 'מחיקה ושמירה';
+  @override
+  String get saved => 'הבחירה נשמרה.';
+  @override
+  String get savedFilterOff => 'הסינון בוטל – כל התוספים יורדו בהורדה הבאה.';
+  @override
+  String saveFailed(String error) => 'שמירת הבחירה נכשלה: $error';
+  @override
+  String get busy =>
+      'אי אפשר לשמור עכשיו: פעולה אחרת משתמשת בתוספים שבכונן. נסה שוב '
+      'כשתסתיים.';
+
+  @override
+  String storeHiddenNotice(int count) => plural(
+        count,
+        one: 'תוסף אחד אינו בכונן הזה, לפי סינון התוספים שנקבע בהורדה.',
+        two: 'שני תוספים אינם בכונן הזה, לפי סינון התוספים שנקבע בהורדה.',
+        many: '$count תוספים אינם בכונן הזה, לפי סינון התוספים שנקבע בהורדה.',
+      );
+
+  @override
+  String homePendingTitle(int count) => plural(
+        count,
+        one: 'תוסף חדש ממתין לבחירה',
+        two: 'שני תוספים חדשים ממתינים לבחירה',
+        many: '$count תוספים חדשים ממתינים לבחירה',
+      );
+  @override
+  String homePendingBody(List<String> names, int more) {
+    final suffix = more > 0 ? ' ועוד $more' : '';
+    return 'סינון התוספים פעיל, ולכן תוסף חדש לא יורד עד שתבחר: '
+        '${names.join(', ')}$suffix.';
+  }
+
+  @override
+  String get homePendingButton => 'לבחירת התוספים';
 }

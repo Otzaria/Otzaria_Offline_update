@@ -190,6 +190,15 @@ class PluginsModuleController extends ChangeNotifier
 
   DateTime? lastSync;
 
+  /// סינון ההורדה שבכונן (`download_filter.json`). [plugins] כבר בלי מה שסונן.
+  PluginDownloadFilter downloadFilter = PluginDownloadFilter.none;
+
+  /// רשומות בקטלוג שאינן בכונן בגלל הסינון — לא מוצגות בחנות, רק נספרות.
+  int hiddenByFilter = 0;
+
+  /// תוספים חדשים שהסינון מחכה להחלטה עליהם, ועד אז אינם יורדים.
+  List<StorePlugin> pendingFilterDecisions = const [];
+
   /// שורש קובצי החנות במראה — ממנו נבנים נתיבי התמונות המוחלטים.
   String? pluginsDir;
 
@@ -353,7 +362,28 @@ class PluginsModuleController extends ChangeNotifier
       // למטה מחושבות מיד אחרי ההצבה של `installed`.
       appVersion = await installedAppVersion?.call();
       final snapshot = await _manager.load();
-      plugins = snapshot.catalog.plugins;
+      final all = snapshot.catalog.plugins;
+      PluginDownloadFilter filter;
+      try {
+        filter = await _manager.loadDownloadFilter();
+      } on FileSystemException catch (e) {
+        // רק "ממתינים לבחירה" תלוי בקובץ; ההסתרה עצמה כתובה בקטלוג.
+        filter = PluginDownloadFilter.none;
+        AppLogger.instance.info('קריאת סינון התוספים נכשלה: $e');
+      }
+      plugins = [
+        for (final plugin in all)
+          if (!plugin.filteredOut) plugin,
+      ];
+      downloadFilter = filter;
+      hiddenByFilter = all.length - plugins.length;
+      pendingFilterDecisions = [
+        for (final plugin in all)
+          if (plugin.filteredOut &&
+              filter.decide(plugin.id, plugin.categorySlugs) ==
+                  PluginDownloadDecision.undecided)
+            plugin,
+      ];
       categories = snapshot.catalog.categories;
       lastSync = snapshot.catalog.lastSync;
       _applyInstalledState(
@@ -703,6 +733,7 @@ class PluginsModuleController extends ChangeNotifier
   String? syncBlockedReason({bool forDownload = false}) {
     // "עדכון הכול" משחרר את המראה בין מסירה למסירה, אבל עוד לא סיים.
     final busy = isReadingMirror ||
+        _applyingFilter ||
         isUpdatingAll ||
         (!forDownload && (syncBlockedElsewhere?.call() ?? false));
     return busy ? AppL10n.strings.plugins.syncBlockedSnack : null;
@@ -780,6 +811,11 @@ class PluginsModuleController extends ChangeNotifier
         AppLogger.instance.warn(
           'גרסת המניפסט שונה מזו שבאתר: '
           '${outcome.versionMismatches.join(', ')}',
+        );
+      }
+      if (outcome.filteredOut.isNotEmpty) {
+        AppLogger.instance.info(
+          'תוספים שלא ירדו בגלל הסינון: ${outcome.filteredOut.length}',
         );
       }
       if (outcome.incompatible.isNotEmpty) {
@@ -913,6 +949,78 @@ class PluginsModuleController extends ChangeNotifier
     return versions.where((v) => v.isNotEmpty).toList(growable: false);
   }
 
+  // ── סינון ההורדה ──────────────────────────────────────────────────────────
+
+  /// הרשימה החיה מהאתר למסך הבחירה. **רשת**, בלי לכתוב דבר; זורק כשאין.
+  Future<PluginSelectionSnapshot> fetchSelection() => _manager.fetchSelection();
+
+  /// מה ש-[next] ימחק מהכונן — לאישור לפני השמירה.
+  Future<PluginFilterImpact> downloadFilterImpact(PluginDownloadFilter next) =>
+      _manager.downloadFilterImpact(next);
+
+  bool _applyingFilter = false;
+  bool get isApplyingFilter => _applyingFilter;
+
+  /// למה אי אפשר לשנות את הסינון עכשיו, או `null`: השינוי מוחק קבצים מהמראה.
+  String? get filterChangeBlockedReason {
+    final busy = isSyncing ||
+        _applyingFilter ||
+        isReadingMirror ||
+        isUpdatingAll ||
+        (mirrorWrittenElsewhere?.call() ?? false) ||
+        (syncBlockedElsewhere?.call() ?? false);
+    return busy ? AppL10n.strings.pluginFilter.busy : null;
+  }
+
+  /// שומר את [next] בכונן ומוחק את מה שאינו נבחר. זורק [PluginMirrorBusy]
+  /// כשפעולה אחרת אוחזת במראה.
+  Future<PluginFilterImpact> applyDownloadFilter(
+    PluginDownloadFilter next, {
+    Set<String>? confirmedRemovals,
+  }) async {
+    if (filterChangeBlockedReason case final reason?) {
+      throw PluginMirrorBusy(reason);
+    }
+    _applyingFilter = true;
+    notifyListeners();
+    final PluginFilterImpact impact;
+    try {
+      try {
+        impact = await _manager.applyDownloadFilter(
+          next,
+          confirmedRemovals: confirmedRemovals,
+        );
+      } on PluginFilterImpactChanged {
+        // סנכרון שינה את הכונן בזמן האישור: המחיקה כבר אינה זו שאושרה.
+        throw PluginMirrorBusy(AppL10n.strings.pluginFilter.busy);
+      }
+      final removed = impact.removed.length;
+      final freed = formatBytes(impact.totalBytes);
+      if (next.isActive) {
+        AppLogger.instance.info('סינון התוספים נשמר; נמחקו $removed ($freed)');
+      } else {
+        AppLogger.instance.info('סינון התוספים בוטל; נמחקו $removed ($freed)');
+      }
+    } finally {
+      _applyingFilter = false;
+      if (!isDisposed) notifyListeners();
+    }
+    if (isDisposed) return impact;
+    await load();
+    // תשובת הבדיקה הקודמת מנתה תוספים שהוחרגו עכשיו, או לא מנתה שנבחרו.
+    if (!isDisposed) unawaited(_recheckCatalog());
+    return impact;
+  }
+
+  Future<void> _recheckCatalog() async {
+    try {
+      await _peekCatalog(await _appVersions());
+      if (!isDisposed) notifyListeners();
+    } catch (e) {
+      AppLogger.instance.info('בדיקת הקטלוג אחרי שינוי הסינון לא הצליחה: $e');
+    }
+  }
+
   // ── פעולות על תוסף בודד ───────────────────────────────────────────────────
 
   StorePlugin? byId(String id) => _pluginsById[id];
@@ -950,6 +1058,8 @@ class PluginsModuleController extends ChangeNotifier
         'appVersion': appVersion,
         'installed': Map<String, String>.of(installed),
         'lastSync': lastSync?.toIso8601String(),
+        'downloadFilterActive': downloadFilter.isActive,
+        'hiddenByFilter': hiddenByFilter,
         'inventory': [
           for (final plugin in plugins)
             {
@@ -1006,7 +1116,7 @@ class PluginsModuleController extends ChangeNotifier
   String? get mirrorReadBlockedReason {
     final t = AppL10n.strings.plugins;
     if (isSyncing) return t.actionsBlockedSyncing;
-    if (mirrorWrittenElsewhere?.call() ?? false) {
+    if (_applyingFilter || (mirrorWrittenElsewhere?.call() ?? false)) {
       return t.actionsBlockedElsewhere;
     }
     return null;
