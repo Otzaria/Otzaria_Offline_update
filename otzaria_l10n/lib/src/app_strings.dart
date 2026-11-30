@@ -539,6 +539,13 @@ abstract class GuidanceStrings {
   String get downloadBody;
   String get downloadButton;
 
+  String get synchronizeAllTitle;
+  String get synchronizeAllBody;
+  String get synchronizeAllButton;
+  String get synchronizeAllRunning;
+  String get synchronizeAllCancelling;
+  String get synchronizeAllCancel;
+
   /// [version] — גרסת אוצריא שבכונן, כשהיא חלק מהעדכון.
   String updateHereTooNote(String? version);
 

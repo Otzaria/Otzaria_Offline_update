@@ -123,6 +123,10 @@ class HomeViewModel {
     this.downloadResultWaiting = false,
     this.isCheckingOnline = false,
     this.updatingLauncherFirst = false,
+    this.canSynchronizeAll = false,
+    this.synchronizingAll = false,
+    this.synchronizationCancelling = false,
+    this.canCancelSynchronization = false,
     this.checkingNow = false,
     this.checkBlocked = false,
     this.launcher,
@@ -274,6 +278,10 @@ class HomeViewModel {
 
   /// הכפתור הראשי מעדכן את הכלי לפני השאר — מחוון בו.
   final bool updatingLauncherFirst;
+  final bool canSynchronizeAll;
+  final bool synchronizingAll;
+  final bool synchronizationCancelling;
+  final bool canCancelSynchronization;
 
   /// "בדוק עכשיו" רץ (מקומית ואז ברשת) — מחוון במקום הקישור.
   final bool checkingNow;
@@ -486,6 +494,10 @@ HomeViewModel homeViewModelOf(AppSession s) {
     downloadResultWaiting: s.tasks.downloadParked,
     isCheckingOnline: s.isCheckingOnline,
     updatingLauncherFirst: s.updatingLauncherFirst,
+    canSynchronizeAll: s.canSynchronizeAll,
+    synchronizingAll: s.synchronizingAll,
+    synchronizationCancelling: s.synchronizationCancelling,
+    canCancelSynchronization: s.canCancelSynchronization,
     checkingNow: s.isCheckingNow,
     checkBlocked: s.checkNowBlocked,
     launcher: launcher,

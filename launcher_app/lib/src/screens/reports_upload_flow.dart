@@ -46,10 +46,16 @@ class ReportsUploadOutcome {
 Future<ReportsUploadOutcome?> uploadAllReports(
   BuildContext context, {
   ErrorReportsController? errorReports,
+  bool confirmLargeBatch = true,
+  bool Function()? isCancelled,
   void Function(bool active)? onActiveChanged,
   void Function(bool uploading)? onUploadingChanged,
 }) async {
-  if (errorReports == null || errorReports.isUploading) return null;
+  if (errorReports == null ||
+      errorReports.isUploading ||
+      (isCancelled?.call() ?? false)) {
+    return null;
+  }
   if (errorReports.isCollecting) {
     UiSnack.show(AppL10n.strings.errorReports.uploadCollectingBusy);
     return null;
@@ -59,16 +65,19 @@ Future<ReportsUploadOutcome?> uploadAllReports(
   try {
     final reportCount = errorReports.outboxCount;
     if (reportCount <= 0 || !context.mounted) return null;
-    if (!await _confirmUploads(
-      context,
-      errorReports: errorReports,
-      reportCount: reportCount,
-    )) {
+    if (confirmLargeBatch &&
+        !await _confirmUploads(
+          context,
+          errorReports: errorReports,
+          reportCount: reportCount,
+        )) {
       return null;
     }
 
+    if (!context.mounted || (isCancelled?.call() ?? false)) return null;
     onUploadingChanged?.call(true);
     announced = true;
+    if (isCancelled?.call() ?? false) return null;
     final s = AppL10n.strings.errorReports;
     final result = await errorReports.upload();
     final ReportsUploadOutcome outcome;

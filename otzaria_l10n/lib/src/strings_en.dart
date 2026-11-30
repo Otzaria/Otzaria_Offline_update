@@ -994,6 +994,22 @@ class _Guide extends GuidanceStrings {
   @override
   String get downloadButton => 'Download everything to the drive';
   @override
+  String get synchronizeAllTitle => 'Synchronize in one step';
+  @override
+  String get synchronizeAllBody =>
+      'This updates the updater, restarting it if needed, downloads the '
+      'components selected in Settings, and sends reports already in the '
+      'outbox. Smart search is included unless its download is disabled. '
+      'No new reports are collected or feedback consent granted.';
+  @override
+  String get synchronizeAllButton => 'Synchronize all';
+  @override
+  String get synchronizeAllRunning => 'Synchronization is running';
+  @override
+  String get synchronizeAllCancelling => 'Stopping synchronization';
+  @override
+  String get synchronizeAllCancel => 'Cancel synchronization';
+  @override
   String updateHereTooNote(String? version) => version == null
       ? 'The drive already holds an update not installed on this computer. '
           'You can install it now, or after the download.'

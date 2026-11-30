@@ -958,6 +958,22 @@ class _Guide extends GuidanceStrings {
   @override
   String get downloadButton => 'הורדת הכול לכונן';
   @override
+  String get synchronizeAllTitle => 'סנכרון בלחיצה אחת';
+  @override
+  String get synchronizeAllBody =>
+      'הלחיצה מעדכנת את כלי העדכון, עם הפעלה מחדש לפי הצורך, '
+      'מורידה את הרכיבים שנבחרו בהגדרות ושולחת את הדיווחים שכבר בתיבת היוצאים. '
+      'חיפוש חכם ייכלל אם הורדתו לא כובתה. לא ייאספו דיווחים חדשים '
+      'ולא תישמר הסכמה חדשה למשוב.';
+  @override
+  String get synchronizeAllButton => 'סנכרן הכל';
+  @override
+  String get synchronizeAllRunning => 'הסנכרון פועל';
+  @override
+  String get synchronizeAllCancelling => 'עוצר את הסנכרון';
+  @override
+  String get synchronizeAllCancel => 'ביטול הסנכרון';
+  @override
   String updateHereTooNote(String? version) => version == null
       ? 'בכונן כבר יש עדכון שלא הותקן במחשב הזה. אפשר להתקין אותו עכשיו, '
           'או אחרי ההורדה.'
