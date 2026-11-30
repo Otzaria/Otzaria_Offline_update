@@ -123,6 +123,7 @@ class HomeViewModel {
     this.downloadResultWaiting = false,
     this.isCheckingOnline = false,
     this.updatingLauncherFirst = false,
+    this.showSynchronizeAll = false,
     this.canSynchronizeAll = false,
     this.synchronizingAll = false,
     this.synchronizationCancelling = false,
@@ -278,6 +279,7 @@ class HomeViewModel {
 
   /// הכפתור הראשי מעדכן את הכלי לפני השאר — מחוון בו.
   final bool updatingLauncherFirst;
+  final bool showSynchronizeAll;
   final bool canSynchronizeAll;
   final bool synchronizingAll;
   final bool synchronizationCancelling;
@@ -494,6 +496,7 @@ HomeViewModel homeViewModelOf(AppSession s) {
     downloadResultWaiting: s.tasks.downloadParked,
     isCheckingOnline: s.isCheckingOnline,
     updatingLauncherFirst: s.updatingLauncherFirst,
+    showSynchronizeAll: !s.readOnly && !s.shouldAskPersonalScope,
     canSynchronizeAll: s.canSynchronizeAll,
     synchronizingAll: s.synchronizingAll,
     synchronizationCancelling: s.synchronizationCancelling,

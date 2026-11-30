@@ -85,11 +85,13 @@ class AppSession extends ChangeNotifier {
     @visibleForTesting LibraryManager? libraryManager,
     @visibleForTesting PluginsManager? pluginsManager,
     @visibleForTesting LauncherSelfUpdater? launcherUpdater,
+    @visibleForTesting AfterLauncherUpdateStore? afterLauncherUpdate,
     @visibleForTesting this.closeDeliveryPatience = const Duration(seconds: 10),
     @visibleForTesting WriteBehindPool? driveWrites,
   })  : _prefsDir = prefsDir,
         _noticesStore = noticesStore,
         _injectedDriveWrites = driveWrites,
+        _injectedAfterLauncherUpdate = afterLauncherUpdate,
         _injectedSleepInhibitor = sleepInhibitor,
         _backgroundPriority =
             backgroundPriority ?? BackgroundPriority.instance {
@@ -1082,7 +1084,8 @@ class AppSession extends ChangeNotifier {
   bool _synchronizationCancelled = false;
 
   bool get synchronizingAll => _synchronizingAll;
-  bool get synchronizationCancelling => _synchronizationCancelled;
+  bool get synchronizationCancelling =>
+      _synchronizingAll && _synchronizationCancelled;
   bool get canCancelSynchronization =>
       _synchronizingAll && !_synchronizationCancelled && !exitPending;
 
@@ -1335,8 +1338,9 @@ class AppSession extends ChangeNotifier {
   Future<void> installLauncherUpdate() =>
       _fromLauncherPage(_launcherFlow.install);
 
+  final AfterLauncherUpdateStore? _injectedAfterLauncherUpdate;
   late final AfterLauncherUpdateStore _afterLauncherUpdate =
-      AfterLauncherUpdateStore(stateFilesDir);
+      _injectedAfterLauncherUpdate ?? AfterLauncherUpdateStore(stateFilesDir);
 
   /// הכפתור הראשי של הבית מעדכן את הכלי לפני השאר.
   bool get updatingLauncherFirst => _launcherFirstThen != null;

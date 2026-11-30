@@ -11,6 +11,7 @@ import 'package:launcher_app/src/app_report/launcher_crash_session.dart';
 import 'package:launcher_app/src/controllers/app_reports_controller.dart';
 import 'package:launcher_app/src/controllers/custom_apps_controller.dart';
 import 'package:launcher_app/src/controllers/download_plan.dart';
+import 'package:launcher_app/src/controllers/error_reports_controller.dart';
 import 'package:launcher_app/src/controllers/launcher_update_controller.dart';
 import 'package:launcher_app/src/controllers/launcher_update_flow.dart';
 import 'package:launcher_app/src/controllers/library_module_controller.dart';
@@ -124,7 +125,9 @@ void main() {
     LibraryManager? libraryManager,
     PluginsManager? pluginsManager,
     LauncherSelfUpdater? launcherUpdater,
+    AfterLauncherUpdateStore? afterLauncherUpdate,
     SearchFeedbackController? searchFeedback,
+    ErrorReportsController? errorReports,
     Duration closeDeliveryPatience = const Duration(seconds: 10),
     WriteBehindPool? driveWrites,
   }) {
@@ -150,7 +153,9 @@ void main() {
       libraryManager: libraryManager,
       pluginsManager: pluginsManager,
       launcherUpdater: launcherUpdater,
+      afterLauncherUpdate: afterLauncherUpdate,
       searchFeedback: searchFeedback,
+      errorReports: errorReports,
       closeDeliveryPatience: closeDeliveryPatience,
       driveWrites: driveWrites,
     );
@@ -1733,6 +1738,301 @@ void main() {
       expect(task, isA<DownloadTask>());
       expect((task! as DownloadTask).components, [MirrorComponent.library]);
       expect(s.library.downloadStatus, isNot(MirrorDownloadStatus.idle));
+    });
+
+    group('explicit one-step synchronization', () {
+      Future<(AppSession, _Engines)> ready({
+        SemanticDownloadPreference semantic = SemanticDownloadPreference.ask,
+        bool library = true,
+        LauncherSelfUpdater? launcher,
+        AfterLauncherUpdateStore? continuation,
+        ErrorReportsController? reports,
+        bool readOnly = false,
+      }) async {
+        await settings.update(settings.settings.copyWith(
+          personalModeAsked: true,
+          syncApp: false,
+          syncLibrary: library,
+          syncPlugins: false,
+          semanticDownload: semantic,
+        ));
+        final engines = _Engines(tempDir.path);
+        final s = session(
+          readOnly: readOnly,
+          otzariaManager: engines.otzaria,
+          libraryManager: engines.library,
+          pluginsManager: engines.plugins,
+          launcherUpdater: launcher ?? (_SteppedLauncher()..ready = null),
+          afterLauncherUpdate: continuation,
+          errorReports: reports,
+          searchFeedback: SearchFeedbackController(
+            transport: SearchFeedbackTransport(p.join(tempDir.path, 'sf')),
+            resolveSource: () async => null,
+          ),
+        );
+        allProven(s);
+        s.library
+          ..status = LibraryModuleStatus.upToDate
+          ..onlineLatestVersion = 9;
+        s.launcherUpdate.onlineCheckedAt = DateTime.now();
+        await s.launcherUpdate.checkForUpdate();
+        return (s, engines);
+      }
+
+      File marker() => File(p.join(
+            tempDir.path,
+            AppPaths.logsDirName,
+            'after_launcher_update.json',
+          ));
+
+      Future<void> release(Completer<void> gate, Future<void> run) async {
+        if (!gate.isCompleted) gate.complete();
+        await run;
+      }
+
+      test('selected downloads finish before one outbox upload; settings stay unchanged',
+          () async {
+        final (s, engines) = await ready();
+        final before = settings.settings.toJson();
+        final gate = engines.library.downloadGate = Completer<void>();
+        final run = s.synchronizeAll();
+        try {
+          await waitFor(() => engines.library.downloadCalls == 1);
+          expect(engines.library.downloadCalls, 1);
+          expect(s.synchronizingAll, isTrue);
+          expect(homeViewModelOf(s).canSynchronizeAll, isFalse);
+          expect(prompts.calls, isNot(contains('uploadReports')));
+          await release(gate, run);
+          expect(prompts.uploadConfirmations, [false]);
+          expect(engines.plugins.syncCalls, 0);
+          expect(engines.plugins.storeAppCalls, 0);
+          expect(settings.settings.toJson(), before);
+          expect(s.synchronizingAll, isFalse);
+        } finally {
+          await release(gate, run);
+        }
+      });
+
+      for (final preference in [
+        SemanticDownloadPreference.ask,
+        SemanticDownloadPreference.never,
+      ]) {
+        test('one-step semantic choice respects $preference without saving consent',
+            () async {
+          final (s, engines) = await ready(semantic: preference);
+          s.library.onlineSemanticPending = true;
+          final before = settings.settings.toJson();
+          await s.synchronizeAll();
+          expect(
+            engines.library.semanticDownloads,
+            [preference == SemanticDownloadPreference.ask],
+          );
+          expect(s.tasks.downloadTask?.phase, isNot(DownloadTaskPhase.question));
+          expect(prompts.calls, isNot(contains('askSemantic')));
+          expect(settings.settings.toJson(), before);
+          expect(prompts.uploadConfirmations, [false]);
+        });
+      }
+
+      test('no selected downloads still sends the existing outbox without collecting',
+          () async {
+        final reports = _StopRecordingReports(tempDir.path);
+        final (s, engines) = await ready(library: false, reports: reports);
+        await s.synchronizeAll();
+        expect(engines.library.downloadCalls, 0);
+        expect(prompts.calls, isNot(contains('noSyncSelection')));
+        expect(prompts.uploadConfirmations, [false]);
+        expect(reports.queueLookups, 0);
+      });
+
+      test('normal report action keeps the large-batch confirmation', () async {
+        final (s, _) = await ready(library: false);
+        await s.uploadReports();
+        expect(prompts.uploadConfirmations, [true]);
+      });
+
+      test('a second click cannot start another synchronization', () async {
+        final (s, _) = await ready(library: false);
+        final gate = prompts.uploadGate = Completer<void>();
+        final run = s.synchronizeAll();
+        try {
+          await waitFor(() => prompts.uploadConfirmations.isNotEmpty);
+          expect(prompts.uploadConfirmations, [false]);
+          await s.synchronizeAll();
+          expect(prompts.uploadConfirmations, [false]);
+          expect(s.synchronizingAll, isTrue);
+        } finally {
+          await release(gate, run);
+        }
+        expect(s.synchronizingAll, isFalse);
+      });
+
+      test('cancelling downloads stops the remaining combined action', () async {
+        final reports = _StopRecordingReports(tempDir.path);
+        final (s, engines) = await ready(reports: reports);
+        final gate = engines.library.downloadGate = Completer<void>();
+        final run = s.synchronizeAll();
+        Future<void>? cancel;
+        try {
+          await waitFor(() => engines.library.downloadCalls == 1);
+          expect(engines.library.downloadCalls, 1);
+          cancel = s.cancelSynchronization();
+          expect(s.synchronizationCancelling, isTrue);
+          await release(gate, run);
+          await cancel;
+          expect(prompts.uploadConfirmations, isEmpty);
+          expect(reports.stopCalls, greaterThanOrEqualTo(1));
+          expect(s.tasks.downloadTask?.phase, DownloadTaskPhase.cancelled);
+          expect(await marker().exists(), isFalse);
+          expect(s.synchronizationCancelling, isFalse);
+        } finally {
+          await release(gate, run);
+          await cancel;
+        }
+      });
+
+      test('Stop during report sending reaches the real controller and stays cancelled',
+          () async {
+        final reports = _StopRecordingReports(tempDir.path);
+        final (s, _) = await ready(library: false, reports: reports);
+        final gate = prompts.uploadGate = Completer<void>();
+        prompts.announceUpload = true;
+        final run = s.synchronizeAll();
+        try {
+          await waitFor(() => prompts.uploadCancellationChecks.isNotEmpty);
+          expect(s.uploadingReports, isTrue);
+          s.stopReports();
+          expect(reports.stopCalls, 1);
+          expect(prompts.uploadCancellationChecks.single(), isTrue);
+          expect(s.synchronizationCancelling, isTrue);
+        } finally {
+          await release(gate, run);
+        }
+        expect(s.synchronizingAll, isFalse);
+        expect(s.uploadingReports, isFalse);
+      });
+
+      test('cancellation while checking the updater prevents install and upload',
+          () async {
+        final launcher = _SteppedLauncher()
+          ..ready = null
+          ..queuePeeks = true;
+        final (s, _) = await ready(library: false, launcher: launcher);
+        s.launcherUpdate.onlineCheckedAt = null;
+        final run = s.synchronizeAll();
+        try {
+          await waitFor(() => launcher.queuedPeeks.length == 1);
+          expect(launcher.queuedPeeks, hasLength(1));
+          await s.cancelSynchronization();
+          launcher.queuedPeeks.single.complete(
+            _SteppedLauncher._release('v9.0.0'),
+          );
+          await run;
+          expect(launcher.calls, isNot(contains('download')));
+          expect(launcher.calls, isNot(contains('apply')));
+          expect(prompts.uploadConfirmations, isEmpty);
+          expect(await marker().exists(), isFalse);
+        } finally {
+          for (final gate in launcher.queuedPeeks) {
+            if (!gate.isCompleted) gate.complete(null);
+          }
+          if (!launcher.gate.isCompleted) launcher.gate.complete();
+          await run;
+        }
+      });
+
+      test('cancel while saving restart intent removes a late marker and never installs',
+          () async {
+        final entered = Completer<void>();
+        final identity = Completer<String>();
+        final store = AfterLauncherUpdateStore(
+          p.join(tempDir.path, AppPaths.logsDirName),
+          machineKey: () {
+            entered.complete();
+            return identity.future;
+          },
+        );
+        final launcher = _SteppedLauncher()..restarts = true;
+        final (s, _) = await ready(
+          library: false,
+          launcher: launcher,
+          continuation: store,
+        );
+        final run = s.synchronizeAll();
+        try {
+          await entered.future;
+          await s.cancelSynchronization();
+          identity.complete('machine|account');
+          await run;
+          expect(launcher.calls, isNot(contains('apply')));
+          expect(prompts.uploadConfirmations, isEmpty);
+          expect(await marker().exists(), isFalse);
+        } finally {
+          if (!identity.isCompleted) identity.complete('machine|account');
+          await run;
+        }
+      });
+
+      test('self-update records same-machine intent before restart and resumes once',
+          () async {
+        final launcher = _SteppedLauncher()..restarts = true;
+        final (s, engines) = await ready(library: false, launcher: launcher);
+        await s.synchronizeAll();
+        expect(launcher.calls, contains('apply'));
+        expect(prompts.calls, isNot(contains('confirmLauncherInstall')));
+        expect(prompts.uploadConfirmations, isEmpty);
+        expect(engines.library.downloadCalls, 0);
+        final saved = jsonDecode(await marker().readAsString()) as Map;
+        expect(saved['then'], 'synchronizeAll');
+        expect(saved['machineKey'], await LibraryStateStore.currentMachineKey());
+        s.dispose();
+        sessions.remove(s);
+
+        final resumed = session(
+          launcherUpdater: _SteppedLauncher()..ready = null,
+        )..start();
+        await waitFor(() => prompts.uploadConfirmations.isNotEmpty);
+        expect(prompts.uploadConfirmations, [false]);
+        expect(await marker().exists(), isFalse);
+        expect(resumed.synchronizingAll, isFalse);
+      });
+
+      test('manual-restart platform continues in this process without another prompt',
+          () async {
+        final launcher = _SteppedLauncher();
+        final (s, _) = await ready(library: false, launcher: launcher);
+        await s.synchronizeAll();
+        expect(launcher.calls, contains('apply'));
+        expect(prompts.calls, isNot(contains('confirmLauncherInstall')));
+        expect(prompts.uploadConfirmations, [false]);
+        expect(await marker().exists(), isFalse);
+      });
+
+      test('read-only, initial-scope and active report work refuse the action',
+          () async {
+        final (readOnly, readOnlyEngines) = await ready(readOnly: true);
+        expect(readOnly.canSynchronizeAll, isFalse);
+        await readOnly.synchronizeAll();
+        expect(readOnlyEngines.library.downloadCalls, 0);
+        final (s, engines) = await ready();
+        await settings.update(settings.settings.copyWith(personalModeAsked: false));
+        expect(s.canSynchronizeAll, isFalse);
+        await s.synchronizeAll();
+        await settings.update(settings.settings.copyWith(personalModeAsked: true));
+        s.errorReports.isCollecting = true;
+        expect(s.canSynchronizeAll, isFalse);
+        await s.synchronizeAll();
+        expect(engines.library.downloadCalls, 0);
+        expect(prompts.uploadConfirmations, isEmpty);
+      });
+
+      test('a failed upload releases the one-step guard without masking the error',
+          () async {
+        final (s, _) = await ready(library: false);
+        prompts.uploadFailure = StateError('fixture upload failure');
+        await expectLater(s.synchronizeAll(), throwsStateError);
+        expect(s.synchronizingAll, isFalse);
+      });
     });
 
     group('הכפתור הראשי מעדכן את הכלי קודם', () {
@@ -3357,21 +3657,31 @@ class _FakePrompts implements SessionPrompts {
 
   @override
   Future<void> uploadReports({
+    bool confirmLargeBatch = true,
     required bool Function() isCancelled,
     required void Function(bool active) onActiveChanged,
     required void Function(bool uploading) onUploadingChanged,
   }) async {
     calls.add('uploadReports');
+    uploadConfirmations.add(confirmLargeBatch);
+    uploadCancellationChecks.add(isCancelled);
     // כמו `uploadAllReports`: הסימון נדלק לפני כל await.
     onActiveChanged(true);
     try {
+      if (announceUpload) onUploadingChanged(true);
       await uploadGate?.future;
+      if (uploadFailure case final error?) throw error;
     } finally {
+      if (announceUpload) onUploadingChanged(false);
       onActiveChanged(false);
     }
   }
 
   Completer<void>? uploadGate;
+  final uploadConfirmations = <bool>[];
+  final uploadCancellationChecks = <bool Function()>[];
+  bool announceUpload = false;
+  Object? uploadFailure;
 }
 
 class _RecordingStartupSession extends AppSession {
@@ -3484,6 +3794,7 @@ class _ScriptedLibrary extends LibraryManager {
   /// מחסום: ההורדה ממתינה לו — כדי להחזיק אותה פתוחה בזמן פעולה אחרת.
   Completer<void>? downloadGate;
   int downloadCalls = 0;
+  final semanticDownloads = <bool>[];
 
   /// מה שהמוריד האמיתי זרק; `null` = ההורדה מצליחה.
   Object? error;
@@ -3510,6 +3821,7 @@ class _ScriptedLibrary extends LibraryManager {
     bool Function()? isCancelled,
   }) async {
     downloadCalls++;
+    semanticDownloads.add(includeSemanticSearch);
     await downloadGate?.future;
     if (error case final failure?) throw failure;
     return const MirrorDownloadOutcome();
@@ -3661,4 +3973,27 @@ class _Engines {
 class _ThrowingDropPool extends WriteBehindPool {
   @override
   int abandonPending() => throw StateError('drop failed');
+}
+
+class _StopRecordingReports extends ErrorReportsController {
+  _StopRecordingReports(String root)
+      : super(
+          outbox: DirectoryReportOutbox(p.join(root, 'sync-outbox')),
+          resolveQueue: () async => throw StateError('collection is out of scope'),
+        );
+
+  int stopCalls = 0;
+  int queueLookups = 0;
+
+  @override
+  Future<ReportCollectOutcome> collect() async {
+    queueLookups++;
+    throw StateError('collection is out of scope');
+  }
+
+  @override
+  void stop() {
+    stopCalls++;
+    super.stop();
+  }
 }

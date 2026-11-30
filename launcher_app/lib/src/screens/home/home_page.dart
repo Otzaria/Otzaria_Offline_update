@@ -142,7 +142,8 @@ class HomePage extends StatelessWidget {
               ..._driveNotices(context),
               ..._notices(context),
               ..._libraryNotices(context),
-              if (!model.readOnly) _synchronizeAllBanner(context),
+              if (model.showSynchronizeAll && !model.readOnly)
+                _synchronizeAllBanner(context),
               if (foundNothingText(context, model) case final text?)
                 NoticeBanner(
                   key: ShellKeys.heroFoundNothing,
@@ -164,7 +165,8 @@ class HomePage extends StatelessWidget {
         }
         const padding = LayoutConstraints.pagePadding;
         final below = [
-          if (!model.readOnly) _synchronizeAllBanner(context),
+          if (model.showSynchronizeAll && !model.readOnly)
+                _synchronizeAllBanner(context),
           ..._libraryNotices(context),
           if (model.showsNewPlugins) _newPluginsBanner(context),
           if (model.showsPendingPluginDecisions)
