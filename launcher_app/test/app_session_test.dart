@@ -1991,10 +1991,16 @@ void main() {
         final resumed = session(
           launcherUpdater: _SteppedLauncher()..ready = null,
         )..start();
-        await waitFor(() => prompts.uploadConfirmations.isNotEmpty);
-        expect(prompts.uploadConfirmations, [false]);
-        expect(await marker().exists(), isFalse);
-        expect(resumed.synchronizingAll, isFalse);
+        try {
+          await waitFor(() => prompts.uploadConfirmations.isNotEmpty);
+          expect(prompts.uploadConfirmations, [false]);
+          expect(await marker().exists(), isFalse);
+          expect(resumed.synchronizingAll, isFalse);
+        } finally {
+          // Startup loads plugins independently of the selected sync stages.
+          // Join that load before the shared teardown disposes this session.
+          await resumed.plugins.refreshInstalled();
+        }
       });
 
       test('manual-restart platform continues in this process without another prompt',
