@@ -28,7 +28,7 @@ import 'package:launcher_app/src/shell/home_guidance.dart';
 import 'package:launcher_app/src/shell/home_guidance_session.dart';
 import 'package:launcher_app/src/shell/shell_keys.dart';
 import 'package:launcher_app/src/widgets/widgets_exports.dart'
-    show ActionButton, AppDialog, UiSnack;
+    show ActionButton, AppDialog;
 import 'package:library_manager/library_manager.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_manager/otzaria_manager.dart' show OtzariaCapabilities;
@@ -966,7 +966,7 @@ void main() {
         expect(result?.severity, ReportsUploadSeverity.success);
       } finally {
         try {
-          UiSnack.hide();
+          await tester.pump(const Duration(seconds: 7));
         } finally {
           try {
             await tester.pumpWidget(const SizedBox.shrink());
@@ -1006,7 +1006,7 @@ void main() {
         expect(find.text(t.uploadLongDialogTitle), findsNothing);
       } finally {
         try {
-          UiSnack.hide();
+          await tester.pump(const Duration(seconds: 7));
         } finally {
           try {
             await tester.pumpWidget(const SizedBox.shrink());
@@ -1058,7 +1058,7 @@ void main() {
           await run;
         } finally {
           try {
-            UiSnack.hide();
+            await tester.pump(const Duration(seconds: 7));
           } finally {
             try {
               await tester.pumpWidget(const SizedBox.shrink());
@@ -1099,7 +1099,7 @@ void main() {
         expect(outbox.reports, hasLength(1));
       } finally {
         try {
-          UiSnack.hide();
+          await tester.pump(const Duration(seconds: 7));
         } finally {
           try {
             await tester.pumpWidget(const SizedBox.shrink());
@@ -1150,7 +1150,7 @@ void main() {
           await run;
         } finally {
           try {
-            UiSnack.hide();
+            await tester.pump(const Duration(seconds: 7));
           } finally {
             try {
               await tester.pumpWidget(const SizedBox.shrink());

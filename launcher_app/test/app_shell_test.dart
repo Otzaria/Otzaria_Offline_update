@@ -146,7 +146,10 @@ void main() {
     if (section == ShellSection.settings) {
       await tester.tap(find.byTooltip(shell.settingsTooltip));
     } else {
-      await tester.tap(find.byKey(ShellKeys.tile(section)));
+      final tile = find.byKey(ShellKeys.tile(section));
+      await tester.ensureVisible(tile);
+      expect(tile.hitTestable(), findsOneWidget);
+      await tester.tap(tile);
     }
     await tester.pump();
   }
@@ -1362,7 +1365,10 @@ void main() {
       expect(nav.showsTask, isFalse);
       await back(tester);
 
-      await tester.tap(find.byKey(ShellKeys.heroShowProgress));
+      final showProgress = find.byKey(ShellKeys.heroShowProgress);
+      await tester.ensureVisible(showProgress);
+      expect(showProgress.hitTestable(), findsOneWidget);
+      await tester.tap(showProgress);
       await tester.pump();
       expect(nav.showsTask, isTrue);
       expect(s.tasks.isCurrentUpdate(id), isTrue);
