@@ -148,6 +148,7 @@ void main() {
     } else {
       final tile = find.byKey(ShellKeys.tile(section));
       await tester.ensureVisible(tile);
+      await tester.pump();
       expect(tile.hitTestable(), findsOneWidget);
       await tester.tap(tile);
     }
@@ -1367,6 +1368,7 @@ void main() {
 
       final showProgress = find.byKey(ShellKeys.heroShowProgress);
       await tester.ensureVisible(showProgress);
+      await tester.pump();
       expect(showProgress.hitTestable(), findsOneWidget);
       await tester.tap(showProgress);
       await tester.pump();
