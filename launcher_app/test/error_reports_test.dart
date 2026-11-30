@@ -965,9 +965,15 @@ void main() {
         expect(collectionLookups, 0);
         expect(result?.severity, ReportsUploadSeverity.success);
       } finally {
-        UiSnack.hide();
-        await tester.pumpWidget(const SizedBox.shrink());
-        c.dispose();
+        try {
+          UiSnack.hide();
+        } finally {
+          try {
+            await tester.pumpWidget(const SizedBox.shrink());
+          } finally {
+            c.dispose();
+          }
+        }
       }
     });
 
@@ -999,9 +1005,15 @@ void main() {
         expect(outbox.reports, hasLength(10));
         expect(find.text(t.uploadLongDialogTitle), findsNothing);
       } finally {
-        UiSnack.hide();
-        await tester.pumpWidget(const SizedBox.shrink());
-        c.dispose();
+        try {
+          UiSnack.hide();
+        } finally {
+          try {
+            await tester.pumpWidget(const SizedBox.shrink());
+          } finally {
+            c.dispose();
+          }
+        }
       }
     });
 
@@ -1038,14 +1050,23 @@ void main() {
         expect(outbox.reports, hasLength(10));
       } finally {
         cancelled = true;
-        if (find.text(t.uploadLongDialogConfirm).evaluate().isNotEmpty) {
-          await tester.tap(find.text(t.uploadLongDialogConfirm));
-          await tester.pumpAndSettle();
+        try {
+          if (find.text(t.uploadLongDialogConfirm).evaluate().isNotEmpty) {
+            await tester.tap(find.text(t.uploadLongDialogConfirm));
+            await tester.pumpAndSettle();
+          }
+          await run;
+        } finally {
+          try {
+            UiSnack.hide();
+          } finally {
+            try {
+              await tester.pumpWidget(const SizedBox.shrink());
+            } finally {
+              c.dispose();
+            }
+          }
         }
-        await run;
-        UiSnack.hide();
-        await tester.pumpWidget(const SizedBox.shrink());
-        c.dispose();
       }
     });
 
@@ -1077,9 +1098,15 @@ void main() {
         expect(uploading, [true, false]);
         expect(outbox.reports, hasLength(1));
       } finally {
-        UiSnack.hide();
-        await tester.pumpWidget(const SizedBox.shrink());
-        c.dispose();
+        try {
+          UiSnack.hide();
+        } finally {
+          try {
+            await tester.pumpWidget(const SizedBox.shrink());
+          } finally {
+            c.dispose();
+          }
+        }
       }
     });
 
@@ -1116,13 +1143,22 @@ void main() {
         expect(outbox.reports, hasLength(2));
         expect(result?.severity, ReportsUploadSeverity.info);
       } finally {
-        c.stop();
-        if (!release.isCompleted) release.complete();
-        await tester.pumpAndSettle();
-        await run;
-        UiSnack.hide();
-        await tester.pumpWidget(const SizedBox.shrink());
-        c.dispose();
+        try {
+          c.stop();
+          if (!release.isCompleted) release.complete();
+          await tester.pumpAndSettle();
+          await run;
+        } finally {
+          try {
+            UiSnack.hide();
+          } finally {
+            try {
+              await tester.pumpWidget(const SizedBox.shrink());
+            } finally {
+              c.dispose();
+            }
+          }
+        }
       }
     });
   });
