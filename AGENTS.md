@@ -1172,6 +1172,14 @@ group (delta chain). A generation with no anchor-only machine stays one windows
 group. Only the newest installer's generation is added. `_pick` gives a machine
 without a windows set the anchor plan, never a windows chain. `semantic_delta_scenarios_test.dart`.
 
+**The downloading machine's own smart-search record shapes the download.**
+Excluding it ("its Otzaria fetches online") stranded a user who downloads and
+installs on one computer: on a windows set, each download brought the anchor
+set it refuses, and the drive never matched (#361). `_semanticFleet` reads
+`liveSemanticStates()` whole, but only *other* machines suppress the
+installers' fresh-install machine: a windows set here is no base for a new
+computer. `online_request_count_test.dart`.
+
 **A markerless model folder may be repaired only when its pinned identity
 and file names are recognized.**
 Issue #136 (2026-10-28) got stuck before repair because a known partial model

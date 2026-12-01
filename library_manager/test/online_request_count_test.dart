@@ -1683,7 +1683,7 @@ void main() {
           );
           final persisted = await LibraryStateStore(
             p.join(dataDir, LibraryStateStore.fileName),
-          ).liveSemanticStates(excludeOwn: true);
+          ).liveSemanticStates();
           expect(persisted, hasLength(1));
           expect(persisted.single.generation, SemanticModelGeneration.round2);
         });
@@ -1712,27 +1712,98 @@ void main() {
       });
     });
 
-    test(
-      'the online machine\'s own record does not shape the download',
-      () async {
-        await online(() async {
-          await LibraryStateStore(
-            p.join(dataDir, LibraryStateStore.fileName),
-          ).recordOwnSemanticState(
-            const SemanticMachineState(supportsWindows: true, family: null),
-          );
-          final manager = LibraryManager(dataDir: dataDir);
-          addTearDown(manager.dispose);
+    test('the downloading machine\'s own record shapes the download, since it '
+        'may install from the drive too (#361)', () async {
+      await online(() async {
+        await LibraryStateStore(
+          p.join(dataDir, LibraryStateStore.fileName),
+        ).recordOwnSemanticState(
+          const SemanticMachineState(supportsWindows: true, family: null),
+        );
+        final manager = LibraryManager(dataDir: dataDir);
+        addTearDown(manager.dispose);
 
-          await manager.downloadToMirror(
-            includeSemanticSearch: true,
-            onCompanionWarning: (_, _) {},
-          );
+        await manager.downloadToMirror(
+          includeSemanticSearch: true,
+          onCompanionWarning: (_, _) {},
+        );
 
-          expect(vectorTags(), ['vectors-v2-20261011']);
-        });
-      },
-    );
+        expect(vectorTags(), [
+          'vectors-windows-v2-20261011',
+          'vectors-v2-20261011',
+        ]);
+      });
+    });
+
+    test('another machine of the installers\' generation still replaces the '
+        'fresh-install anchor machine (#361)', () async {
+      const windowsSet = SemanticMachineState(
+        supportsWindows: true,
+        family: SemanticVectorsFamily.windows,
+        libraryVersion: 40,
+        identityDigest: 'identity',
+        generation: SemanticModelGeneration.qa491,
+        setGeneration: SemanticModelGeneration.qa491,
+      );
+      final store = LibraryStateStore(
+        p.join(dataDir, LibraryStateStore.fileName),
+      );
+      await store.recordOwnSemanticState(windowsSet);
+      final file = File(p.join(dataDir, LibraryStateStore.fileName));
+      final json = jsonDecode(await file.readAsString()) as Map;
+      final records = json['semanticMachines'] as Map;
+      records['offline-pc|user'] = {
+        ...windowsSet.toJson(),
+        'seen': (records.values.single as Map)['seen'],
+      };
+      await file.writeAsString(jsonEncode(json));
+      final manager = LibraryManager(
+        dataDir: dataDir,
+        mirroredOtzariaVersions: () async => ['v0.9.98.3'],
+      );
+      addTearDown(manager.dispose);
+
+      final fleet = await manager.semanticFleetForTest();
+
+      expect(fleet.groups, hasLength(1));
+      expect(fleet.groups.single.family, SemanticVectorsFamily.windows);
+      expect(fleet.groups.single.machines, hasLength(2));
+    });
+
+    test('a machine that downloads and installs on a windows set gets its '
+        'windows group, beside the anchor base a fresh install needs '
+        '(#361)', () async {
+      await LibraryStateStore(
+        p.join(dataDir, LibraryStateStore.fileName),
+      ).recordOwnSemanticState(
+        const SemanticMachineState(
+          supportsWindows: true,
+          family: SemanticVectorsFamily.windows,
+          libraryVersion: 40,
+          identityDigest: 'identity',
+          generation: SemanticModelGeneration.qa491,
+          setGeneration: SemanticModelGeneration.qa491,
+        ),
+      );
+      final manager = LibraryManager(
+        dataDir: dataDir,
+        mirroredOtzariaVersions: () async => ['v0.9.98.3'],
+      );
+      addTearDown(manager.dispose);
+
+      final fleet = await manager.semanticFleetForTest();
+
+      expect(
+        [
+          for (final group in fleet.groups)
+            (group.generation, group.family, group.keepsWindowsSets),
+        ],
+        [
+          (SemanticModelGeneration.qa491, SemanticVectorsFamily.legacy, false),
+          (SemanticModelGeneration.qa491, SemanticVectorsFamily.windows, true),
+        ],
+      );
+    });
 
     test('machines that all support windows vectors cost one more call, and '
         'only while that family is unpublished', () async {
