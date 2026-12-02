@@ -922,7 +922,8 @@ void main() {
   });
 
   group('explicit outbox upload', () {
-    testWidgets('explicit action sends queued reports with the existing batch delay',
+    testWidgets(
+        'explicit action sends queued reports with the existing batch delay',
         (tester) async {
       for (var i = 0; i < 10; i++) {
         outbox.add('queued$i');
@@ -1017,7 +1018,8 @@ void main() {
       }
     });
 
-    testWidgets('cancellation during the ordinary batch prompt wins over approval',
+    testWidgets(
+        'cancellation during the ordinary batch prompt wins over approval',
         (tester) async {
       for (var i = 0; i < 10; i++) {
         outbox.add('queued$i');

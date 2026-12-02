@@ -460,6 +460,9 @@ class AppSession extends ChangeNotifier {
     onResume: () {
       if (!reportsBlocked) _feedbackSync.resume();
     },
+    onStateChanged: () {
+      if (isActive) notifyListeners();
+    },
   );
 
   late final SearchFeedbackAutoSync _feedbackSync = SearchFeedbackAutoSync(
@@ -557,6 +560,7 @@ class AppSession extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _wakeSynchronization?.call();
     _sleepInhibitor.dispose();
     _setBackground(false);
     if (LauncherCrashSession.closeGuard == confirmClose) {
@@ -1082,6 +1086,7 @@ class AppSession extends ChangeNotifier {
 
   bool _synchronizingAll = false;
   bool _synchronizationCancelled = false;
+  VoidCallback? _wakeSynchronization;
 
   bool get synchronizingAll => _synchronizingAll;
   bool get synchronizationCancelling =>
@@ -1129,10 +1134,34 @@ class AppSession extends ChangeNotifier {
 
   Future<void> _continueSynchronization() async {
     if (!_synchronizingAll) {
-      if (!canSynchronizeAll) return;
+      while (!canSynchronizeAll) {
+        if (!await _waitForSynchronization(() => canSynchronizeAll)) return;
+      }
       await _withSynchronization(_synchronizeDownloadsAndReports);
     } else {
       await _synchronizeDownloadsAndReports();
+    }
+  }
+
+  Future<bool> _waitForSynchronization(bool Function() ready) async {
+    bool stopped() =>
+        !isActive || _closing || readOnly || _synchronizationCancelled;
+    if (stopped()) return false;
+    final changed = Completer<void>();
+    void wake() {
+      if (!changed.isCompleted && (stopped() || ready())) changed.complete();
+    }
+
+    final signals = Listenable.merge([this, _errorReports, tasks]);
+    signals.addListener(wake);
+    _wakeSynchronization = wake;
+    try {
+      wake();
+      await changed.future;
+      return !stopped();
+    } finally {
+      signals.removeListener(wake);
+      _wakeSynchronization = null;
     }
   }
 
@@ -1143,6 +1172,13 @@ class AppSession extends ChangeNotifier {
     }
     if (!isActive || _closing || _synchronizationCancelled || reportsBlocked) {
       return;
+    }
+    bool reportsReady() =>
+        !_errorReports.isUploading &&
+        !_errorReports.isCollecting &&
+        !_offers.uploadActive;
+    while (!reportsReady()) {
+      if (!await _waitForSynchronization(reportsReady)) return;
     }
     await uploadReports(confirmLargeBatch: false);
   }
@@ -1350,7 +1386,9 @@ class AppSession extends ChangeNotifier {
   /// בהפעלה החדשה — או מיד, כשהכלי לא הופעל מחדש (ביטול, כשל, macOS).
   Future<void> launcherFirst(AfterLauncherUpdate then) async {
     if (_launcherFirstThen != null || !isActive) return;
-    if (then == AfterLauncherUpdate.synchronizeAll && !_synchronizingAll) return;
+    if (then == AfterLauncherUpdate.synchronizeAll && !_synchronizingAll) {
+      return;
+    }
     final c = _launcherUpdate;
     // בדיקה שנכשלה בעלייה או ישנה אינה הוכחה שאין גרסה חדשה — כמו בשאר הרכיבים.
     if ((then == AfterLauncherUpdate.download ||
@@ -1445,11 +1483,15 @@ class AppSession extends ChangeNotifier {
     // This action's visible disclosure includes updating and restarting the tool.
     // The install flow still rechecks active work before replacing it.
     final approved = combined
-        ? _synchronizingAll && !_synchronizationCancelled && isActive && !_closing
+        ? _synchronizingAll &&
+            !_synchronizationCancelled &&
+            isActive &&
+            !_closing
         : await prompts.confirmLauncherInstall(
             version,
-            whatsNew:
-                _whatsNewAlreadyShown ? null : _launcherUpdate.downloadedWhatsNew,
+            whatsNew: _whatsNewAlreadyShown
+                ? null
+                : _launcherUpdate.downloadedWhatsNew,
           );
     if (!approved || then == null) return approved;
     final saved = await _afterLauncherUpdate.save(then);
@@ -1563,6 +1605,7 @@ class AppSession extends ChangeNotifier {
   Future<bool> _closeApproved(bool approved) async {
     if (!approved) return false;
     _closing = true;
+    _wakeSynchronization?.call();
     if (_launcherFirstThen != null) await _afterLauncherUpdate.clear();
     return true;
   }

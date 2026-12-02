@@ -166,7 +166,7 @@ class HomePage extends StatelessWidget {
         const padding = LayoutConstraints.pagePadding;
         final below = [
           if (model.showSynchronizeAll && !model.readOnly)
-                _synchronizeAllBanner(context),
+            _synchronizeAllBanner(context),
           ..._libraryNotices(context),
           if (model.showsNewPlugins) _newPluginsBanner(context),
           if (model.showsPendingPluginDecisions)
@@ -245,7 +245,8 @@ class HomePage extends StatelessWidget {
           ActionButton.neutral(
             key: ShellKeys.synchronizeAll,
             text: g.synchronizeAllButton,
-            onPressed: model.canSynchronizeAll ? actions.onSynchronizeAll : null,
+            onPressed:
+                model.canSynchronizeAll ? actions.onSynchronizeAll : null,
           ),
       ],
     );

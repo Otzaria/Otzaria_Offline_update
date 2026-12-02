@@ -25,8 +25,9 @@ class AfterLauncherUpdateStore {
   /// `false` כשלא נכתב — ואז אין למה לחזור אחרי ההפעלה מחדש.
   Future<bool> save(AfterLauncherUpdate then, {DateTime? now}) async {
     try {
-      final machineKey =
-          then == AfterLauncherUpdate.synchronizeAll ? await _machineKey() : null;
+      final machineKey = then == AfterLauncherUpdate.synchronizeAll
+          ? await _machineKey()
+          : null;
       if (machineKey != null && machineKey.isEmpty) return false;
       await _file.parent.create(recursive: true);
       await _file.writeAsString(

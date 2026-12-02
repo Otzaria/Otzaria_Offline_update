@@ -59,7 +59,8 @@ void main() {
   for (final language in AppLanguage.values) {
     for (final width in [360.0, 1000.0]) {
       for (final scale in [1.0, 1.3]) {
-        testWidgets('visible sync disclosure and action: $language $width $scale',
+        testWidgets(
+            'visible sync disclosure and action: $language $width $scale',
             (tester) async {
           var starts = 0;
           var ordinaryDownloads = 0;
@@ -176,7 +177,8 @@ void main() {
         actions: actions,
       );
       await reveal(tester, ShellKeys.cancelSynchronization);
-      expect(find.text(stringsOf().guide.synchronizeAllCancelling), findsOneWidget);
+      expect(find.text(stringsOf().guide.synchronizeAllCancelling),
+          findsOneWidget);
       final button = tester
           .widget<ActionButton>(find.byKey(ShellKeys.cancelSynchronization));
       expect(button.onPressed, isNull);

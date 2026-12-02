@@ -19,9 +19,11 @@ void main() {
 
   File marker() => File(p.join(root.path, 'after_launcher_update.json'));
 
-  test('combined continuation is bound to the same machine and account', () async {
+  test('combined continuation is bound to the same machine and account',
+      () async {
     final store = onMachine('machine-a|account-a');
-    expect(await store.save(AfterLauncherUpdate.synchronizeAll, now: now), isTrue);
+    expect(
+        await store.save(AfterLauncherUpdate.synchronizeAll, now: now), isTrue);
     final json = jsonDecode(await marker().readAsString()) as Map;
     expect(json['machineKey'], 'machine-a|account-a');
     expect(
@@ -33,7 +35,8 @@ void main() {
   });
 
   for (final other in ['machine-b|account-a', 'machine-a|account-b']) {
-    test('combined continuation is consumed without running on $other', () async {
+    test('combined continuation is consumed without running on $other',
+        () async {
       await onMachine('machine-a|account-a')
           .save(AfterLauncherUpdate.synchronizeAll, now: now);
       expect(await onMachine(other).take(now: now), isNull);
@@ -82,12 +85,14 @@ void main() {
     expect(await marker().exists(), isFalse);
   });
 
-  test('unavailable identity never creates or resumes combined intent', () async {
+  test('unavailable identity never creates or resumes combined intent',
+      () async {
     final store = AfterLauncherUpdateStore(
       root.path,
       machineKey: () async => throw StateError('identity unavailable'),
     );
-    expect(await store.save(AfterLauncherUpdate.synchronizeAll, now: now), isFalse);
+    expect(await store.save(AfterLauncherUpdate.synchronizeAll, now: now),
+        isFalse);
     expect(await marker().exists(), isFalse);
     await onMachine('same').save(AfterLauncherUpdate.synchronizeAll, now: now);
     expect(await store.take(now: now), isNull);
