@@ -2,12 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 import 'package:test/test.dart';
+
+import 'support/semantic_fixtures.dart';
 
 void main() {
   const tag = 'v30-20260930165019';
@@ -23,7 +24,7 @@ void main() {
     'digest': 'sha256:$digest',
   };
   Map<String, Object?> release() => {
-    'tag_name': 'vectors-$tag',
+    'tag_name': '${fixtureModel.prefix}$tag',
     'assets': [asset()],
   };
 
@@ -33,12 +34,13 @@ void main() {
     existing = File(p.join(mirror, SemanticSearchAssets.manifestFileName));
     await existing.parent.create(recursive: true);
     await existing.writeAsString('existing mirror must survive');
+    await storeCatalog(mirror);
   });
   tearDown(() async => temporary.delete(recursive: true));
 
   Future<void> rejectMetadata(Object? response, {int status = 200}) async {
     var calls = 0;
-    final client = MockClient((request) async {
+    final client = apiOnlyClient((request) async {
       calls++;
       expect(request.url.host, 'api.github.com');
       return http.Response(jsonEncode(response), status);
@@ -61,7 +63,7 @@ void main() {
   }
 
   test('sync מציין את קוד ה-HTTP בהודעת הכשל', () async {
-    final client = MockClient((_) async => http.Response('{}', 403));
+    final client = apiOnlyClient((_) async => http.Response('{}', 403));
     addTearDown(client.close);
     final assets = SemanticSearchAssets(httpClient: client);
     addTearDown(assets.dispose);
@@ -80,7 +82,7 @@ void main() {
   final downloadable = {
     ...asset(),
     'browser_download_url':
-        'https://github.com/Otzaria/SeforimLibrary/releases/download/vectors-$tag/$name',
+        'https://github.com/Otzaria/SeforimLibrary/releases/download/${fixtureModel.prefix}$tag/$name',
   };
   final malformedForSync = <String, List<Object?>>{
     'duplicate assets': [downloadable, downloadable],
@@ -97,7 +99,7 @@ void main() {
   for (final entry in malformedForSync.entries) {
     test('sync rejects ${entry.key} before downloading the manifest', () async {
       var calls = 0;
-      final client = MockClient((request) async {
+      final client = apiOnlyClient((request) async {
         calls++;
         expect(request.url.host, 'api.github.com');
         return http.Response(
@@ -121,7 +123,7 @@ void main() {
     'sync rejects conflicting release digests before the manifest',
     () async {
       var calls = 0;
-      final client = MockClient((request) async {
+      final client = apiOnlyClient((request) async {
         calls++;
         expect(request.url.host, 'api.github.com');
         return http.Response(
@@ -147,7 +149,7 @@ void main() {
   test(
     'sync reports an unpublished vectors release as not published',
     () async {
-      final client = MockClient((_) async => http.Response('', 404));
+      final client = apiOnlyClient((_) async => http.Response('', 404));
       addTearDown(client.close);
       final assets = SemanticSearchAssets(httpClient: client);
       addTearDown(assets.dispose);
@@ -167,9 +169,9 @@ void main() {
   );
 
   test('a release without a vectors manifest is not published yet', () async {
-    final client = MockClient(
+    final client = apiOnlyClient(
       (_) async => http.Response(
-        jsonEncode({'tag_name': 'vectors-$tag', 'assets': []}),
+        jsonEncode({'tag_name': '${fixtureModel.prefix}$tag', 'assets': []}),
         200,
       ),
     );
@@ -201,7 +203,7 @@ void main() {
         http.Response(jsonEncode(twoManifests), 200),
         http.Response('', 504),
       ]) {
-        final client = MockClient((_) async => response);
+        final client = apiOnlyClient((_) async => response);
         addTearDown(client.close);
         final assets = SemanticSearchAssets(httpClient: client);
         addTearDown(assets.dispose);
@@ -230,7 +232,10 @@ void main() {
   test(
     'metadata for a different library tag cannot announce an update',
     () async {
-      await rejectMetadata({...release(), 'tag_name': 'vectors-v31-other'});
+      await rejectMetadata({
+        ...release(),
+        'tag_name': '${fixtureModel.prefix}v31-other',
+      });
     },
   );
 
@@ -287,8 +292,8 @@ void main() {
     });
   });
 
-  const prefix =
-      'https://github.com/Otzaria/SeforimLibrary/releases/download/vectors-$tag';
+  final prefix =
+      'https://github.com/Otzaria/SeforimLibrary/releases/download/${fixtureModel.prefix}$tag';
   final urls = {
     'HTTP': '${prefix.replaceFirst('https:', 'http:')}/$name',
     'wrong host': 'https://example.com/$name',
@@ -307,7 +312,7 @@ void main() {
       '${entry.key} URL cannot redirect a semantic manifest download',
       () async {
         var calls = 0;
-        final client = MockClient((request) async {
+        final client = apiOnlyClient((request) async {
           calls++;
           expect(
             request.url.host,
@@ -338,7 +343,8 @@ void main() {
               .list(recursive: true)
               .where((entity) => entity is File)
               .length,
-          1,
+          // semantic.json and the catalogue stored beside it.
+          2,
         );
       },
     );
@@ -348,7 +354,7 @@ void main() {
     'cancellation after metadata prevents requesting the manifest',
     () async {
       var cancelled = false;
-      final client = MockClient((_) async {
+      final client = apiOnlyClient((_) async {
         cancelled = true;
         return http.Response(
           jsonEncode({

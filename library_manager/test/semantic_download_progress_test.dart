@@ -81,7 +81,6 @@ class _Script {
 class _Assets extends SemanticSearchAssets {
   _Assets(this.script, {required super.httpClient})
     : super(
-        models: fakeModels,
         scheduler: DownloadScheduler(maxConcurrent: 1),
         freeBytesFor: (_) => null,
       );
@@ -101,13 +100,16 @@ void main() {
   late _Assets assets;
 
   const version = 30;
-  final modelBytes = fakeModels.fold<int>(0, (sum, file) => sum + file.size);
+  final modelBytes = fixtureModel.files.fold<int>(
+    0,
+    (sum, file) => sum + file.size,
+  );
   final planned = modelBytes + 500;
 
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('semantic-progress-test-');
     mirror = p.join(temp.path, 'mirror');
-    github = FakeVectorsGithub()..legacyBase(version);
+    github = FakeVectorsGithub()..base(version);
     script = _Script();
     assets = _Assets(script, httpClient: github.client);
   });
@@ -119,7 +121,7 @@ void main() {
   });
 
   String vectorDest([int v = version]) =>
-      p.join(mirror, libraryTagOf(v), 'vectors', 'legacy-v$v.oxv.zst');
+      p.join(mirror, libraryTagOf(v), 'vectors', baseSegmentName(v));
 
   Future<void> leave(String path, int length) async {
     await Directory(p.dirname(path)).create(recursive: true);
@@ -140,7 +142,6 @@ void main() {
       await assets.sync(
         mirrorDir: mirror,
         libraryTag: libraryTagOf(version),
-        libraryTagFor: libraryTagOf,
         onStage: record.stages.add,
         onBytesProgress: (done, total) {
           record.bytes.add((done, total));
@@ -237,7 +238,7 @@ void main() {
         verifying.first,
         AppL10n.strings.libraryDomain.exportVerifying(
           libraryTagOf(version),
-          'legacy-v$version.oxv.zst',
+          baseSegmentName(version),
           25,
         ),
       );
@@ -264,12 +265,12 @@ void main() {
         await sync();
 
         final local = record.stages.where(isLocalWorkStage).toList();
-        expect(local.where((s) => s.contains('legacy-v')), hasLength(2));
+        expect(local.where((s) => s.contains('abcd1234')), hasLength(2));
         expect(
           local.first,
           AppL10n.strings.libraryDomain.exportAssembling(
             libraryTagOf(version),
-            'legacy-v$version.oxv.zst',
+            baseSegmentName(version),
             50,
           ),
         );
@@ -335,37 +336,32 @@ void main() {
     Future<void> plainSync(int v) async {
       final online = SemanticSearchAssets(
         httpClient: github.client,
-        models: fakeModels,
         freeBytesFor: (_) => null,
       );
       try {
-        await online.sync(
-          mirrorDir: mirror,
-          libraryTag: libraryTagOf(v),
-          libraryTagFor: libraryTagOf,
-        );
+        await online.sync(mirrorDir: mirror, libraryTag: libraryTagOf(v));
       } finally {
         online.dispose();
       }
     }
 
-    final modelNames = fakeModels.map((m) => m.name).toSet();
+    final modelNames = fixtureModel.files.map((m) => m.name).toSet();
 
     test('is copied from the old generation, not downloaded again', () async {
-      github.legacyBase(29);
+      github.base(29);
       await plainSync(29);
       github.downloads.clear();
 
       await plainSync(version);
 
       expect(github.downloads.where(modelNames.contains), isEmpty);
-      for (final model in fakeModels) {
+      for (final model in fixtureModel.files) {
         expect(
           File(
             p.join(
               mirror,
               libraryTagOf(version),
-              SemanticSearchAssets.modelFolder,
+              fixtureModel.folder,
               model.name,
             ),
           ).lengthSync(),
@@ -384,11 +380,11 @@ void main() {
     });
 
     test('a partial model of the old generation is never adopted', () async {
-      github.legacyBase(29);
+      github.base(29);
       final oldPartial = p.join(
         mirror,
         libraryTagOf(29),
-        SemanticSearchAssets.modelFolder,
+        fixtureModel.folder,
         'model.json',
       );
       await leave(oldPartial, 5);
@@ -401,23 +397,23 @@ void main() {
           p.join(
             mirror,
             libraryTagOf(version),
-            SemanticSearchAssets.modelFolder,
+            fixtureModel.folder,
             'model.json',
           ),
         ).readAsStringSync(),
-        fakeModelJson,
+        fixtureModel.identityJson,
       );
     });
 
     test('a model with another content is never taken for the same', () async {
-      github.legacyBase(29);
+      github.base(29);
       final other = p.join(
         mirror,
         libraryTagOf(29),
-        SemanticSearchAssets.modelFolder,
+        fixtureModel.folder,
         'model.json',
       );
-      await leave(other, fakeModels.first.size);
+      await leave(other, fixtureModel.files.first.size);
 
       await plainSync(version);
 
@@ -427,11 +423,11 @@ void main() {
           p.join(
             mirror,
             libraryTagOf(version),
-            SemanticSearchAssets.modelFolder,
+            fixtureModel.folder,
             'model.json',
           ),
         ).readAsStringSync(),
-        fakeModelJson,
+        fixtureModel.identityJson,
       );
     });
   });

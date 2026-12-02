@@ -14,6 +14,7 @@ import 'package:test/test.dart';
 import 'support/semantic_fixtures.dart';
 
 void main() {
+  const version = 30;
   late Directory temp;
   late String mirror;
   late String machine;
@@ -27,45 +28,48 @@ void main() {
   var removable = false;
   int? freeBytes;
 
+  SemanticSearchAssets offline({
+    bool readOnly = false,
+    SemanticVectorsEngine? using,
+    int? Function(String)? free,
+  }) => SemanticSearchAssets(
+    freeBytesFor:
+        free ?? (path) => p.isWithin(machine, path) ? null : freeBytes,
+    removableProbe: (_) => removable,
+    mirrorReadOnly: readOnly,
+    engineFactory: (_) async {
+      openedEngines++;
+      return using ?? engine;
+    },
+    httpClient: MockClient((request) async {
+      requests++;
+      fail('offline install sent a request to ${request.url}');
+    }),
+  );
+
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('semantic-source-validation-');
     mirror = p.join(temp.path, 'mirror');
     machine = p.join(temp.path, 'machine');
     db = p.join(machine, 'books', 'seforim.db');
     vectors = p.join(machine, 'vectors');
-    final tag = libraryTagOf(30);
-    final modelDir = p.join(mirror, tag, SemanticSearchAssets.modelFolder);
-    await installModels(modelDir);
-    final manifest = FakeVectorsGithub.manifestOf(
-      kind: 'base',
-      from: 0,
-      to: 30,
-      file: 'segment.oxv.zst',
-      segment: [1, 2, 3],
-    );
-    final manifestBytes = utf8.encode(jsonEncode(manifest));
+    final tag = libraryTagOf(version);
+    final github = FakeVectorsGithub()..base(version);
+    final online = SemanticSearchAssets(httpClient: github.client);
+    try {
+      await online.sync(mirrorDir: mirror, libraryTag: tag);
+    } finally {
+      online.dispose();
+      github.client.close();
+    }
     sources = {
-      'model': File(p.join(modelDir, fakeModels.first.name)),
-      'manifest': File(p.join(mirror, tag, 'vectors', legacyManifestName(30))),
-      'vectors': File(p.join(mirror, tag, 'vectors', 'segment.oxv.zst')),
+      'model': File(p.join(mirror, tag, fixtureModel.folder, 'model.onnx')),
+      'manifest': File(
+        p.join(mirror, tag, 'vectors', baseManifestName(version)),
+      ),
+      'vectors': File(p.join(mirror, tag, 'vectors', baseSegmentName(version))),
     };
-    await sources['manifest']!.parent.create(recursive: true);
-    await sources['manifest']!.writeAsBytes(manifestBytes);
-    await sources['vectors']!.writeAsBytes([1, 2, 3]);
-    await File(
-      p.join(mirror, SemanticSearchAssets.manifestFileName),
-    ).writeAsString(
-      jsonEncode({
-        'libraryTag': tag,
-        'libraryVersion': 30,
-        'manifestName': legacyManifestName(30),
-        'manifestSize': manifestBytes.length,
-        'manifestSha256': Sha256Stream.ofBytes(manifestBytes),
-      }),
-    );
-    await installModels(
-      p.join(p.dirname(db), SemanticSearchAssets.modelFolder),
-    );
+    await installModels(p.dirname(db));
     await File(db).writeAsString('live library');
     await writeInstalledSet(vectors, version: 29, windows: false);
     requests = 0;
@@ -73,19 +77,7 @@ void main() {
     removable = false;
     freeBytes = null;
     engine = FakeVectorsEngine(version: 29);
-    assets = SemanticSearchAssets(
-      models: fakeModels,
-      freeBytesFor: (path) => p.isWithin(machine, path) ? null : freeBytes,
-      removableProbe: (_) => removable,
-      engineFactory: (_) async {
-        openedEngines++;
-        return engine;
-      },
-      httpClient: MockClient((request) async {
-        requests++;
-        fail('offline install sent a request to ${request.url}');
-      }),
-    );
+    assets = offline();
   });
 
   tearDown(() async {
@@ -99,12 +91,8 @@ void main() {
         p.relative(file.path, from: machine): await file.readAsBytes(),
   };
 
-  Future<void> install() => assets.install(
-    mirrorDir: mirror,
-    dbPath: db,
-    libraryVersion: 30,
-    generation: SemanticModelGeneration.round2,
-  );
+  Future<void> install() =>
+      assets.install(mirrorDir: mirror, dbPath: db, libraryVersion: version);
 
   Future<void> rejectsWithoutChanges(
     Matcher error, {
@@ -118,15 +106,23 @@ void main() {
     expect(requests, 0);
   }
 
+  Matcher localFailure(String message) => isA<FormatException>().having(
+    (error) => error.message,
+    'local failure',
+    message,
+  );
+
   test('a corrupt segment leaves a fresh installation untouched', () async {
     removable = true;
     freeBytes = 10 << 30;
     await Directory(vectors).delete(recursive: true);
     await Directory(
-      p.join(p.dirname(db), SemanticSearchAssets.modelFolder),
+      p.join(p.dirname(db), fixtureModel.folder),
     ).delete(recursive: true);
     final source = sources['vectors']!;
-    await source.writeAsBytes([3, 2, 1]);
+    final bytes = await source.readAsBytes();
+    bytes[0] ^= 1;
+    await source.writeAsBytes(bytes);
 
     await rejectsWithoutChanges(isA<FormatException>());
     expect(await source.exists(), isFalse);
@@ -135,13 +131,7 @@ void main() {
 
   test('a read-only mirror keeps a same-size damaged source', () async {
     assets.dispose();
-    assets = SemanticSearchAssets(
-      models: fakeModels,
-      mirrorReadOnly: true,
-      removableProbe: (_) => removable,
-      engineFactory: (_) async => engine,
-      httpClient: MockClient((request) async => fail('request sent')),
-    );
+    assets = offline(readOnly: true);
     final source = sources['vectors']!;
     final bytes = await source.readAsBytes();
     bytes[0] ^= 1;
@@ -157,9 +147,7 @@ void main() {
       final source = sources[kind]!;
       await source.delete();
       await rejectsWithoutChanges(
-        isA<FormatException>().having(
-          (error) => error.message,
-          'local failure',
+        localFailure(
           AppL10n.strings.libraryDomain.localSourceNotFound(source.path),
         ),
       );
@@ -170,9 +158,7 @@ void main() {
       final bytes = await source.readAsBytes();
       await source.writeAsBytes(bytes.sublist(1));
       await rejectsWithoutChanges(
-        isA<FormatException>().having(
-          (error) => error.message,
-          'local failure',
+        localFailure(
           AppL10n.strings.libraryDomain.localFileSizeMismatch(
             bytes.length,
             bytes.length - 1,
@@ -189,22 +175,19 @@ void main() {
       bytes[0] ^= 1;
       await source.writeAsBytes(bytes);
       await rejectsWithoutChanges(
-        isA<FormatException>().having(
-          (error) => error.message,
-          'local failure',
+        localFailure(
           AppL10n.strings.libraryDomain.localFileHashMismatch(source.path),
         ),
       );
       expect(await source.exists(), isFalse);
-      // No longer offered here; the online re-fetch is in the delta test.
       expect(
         await assets.pending(
           mirrorDir: mirror,
           dbPath: db,
-          libraryVersion: 30,
-          generation: SemanticModelGeneration.round2,
+          libraryVersion: version,
         ),
         isFalse,
+        reason: 'no longer offered from the drive once the file is gone',
       );
     });
 
@@ -219,9 +202,7 @@ void main() {
       bytes[0] ^= 1;
       await source.writeAsBytes(bytes);
       await rejectsWithoutChanges(
-        isA<FormatException>().having(
-          (error) => error.message,
-          'local failure',
+        localFailure(
           AppL10n.strings.libraryDomain.localFileHashMismatch(source.path),
         ),
         action: () => IOOverrides.runZoned(
@@ -286,11 +267,7 @@ void main() {
 
   test('a damaged copy on this computer leaves the drive file alone', () async {
     final source = sources['model']!;
-    final target = p.join(
-      p.dirname(db),
-      SemanticSearchAssets.modelFolder,
-      fakeModels.first.name,
-    );
+    final target = p.join(p.dirname(db), fixtureModel.folder, 'model.onnx');
     await File(target).delete();
     await expectLater(
       IOOverrides.runZoned(
@@ -301,9 +278,7 @@ void main() {
         },
       ),
       throwsA(
-        isA<FormatException>().having(
-          (error) => error.message,
-          'local failure',
+        localFailure(
           AppL10n.strings.libraryDomain.localFileHashMismatch('$target.tmp'),
         ),
       ),
@@ -316,44 +291,25 @@ void main() {
     final source = sources['manifest']!;
     final bytes = utf8.encode(jsonEncode({'kind': 'base'}));
     await source.writeAsBytes(bytes);
-    final pointer = File(p.join(mirror, SemanticSearchAssets.manifestFileName));
-    final meta = jsonDecode(await pointer.readAsString()) as Map;
-    meta['manifestSize'] = bytes.length;
-    meta['manifestSha256'] = Sha256Stream.ofBytes(bytes);
-    await pointer.writeAsString(jsonEncode(meta));
+    await editMirrorMeta(mirror, (record) {
+      (record['base'] as Map)
+        ..['size'] = bytes.length
+        ..['sha256'] = Sha256Stream.ofBytes(bytes);
+    });
     await rejectsWithoutChanges(
-      isA<FormatException>().having(
-        (error) => error.message,
-        'local failure',
-        AppL10n.strings.libraryDomain.semanticStatusDriveUnreadable,
-      ),
+      localFailure(AppL10n.strings.libraryDomain.semanticStatusDriveUnreadable),
     );
     expect(await source.exists(), isTrue);
   });
 
   test('an engine that applies another version is reported as drive data '
       'rather than a missing website file', () async {
-    final wrong = _WrongVersionEngine(version: 29);
-    final installer = SemanticSearchAssets(
-      models: fakeModels,
-      freeBytesFor: (_) => null,
-      engineFactory: (_) async => wrong,
-      httpClient: MockClient((request) async {
-        fail('offline install sent a request to ${request.url}');
-      }),
-    );
+    final installer = offline(using: _WrongVersionEngine(version: 29));
     addTearDown(installer.dispose);
     await expectLater(
-      installer.install(
-        mirrorDir: mirror,
-        dbPath: db,
-        libraryVersion: 30,
-        generation: SemanticModelGeneration.round2,
-      ),
+      installer.install(mirrorDir: mirror, dbPath: db, libraryVersion: version),
       throwsA(
-        isA<FormatException>().having(
-          (error) => error.message,
-          'local failure',
+        localFailure(
           AppL10n.strings.libraryDomain.semanticStatusDriveUnreadable,
         ),
       ),
@@ -366,74 +322,11 @@ void main() {
   test('a missing mirror is reported as missing data on the drive', () async {
     await File(p.join(mirror, SemanticSearchAssets.manifestFileName)).delete();
     await rejectsWithoutChanges(
-      isA<FormatException>().having(
-        (error) => error.message,
-        'local failure',
+      localFailure(
         AppL10n.strings.libraryDomain.semanticStatusNeedsDriveDownload,
       ),
     );
   });
-
-  for (final operation in ['exists', 'read']) {
-    for (final damaged in [false, true]) {
-      test('mirror pointer $operation ${damaged ? 'media' : 'I/O'} failure '
-          'preserves the check result and the install error', () async {
-        final path = p.join(mirror, SemanticSearchAssets.manifestFileName);
-        final failure = FileSystemException(
-          'pointer access failed',
-          path,
-          OSError(
-            'test pointer failure',
-            damaged
-                ? Platform.isWindows
-                      ? 1392
-                      : 5
-                : 1234,
-          ),
-        );
-        Future<T> unreadable<T>(Future<T> Function() action) =>
-            IOOverrides.runZoned(
-              action,
-              createFile: (sourcePath) {
-                final real = Zone.root.run(() => File(sourcePath));
-                return sourcePath == path
-                    ? _UnreadableFile(real, failure, operation)
-                    : real;
-              },
-            );
-        final status = await unreadable(
-          () => assets.assess(
-            mirrorDir: mirror,
-            dbPath: db,
-            libraryVersion: 30,
-            support: const SemanticAppSupport(
-              generation: SemanticModelGeneration.round2,
-              basis: SemanticSupportBasis.declared,
-            ),
-          ),
-        );
-        expect(
-          status.state,
-          operation == 'read'
-              ? SmartSearchState.unverified
-              : SmartSearchState.readyOnDrive,
-        );
-        if (operation == 'read') {
-          expect(status.reason, SmartSearchReason.driveUnreadable);
-        }
-        await rejectsWithoutChanges(
-          damaged
-              ? isA<StorageCorruptException>().having(
-                  (error) => error.cause,
-                  'original pointer failure',
-                  same(failure),
-                )
-              : same(failure),
-          action: () => unreadable(install),
-        );
-      });
-    }
-  }
 
   test('the local check does not hash the vector archive', () async {
     final source = sources['vectors']!;
@@ -442,8 +335,7 @@ void main() {
       () => assets.pending(
         mirrorDir: mirror,
         dbPath: db,
-        libraryVersion: 30,
-        generation: SemanticModelGeneration.round2,
+        libraryVersion: version,
       ),
       createFile: (path) {
         final real = Zone.root.run(() => File(path));
@@ -468,12 +360,13 @@ void main() {
       removable = true;
       freeBytes = 10 << 30;
       final source = sources['vectors']!;
+      final expected = await source.readAsBytes();
       var reads = 0;
       engine = FakeVectorsEngine(
         onInstall: (input) {
           expect(input.segmentPath, isNot(source.path));
           expect(p.basename(input.segmentPath), p.basename(source.path));
-          expect(File(input.segmentPath).readAsBytesSync(), [1, 2, 3]);
+          expect(File(input.segmentPath).readAsBytesSync(), expected);
         },
       );
       await IOOverrides.runZoned(
@@ -525,11 +418,7 @@ void main() {
   test(
     'an unreadable installed model remains repairable from the drive',
     () async {
-      final target = p.join(
-        p.dirname(db),
-        SemanticSearchAssets.modelFolder,
-        fakeModels.last.name,
-      );
+      final target = p.join(p.dirname(db), fixtureModel.folder, 'model.onnx');
       await IOOverrides.runZoned(
         install,
         createFile: (path) {
@@ -546,7 +435,7 @@ void main() {
       expect(engine.installs, hasLength(1));
       expect(
         Sha256Stream.ofBytes(await File(target).readAsBytes()),
-        fakeModels.last.sha256,
+        Sha256Stream.ofBytes(fixtureModel.bytes['model.onnx']!),
       );
       expect(requests, 0);
     },

@@ -82,7 +82,6 @@ class _Assets extends SemanticSearchAssets {
     required this.onAssetProgress,
     int concurrent = 1,
   }) : super(
-         models: fakeModels,
          scheduler: DownloadScheduler(maxConcurrent: concurrent),
          freeBytesFor: (_) => null,
        );
@@ -136,7 +135,7 @@ class _ObservedDownloader extends PatchDownloader {
 
 void main() {
   const version = 30;
-  const segmentName = 'legacy-v$version.oxv.zst';
+  final segmentName = baseSegmentName(version);
   final tag = libraryTagOf(version);
   final downloading = AppL10n.strings.libraryDomain.semanticDownloading;
 
@@ -149,12 +148,12 @@ void main() {
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('semantic-stage-');
     mirror = p.join(temp.path, 'mirror');
-    github = FakeVectorsGithub()..legacyBase(version);
+    github = FakeVectorsGithub()..base(version);
     segment = Uint8List.fromList(
       await github.client.readBytes(
         Uri.parse(
           'https://github.com/Otzaria/SeforimLibrary/releases/download/'
-          'vectors-$tag/$segmentName',
+          '${fixtureModel.prefix}$tag/$segmentName',
         ),
       ),
     );
@@ -177,7 +176,7 @@ void main() {
   }
 
   Future<void> models() =>
-      installModels(p.join(mirror, tag, SemanticSearchAssets.modelFolder));
+      installModels(p.join(mirror, tag, fixtureModel.folder));
 
   /// Every stage seen, and the one showing at each arrival of new bytes.
   Future<
@@ -203,7 +202,6 @@ void main() {
       await assets.sync(
         mirrorDir: mirror,
         libraryTag: tag,
-        libraryTagFor: libraryTagOf,
         onStage: (value) {
           stage = value;
           stages.add(value);
@@ -285,13 +283,8 @@ void main() {
     );
     // A complete but corrupt model file: the engine verifies it, drops it and
     // downloads it again while the vectors are still streaming.
-    final model = fakeModels.first;
-    final modelDest = p.join(
-      mirror,
-      tag,
-      SemanticSearchAssets.modelFolder,
-      model.name,
-    );
+    final model = fixtureModel.files.first;
+    final modelDest = p.join(mirror, tag, fixtureModel.folder, model.name);
     await leave(modelDest, Uint8List(model.size), model.sha256);
 
     final run = await sync(concurrent: 3);

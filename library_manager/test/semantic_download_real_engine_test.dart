@@ -86,7 +86,6 @@ class _Assets extends SemanticSearchAssets {
     required this.retryDelays,
     int concurrent = 1,
   }) : super(
-         models: fakeModels,
          scheduler: DownloadScheduler(maxConcurrent: concurrent),
          freeBytesFor: (_) => null,
        );
@@ -105,8 +104,11 @@ class _Assets extends SemanticSearchAssets {
 
 void main() {
   const version = 30;
-  const segmentName = 'legacy-v$version.oxv.zst';
-  final modelBytes = fakeModels.fold<int>(0, (sum, file) => sum + file.size);
+  final segmentName = baseSegmentName(version);
+  final modelBytes = fixtureModel.files.fold<int>(
+    0,
+    (sum, file) => sum + file.size,
+  );
   final planned = modelBytes + 500;
 
   late Directory temp;
@@ -118,11 +120,11 @@ void main() {
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('semantic-real-engine-');
     mirror = p.join(temp.path, 'mirror');
-    github = FakeVectorsGithub()..legacyBase(version);
+    github = FakeVectorsGithub()..base(version);
     segment = await github.client.readBytes(
       Uri.parse(
         'https://github.com/Otzaria/SeforimLibrary/releases/download/'
-        'vectors-${libraryTagOf(version)}/$segmentName',
+        '${fixtureModel.prefix}${libraryTagOf(version)}/$segmentName',
       ),
     );
   });
@@ -149,7 +151,6 @@ void main() {
       await assets.sync(
         mirrorDir: mirror,
         libraryTag: libraryTagOf(version),
-        libraryTagFor: libraryTagOf,
         onStage: (_) {},
         onBytesProgress: (done, total) {
           events.add((done, total));

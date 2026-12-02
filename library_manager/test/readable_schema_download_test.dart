@@ -25,6 +25,7 @@ import 'package:seforim_library_updater/seforim_library_updater.dart'
         fullDbArchiveNameForSchema;
 
 import 'support/failing_writes.dart';
+import 'support/semantic_fixtures.dart';
 
 const _libraryReleasesPath = '/repos/Otzaria/SeforimLibrary/releases';
 
@@ -207,6 +208,9 @@ class _FakeGithub {
   };
 
   late final MockClient client = MockClient.streaming((request, _) async {
+    if (request.url.host == 'raw.githubusercontent.com') {
+      return http.StreamedResponse(const Stream<List<int>>.empty(), 503);
+    }
     requests.add(request.url);
     if (request.url.host == 'dl' &&
         request.url.pathSegments.last == 'lexical.db') {
@@ -294,6 +298,7 @@ void main() {
     dataDir = p.join(tempDir.path, 'OtzariaData');
     await Directory(dataDir).create(recursive: true);
     github = _FakeGithub(_mixedSchemas);
+    await storeCatalog(p.join(dataDir, 'mirror', 'semantic'));
   });
 
   tearDown(() async {
@@ -648,7 +653,7 @@ void main() {
       expect(outcome.keptNewerMirror, isFalse);
       expect(await mirroredAssets(), contains('v30-20261020/seforim.db.zst'));
       // The vectors follow the content the drive now holds.
-      expect(vectorsAsked().last, 'vectors-v30-20261020');
+      expect(vectorsAsked().last, '${fixtureModel.prefix}v30-20261020');
     });
 
     test('an asset replaced under the same tag reaches the drive', () async {
@@ -915,7 +920,7 @@ void main() {
         final edge = (await planned())!;
         expect(tagOf(edge), expected);
         expect(edge.manifest.toContentHash, hash);
-        expect(vectorsAsked(), ['vectors-$expected']);
+        expect(vectorsAsked(), ['${fixtureModel.prefix}$expected']);
       });
     }
 
@@ -993,7 +998,7 @@ void main() {
         await mirroredAssets(),
         contains('v30-20261011/patch-v29-v30.db.zst'),
       );
-      expect(vectorsAsked(), ['vectors-v30-20261011']);
+      expect(vectorsAsked(), ['${fixtureModel.prefix}v30-20261011']);
     });
 
     test('personal mode follows its own plan', () async {
@@ -1004,7 +1009,7 @@ void main() {
 
       final edge = (await planned(local: 30))!;
       expect(tagOf(edge), 'v31-20261011');
-      expect(vectorsAsked(), ['vectors-v31-20261011']);
+      expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
     });
 
     test('an unknown personal answer is never "nothing pending"', () async {
@@ -1064,7 +1069,7 @@ void main() {
 
       await download(readableDbSchema: 5, semantic: true);
 
-      expect(vectorsAsked(), ['vectors-v31-20261011']);
+      expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
     });
 
     test('personal mode names the version its patches reach', () async {
@@ -1077,7 +1082,7 @@ void main() {
 
       await download(readableDbSchema: 5, personal: true, semantic: true);
 
-      expect(vectorsAsked(), ['vectors-v31-20261011']);
+      expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
     });
 
     test('a kept mirror names the version its installer reaches', () async {
@@ -1095,7 +1100,7 @@ void main() {
       final outcome = await download(readableDbSchema: 5, semantic: true);
 
       expect(outcome.keptNewerMirror, isTrue);
-      expect(vectorsAsked(), ['vectors-v30-20261011']);
+      expect(vectorsAsked(), ['${fixtureModel.prefix}v30-20261011']);
     });
 
     group('the vectors follow the content the route delivers', () {
@@ -1144,7 +1149,7 @@ void main() {
         final outcome = await download(readableDbSchema: 5, semantic: true);
 
         expect(outcome.keptNewerMirror, isTrue);
-        expect(vectorsAsked(), ['vectors-v31-20261011']);
+        expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
         expect(
           (await stateStore().loadReadableSemanticTarget())?['tag'],
           'v31-20261011',
@@ -1158,7 +1163,7 @@ void main() {
 
         await peek();
 
-        expect(vectorsAsked(), ['vectors-v31-20261011']);
+        expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
         expect(github.manifestFetches, 0);
       });
 
@@ -1181,7 +1186,7 @@ void main() {
 
         await peek();
 
-        expect(vectorsAsked(), ['vectors-v31-20261011']);
+        expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
         expect(github.manifestFetches, 0);
       });
 
@@ -1222,7 +1227,10 @@ void main() {
 
         await peek();
 
-        expect(vectorsAsked(), isNot(contains('vectors-v31-20261011')));
+        expect(
+          vectorsAsked(),
+          isNot(contains('${fixtureModel.prefix}v31-20261011')),
+        );
       });
 
       test('a re-publish since the download voids the old answer', () async {
@@ -1236,7 +1244,10 @@ void main() {
 
         await peek();
 
-        expect(vectorsAsked(), isNot(contains('vectors-v31-20261011')));
+        expect(
+          vectorsAsked(),
+          isNot(contains('${fixtureModel.prefix}v31-20261011')),
+        );
       });
 
       test('a re-published patch the drive takes names its release', () async {
@@ -1252,10 +1263,10 @@ void main() {
           await mirroredAssets(),
           contains('v31-20261025/patch-v30-v31.db.zst'),
         );
-        expect(vectorsAsked(), ['vectors-v31-20261025']);
+        expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261025']);
         github.requests.clear();
         await peek();
-        expect(vectorsAsked(), ['vectors-v31-20261025']);
+        expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261025']);
       });
 
       test(
@@ -1277,7 +1288,7 @@ void main() {
             await mirroredAssets(),
             contains('v31-20261020/seforim.db.zst'),
           );
-          expect(vectorsAsked(), ['vectors-v31-20261020']);
+          expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261020']);
         },
       );
 
@@ -1313,7 +1324,7 @@ void main() {
 
         await download(readableDbSchema: 5, personal: true, semantic: true);
         expect(vectorsAsked(), [
-          'vectors-v31-20261011',
+          '${fixtureModel.prefix}v31-20261011',
         ], reason: 'one release of v31 leaves nothing to guess');
 
         github.releases = [
@@ -1339,7 +1350,7 @@ void main() {
 
       await download(readableDbSchema: 5, semantic: true);
 
-      expect(vectorsAsked(), ['vectors-v30-20261020']);
+      expect(vectorsAsked(), ['${fixtureModel.prefix}v30-20261020']);
     });
 
     test('a re-publish the installer cannot read is not the target', () async {
@@ -1364,7 +1375,7 @@ void main() {
         // The fake serves no vectors; only the tag asked about matters.
       }
 
-      expect(downloaded, ['vectors-v30-20261011']);
+      expect(downloaded, ['${fixtureModel.prefix}v30-20261011']);
       expect(vectorsAsked(), downloaded);
     });
 
@@ -1383,7 +1394,7 @@ void main() {
       final outcome = await download(readableDbSchema: 5, semantic: true);
 
       expect(outcome.libraryLeftAsIs, isTrue);
-      expect(vectorsAsked(), ['vectors-v30-20261011']);
+      expect(vectorsAsked(), ['${fixtureModel.prefix}v30-20261011']);
     });
 
     test('a cancelled download leaves no decision behind', () async {
@@ -1435,7 +1446,7 @@ void main() {
         // The fake serves no vectors; only the tag asked about matters.
       }
 
-      expect(vectorsAsked(), ['vectors-v31-20261011']);
+      expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
       expect(github.manifestFetches, 0);
     });
 
@@ -1614,8 +1625,8 @@ void main() {
       final asked = github.requests
           .where((u) => u.path.contains('/releases/tags/'))
           .map((u) => u.pathSegments.last);
-      expect(asked, contains('vectors-v30-20261011'));
-      expect(asked, isNot(contains('vectors-v31-20261011')));
+      expect(asked, contains('${fixtureModel.prefix}v30-20261011'));
+      expect(asked, isNot(contains('${fixtureModel.prefix}v31-20261011')));
     });
 
     test('no installer on the drive is never pending', () async {
@@ -1917,8 +1928,6 @@ class _CorruptSemanticAssets extends SemanticSearchAssets {
   Future<void> sync({
     required String mirrorDir,
     required String libraryTag,
-    SemanticFleet fleet = const SemanticFleet(),
-    String? Function(int version)? libraryTagFor,
     void Function(String)? onStage,
     void Function(int, int?)? onBytesProgress,
     bool Function()? isCancelled,
