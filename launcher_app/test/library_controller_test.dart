@@ -422,6 +422,38 @@ void main() {
 
       expect(manager.checks, 2);
     });
+
+    test('בדיקת תקינות אחרי עדכון שנקטע מסומנת בזמן שהיא רצה ורק אז', () async {
+      final manager = _VerifyingManager(tempDir.path);
+      build(manager);
+      expect(controller.verifyingAfterInterruption, isFalse);
+
+      final check = controller.checkForUpdate();
+      await _eventually(() => controller.verifyingAfterInterruption);
+      expect(controller.status, LibraryModuleStatus.checking);
+
+      manager.gate.complete();
+      await check;
+      expect(controller.verifyingAfterInterruption, isFalse);
+    });
+
+    test('סגירת הבקר באמצע בדיקת התקינות אינה זורקת', () async {
+      final manager = _VerifyingManager(tempDir.path);
+      build(manager);
+      final check = controller.checkForUpdate();
+      await _eventually(() => controller.verifyingAfterInterruption);
+
+      controller.dispose();
+      expect(manager.onPostCrashVerify, isNull);
+      manager.gate.complete();
+      await check;
+
+      // ה-tearDown מפרק את `controller`, ולכן מחליפים אותו בבקר חי.
+      controller = LibraryModuleController(
+        dataDir: tempDir.path,
+        manager: _NoPathManager(tempDir.path),
+      );
+    });
   });
 
   group('כשל והאימות המקומי בהורדה', () {
@@ -2353,6 +2385,23 @@ class _UnknownSemanticManager extends LibraryManager {
   @override
   Future<bool> peekPendingSemanticSearch() async =>
       throw StateError(AppL10n.strings.libraryDomain.semanticTargetUnknown);
+}
+
+class _VerifyingManager extends LibraryManager {
+  _VerifyingManager(String dataDir) : super(dataDir: dataDir);
+
+  final gate = Completer<void>();
+
+  @override
+  Future<LibraryUpdateCheckResult> checkForUpdate() async {
+    onPostCrashVerify?.call(true);
+    try {
+      await gate.future;
+    } finally {
+      onPostCrashVerify?.call(false);
+    }
+    return const LibraryUpdateCheckResult(dbPath: null);
+  }
 }
 
 class _NoPathManager extends LibraryManager {

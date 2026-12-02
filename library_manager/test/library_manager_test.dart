@@ -810,6 +810,30 @@ void main() {
       });
     });
 
+    test('בדיקת התקינות אחרי עדכון שנקטע מדווחת התחלה וסיום, ורק אז', () async {
+      final dbPath = p.join(tempDir.path, 'books', 'seforim.db');
+      await Directory(p.dirname(dbPath)).create(recursive: true);
+      File(dbPath).writeAsStringSync('זה בכלל לא SQLite');
+      await LibraryStateStore(
+        p.join(dataDir, 'library_state.json'),
+      ).saveCustomDbPath(dbPath);
+      await writeMirror(tag: 'v5', compressedDb: Uint8List.fromList([1, 2]));
+
+      await _withoutNetwork((_) async {
+        final manager = hermeticManager();
+        addTearDown(manager.dispose);
+        final events = <bool>[];
+        manager.onPostCrashVerify = events.add;
+
+        await manager.checkForUpdate();
+        expect(events, isEmpty, reason: 'בלי סימון אין בדיקה ואין הודעה');
+
+        File('$dbPath.applying').writeAsStringSync('{"fromVersion":4}');
+        await manager.checkForUpdate();
+        expect(events, [true, false]);
+      });
+    });
+
     test('סימון שנקטע על DB פגום מתוכנן כהורדה מלאה ולא נחסם', () async {
       final dbPath = p.join(tempDir.path, 'books', 'seforim.db');
       await Directory(p.dirname(dbPath)).create(recursive: true);

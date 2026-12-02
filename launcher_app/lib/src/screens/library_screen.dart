@@ -199,6 +199,13 @@ class LibraryScreen extends StatelessWidget {
             ),
           ],
         ),
+      if (c.verifyingAfterInterruption)
+        NoticeBanner(
+          kind: NoticeKind.warning,
+          leading: warning,
+          title: s.verifyingAfterInterruptionTitle,
+          body: s.verifyingAfterInterruptionBody,
+        ),
       if (otzariaIsRunning)
         NoticeBanner(
           kind: NoticeKind.banner,
