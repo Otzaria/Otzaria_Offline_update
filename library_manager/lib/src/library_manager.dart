@@ -740,7 +740,6 @@ class LibraryManager {
         await semantic.sync(
           mirrorDir: semanticMirrorDir,
           libraryTag: tag,
-          // The online machine's Otzaria fetches its vectors itself.
           fleet: await _semanticFleet(),
           libraryTagFor: (version) => _libraryTagFor(releases, version),
           onStage: onStage,
@@ -1361,7 +1360,6 @@ class LibraryManager {
       final pending = await semantic.peekPending(
         mirrorDir: semanticMirrorDir,
         libraryTag: tag,
-        // The online machine's Otzaria fetches its vectors itself.
         fleet: await _semanticFleet(),
       );
       _peekedSemanticBytes = semantic.peekedPendingBytes;
@@ -1938,7 +1936,9 @@ class LibraryManager {
 
   /// Recorded machines and any new generation the drive's installers read.
   Future<SemanticFleet> _semanticFleet() async {
-    final machines = await _stateStore.liveSemanticStates(excludeOwn: true);
+    // This machine counts too: it may install from the drive as well (#361).
+    final machines = await _stateStore.liveSemanticStates();
+    final others = await _stateStore.liveSemanticStates(excludeOwn: true);
     _peekedUnknownMachines = machines
         .where((machine) => machine.generation == null)
         .length;
@@ -1957,8 +1957,9 @@ class LibraryManager {
     return SemanticFleet(
       [
         ...machines,
+        // A windows set here is no base for a fresh install from this drive.
         for (final generation in generations)
-          if (!machines.any((machine) => machine.generation == generation))
+          if (!others.any((machine) => machine.generation == generation))
             SemanticMachineState(
               supportsWindows: false,
               family: null,
