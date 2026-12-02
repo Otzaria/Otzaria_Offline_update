@@ -24,6 +24,8 @@ class HomeActions {
     this.onUpdateHere = _noop,
     this.onDownload = _noop,
     this.onDownloadSemantic = _noop,
+    this.onSynchronizeAll = _noop,
+    this.onCancelSynchronization = _noop,
     this.onRetryFailedDownloads = _noop,
     this.onLaunch = _noop,
     this.onRecheck = _noop,
@@ -54,6 +56,8 @@ class HomeActions {
 
   /// "חיפוש חכם זמין להורדה" — מוריד בלי לשאול.
   final VoidCallback onDownloadSemantic;
+  final VoidCallback onSynchronizeAll;
+  final VoidCallback onCancelSynchronization;
 
   /// "נסה שוב" בהערה על קבצים שלא ירדו.
   final VoidCallback onRetryFailedDownloads;
@@ -138,6 +142,8 @@ class HomePage extends StatelessWidget {
               ..._driveNotices(context),
               ..._notices(context),
               ..._libraryNotices(context),
+              if (model.showSynchronizeAll && !model.readOnly)
+                _synchronizeAllBanner(context),
               if (foundNothingText(context, model) case final text?)
                 NoticeBanner(
                   key: ShellKeys.heroFoundNothing,
@@ -159,6 +165,8 @@ class HomePage extends StatelessWidget {
         }
         const padding = LayoutConstraints.pagePadding;
         final below = [
+          if (model.showSynchronizeAll && !model.readOnly)
+            _synchronizeAllBanner(context),
           ..._libraryNotices(context),
           if (model.showsNewPlugins) _newPluginsBanner(context),
           if (model.showsPendingPluginDecisions)
@@ -210,6 +218,37 @@ class HomePage extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+
+  Widget _synchronizeAllBanner(BuildContext context) {
+    final g = context.strings.guide;
+    return NoticeBanner(
+      key: ShellKeys.synchronizeAllNotice,
+      leading: const IconTile(icon: FluentIcons.arrow_sync_24_regular),
+      title: model.synchronizationCancelling
+          ? g.synchronizeAllCancelling
+          : model.synchronizingAll
+              ? g.synchronizeAllRunning
+              : g.synchronizeAllTitle,
+      body: g.synchronizeAllBody,
+      actions: [
+        if (model.synchronizingAll)
+          ActionButton.neutral(
+            key: ShellKeys.cancelSynchronization,
+            text: g.synchronizeAllCancel,
+            onPressed: model.canCancelSynchronization
+                ? actions.onCancelSynchronization
+                : null,
+          )
+        else
+          ActionButton.neutral(
+            key: ShellKeys.synchronizeAll,
+            text: g.synchronizeAllButton,
+            onPressed:
+                model.canSynchronizeAll ? actions.onSynchronizeAll : null,
+          ),
+      ],
     );
   }
 

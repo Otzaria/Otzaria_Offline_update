@@ -55,6 +55,7 @@ abstract interface class SessionPrompts {
   Future<bool> confirmPersonalMode();
 
   Future<void> uploadReports({
+    bool confirmLargeBatch = true,
     required bool Function() isCancelled,
     required void Function(bool active) onActiveChanged,
     required void Function(bool uploading) onUploadingChanged,

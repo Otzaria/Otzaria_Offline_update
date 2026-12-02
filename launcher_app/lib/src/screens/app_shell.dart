@@ -392,6 +392,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
 
   @override
   Future<void> uploadReports({
+    bool confirmLargeBatch = true,
     required bool Function() isCancelled,
     required void Function(bool active) onActiveChanged,
     required void Function(bool uploading) onUploadingChanged,
@@ -399,6 +400,8 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
       uploadAllReports(
         context,
         errorReports: _session.errorReports,
+        confirmLargeBatch: confirmLargeBatch,
+        isCancelled: isCancelled,
         onActiveChanged: onActiveChanged,
         onUploadingChanged: onUploadingChanged,
       );
@@ -523,6 +526,8 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
     ),
     onDownloadSemantic: () =>
         unawaited(_session.downloadAll(forceSemantic: true)),
+    onSynchronizeAll: () => unawaited(_session.synchronizeAll()),
+    onCancelSynchronization: () => unawaited(_session.cancelSynchronization()),
     onRetryFailedDownloads: () => unawaited(_session.retryFailedDownloads()),
     onLaunch: () => unawaited(_session.launchOtzaria()),
     onRecheck: () => unawaited(_session.checkNow()),

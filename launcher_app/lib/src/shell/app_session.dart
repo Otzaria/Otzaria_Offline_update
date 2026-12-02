@@ -85,11 +85,13 @@ class AppSession extends ChangeNotifier {
     @visibleForTesting LibraryManager? libraryManager,
     @visibleForTesting PluginsManager? pluginsManager,
     @visibleForTesting LauncherSelfUpdater? launcherUpdater,
+    @visibleForTesting AfterLauncherUpdateStore? afterLauncherUpdate,
     @visibleForTesting this.closeDeliveryPatience = const Duration(seconds: 10),
     @visibleForTesting WriteBehindPool? driveWrites,
   })  : _prefsDir = prefsDir,
         _noticesStore = noticesStore,
         _injectedDriveWrites = driveWrites,
+        _injectedAfterLauncherUpdate = afterLauncherUpdate,
         _injectedSleepInhibitor = sleepInhibitor,
         _backgroundPriority =
             backgroundPriority ?? BackgroundPriority.instance {
@@ -458,6 +460,9 @@ class AppSession extends ChangeNotifier {
     onResume: () {
       if (!reportsBlocked) _feedbackSync.resume();
     },
+    onStateChanged: () {
+      if (isActive) notifyListeners();
+    },
   );
 
   late final SearchFeedbackAutoSync _feedbackSync = SearchFeedbackAutoSync(
@@ -555,6 +560,7 @@ class AppSession extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _wakeSynchronization?.call();
     _sleepInhibitor.dispose();
     _setBackground(false);
     if (LauncherCrashSession.closeGuard == confirmClose) {
@@ -1051,22 +1057,148 @@ class AppSession extends ChangeNotifier {
     return problem;
   }
 
-  Future<void> uploadReports() => _offers.guardedUpload(
-        blocked: () => _blockedByReadOnly() || !isActive,
-        run: (onActive) => prompts.uploadReports(
-          isCancelled: () => _reportsStopRequested,
-          onActiveChanged: onActive,
-          onUploadingChanged: (uploading) {
-            if (!isActive) return;
-            if (uploading) _reportsStopRequested = false;
-            _update(() => _uploadingReports = uploading);
-            _syncSleepInhibition();
-            _offers.resume();
-          },
-        ),
+  Future<void> uploadReports({bool confirmLargeBatch = true}) =>
+      _offers.guardedUpload(
+        blocked: () => _blockedByReadOnly() || !isActive || _closing,
+        run: (onActive) {
+          _reportsStopRequested = false;
+          return prompts.uploadReports(
+            confirmLargeBatch: confirmLargeBatch,
+            isCancelled: () => _reportsStopRequested || !isActive || _closing,
+            onActiveChanged: onActive,
+            onUploadingChanged: (uploading) {
+              if (!isActive) return;
+              _update(() => _uploadingReports = uploading);
+              _syncSleepInhibition();
+              _offers.resume();
+            },
+          );
+        },
       );
 
-  void stopReports() => _reportsStopRequested = true;
+  void stopReports() {
+    _reportsStopRequested = true;
+    _errorReports.stop();
+    if (_synchronizingAll) {
+      _update(() => _synchronizationCancelled = true);
+    }
+  }
+
+  bool _synchronizingAll = false;
+  bool _synchronizationCancelled = false;
+  VoidCallback? _wakeSynchronization;
+
+  bool get synchronizingAll => _synchronizingAll;
+  bool get synchronizationCancelling =>
+      _synchronizingAll && _synchronizationCancelled;
+  bool get canCancelSynchronization =>
+      _synchronizingAll && !_synchronizationCancelled && !exitPending;
+
+  bool get canSynchronizeAll =>
+      isActive &&
+      !_closing &&
+      !readOnly &&
+      !_provenOffline &&
+      !shouldAskPersonalScope &&
+      !_synchronizingAll &&
+      !updatingLauncherFirst &&
+      !isCheckingNow &&
+      !exitWouldInterrupt &&
+      !_offers.busy &&
+      !tasks.anyRunning &&
+      !_downloads.isPreparing;
+
+  /// The Home disclosure makes this one explicit request for selected downloads
+  /// and the existing outbox. It does not collect reports or change preferences.
+  Future<void> synchronizeAll() async {
+    if (!canSynchronizeAll) return;
+    await _withSynchronization(
+      () => launcherFirst(AfterLauncherUpdate.synchronizeAll),
+    );
+  }
+
+  Future<void> _withSynchronization(Future<void> Function() action) async {
+    _update(() {
+      _synchronizingAll = true;
+      _synchronizationCancelled = false;
+    });
+    try {
+      await _offers.holdFor(action);
+    } finally {
+      if (isActive) {
+        _update(() => _synchronizingAll = false);
+        _syncSleepInhibition();
+      }
+    }
+  }
+
+  Future<void> _continueSynchronization() async {
+    if (!_synchronizingAll) {
+      while (!canSynchronizeAll) {
+        if (!await _waitForSynchronization(() => canSynchronizeAll)) return;
+      }
+      await _withSynchronization(_synchronizeDownloadsAndReports);
+    } else {
+      await _synchronizeDownloadsAndReports();
+    }
+  }
+
+  Future<bool> _waitForSynchronization(bool Function() ready) async {
+    bool stopped() =>
+        !isActive || _closing || readOnly || _synchronizationCancelled;
+    if (stopped()) return false;
+    final changed = Completer<void>();
+    void wake() {
+      if (!changed.isCompleted && (stopped() || ready())) changed.complete();
+    }
+
+    final signals = Listenable.merge([this, _errorReports, tasks]);
+    signals.addListener(wake);
+    _wakeSynchronization = wake;
+    try {
+      wake();
+      await changed.future;
+      return !stopped();
+    } finally {
+      signals.removeListener(wake);
+      _wakeSynchronization = null;
+    }
+  }
+
+  Future<void> _synchronizeDownloadsAndReports() async {
+    if (!isActive || _closing || _synchronizationCancelled || readOnly) return;
+    if (settings.settings.hasSyncSelection) {
+      await downloadAll(forceSemantic: true);
+    }
+    if (!isActive || _closing || _synchronizationCancelled || reportsBlocked) {
+      return;
+    }
+    bool reportsReady() =>
+        !_errorReports.isUploading &&
+        !_errorReports.isCollecting &&
+        !_offers.uploadActive;
+    while (!reportsReady()) {
+      if (!await _waitForSynchronization(reportsReady)) return;
+    }
+    await uploadReports(confirmLargeBatch: false);
+  }
+
+  /// Explicit cancellation needs no second confirmation. Existing download
+  /// rollback and uploader cancellation still own the actual I/O cleanup.
+  Future<void> cancelSynchronization() async {
+    if (!isActive || !canCancelSynchronization) return;
+    _update(() => _synchronizationCancelled = true);
+    stopReports();
+    abandonPreparingDownload();
+    try {
+      await Future.wait([
+        _downloads.cancelAndWait(),
+        _launcherUpdate.cancelAndWait(),
+      ]);
+    } finally {
+      await _afterLauncherUpdate.clear();
+    }
+  }
 
   Future<void> checkOnline() async {
     if (readOnly || _isCheckingOnline) return;
@@ -1242,8 +1374,9 @@ class AppSession extends ChangeNotifier {
   Future<void> installLauncherUpdate() =>
       _fromLauncherPage(_launcherFlow.install);
 
+  final AfterLauncherUpdateStore? _injectedAfterLauncherUpdate;
   late final AfterLauncherUpdateStore _afterLauncherUpdate =
-      AfterLauncherUpdateStore(stateFilesDir);
+      _injectedAfterLauncherUpdate ?? AfterLauncherUpdateStore(stateFilesDir);
 
   /// הכפתור הראשי של הבית מעדכן את הכלי לפני השאר.
   bool get updatingLauncherFirst => _launcherFirstThen != null;
@@ -1253,9 +1386,13 @@ class AppSession extends ChangeNotifier {
   /// בהפעלה החדשה — או מיד, כשהכלי לא הופעל מחדש (ביטול, כשל, macOS).
   Future<void> launcherFirst(AfterLauncherUpdate then) async {
     if (_launcherFirstThen != null || !isActive) return;
+    if (then == AfterLauncherUpdate.synchronizeAll && !_synchronizingAll) {
+      return;
+    }
     final c = _launcherUpdate;
     // בדיקה שנכשלה בעלייה או ישנה אינה הוכחה שאין גרסה חדשה — כמו בשאר הרכיבים.
-    if (then == AfterLauncherUpdate.download &&
+    if ((then == AfterLauncherUpdate.download ||
+            then == AfterLauncherUpdate.synchronizeAll) &&
         !readOnly &&
         !c.isDownloading &&
         !(c.hasUpdateReady && c.canInstall) &&
@@ -1303,6 +1440,8 @@ class AppSession extends ChangeNotifier {
         final items =
             deriveHomeGuidance(guidanceFactsFromSession(this)).hereItems;
         if (items.isNotEmpty) await updateHere(items);
+      case AfterLauncherUpdate.synchronizeAll:
+        await _continueSynchronization();
     }
   }
 
@@ -1339,14 +1478,28 @@ class AppSession extends ChangeNotifier {
   /// מ-[launcherFirst] הסימון נשמר רק אחרי האישור, כדי שהגיל שלו יימדד מההחלפה;
   /// סימון שלא נשמר נחשב סירוב — אחרת ההמשך היה הולך לאיבוד בהפעלה מחדש.
   Future<bool> _confirmLauncherInstall(String version) async {
-    final approved = await prompts.confirmLauncherInstall(
-      version,
-      whatsNew:
-          _whatsNewAlreadyShown ? null : _launcherUpdate.downloadedWhatsNew,
-    );
     final then = _launcherFirstThen;
+    final combined = then == AfterLauncherUpdate.synchronizeAll;
+    // This action's visible disclosure includes updating and restarting the tool.
+    // The install flow still rechecks active work before replacing it.
+    final approved = combined
+        ? _synchronizingAll &&
+            !_synchronizationCancelled &&
+            isActive &&
+            !_closing
+        : await prompts.confirmLauncherInstall(
+            version,
+            whatsNew: _whatsNewAlreadyShown
+                ? null
+                : _launcherUpdate.downloadedWhatsNew,
+          );
     if (!approved || then == null) return approved;
-    return _afterLauncherUpdate.save(then);
+    final saved = await _afterLauncherUpdate.save(then);
+    if (combined && (_synchronizationCancelled || !isActive || _closing)) {
+      await _afterLauncherUpdate.clear();
+      return false;
+    }
+    return saved;
   }
 
   Future<void> _autoInstallIfEnabled() async {
@@ -1373,6 +1526,9 @@ class AppSession extends ChangeNotifier {
     }
     final approved = await prompts.confirmCancelDownload();
     if (!approved || !isActive || !_downloads.isDownloading) return;
+    if (_synchronizingAll) {
+      _update(() => _synchronizationCancelled = true);
+    }
     _downloads.requestCancel();
   }
 
@@ -1449,6 +1605,7 @@ class AppSession extends ChangeNotifier {
   Future<bool> _closeApproved(bool approved) async {
     if (!approved) return false;
     _closing = true;
+    _wakeSynchronization?.call();
     if (_launcherFirstThen != null) await _afterLauncherUpdate.clear();
     return true;
   }
@@ -1499,6 +1656,9 @@ class AppSession extends ChangeNotifier {
 
   /// "ביטול" ב"מתכונן להורדה": המסך נסגר, והזרימה עוצרת אחרי הבדיקה ברשת.
   void abandonPreparingDownload() {
+    if (_synchronizingAll && _downloads.isPreparing) {
+      _update(() => _synchronizationCancelled = true);
+    }
     _downloads.abandonPreparing();
     tasks.abandonDownload();
   }
@@ -1941,7 +2101,10 @@ class _SessionLauncherHost implements LauncherUpdateHost {
   final AppSession _session;
 
   @override
-  bool get isActive => _session.isActive;
+  bool get isActive =>
+      _session.isActive &&
+      (_session._launcherFirstThen != AfterLauncherUpdate.synchronizeAll ||
+          !_session._synchronizationCancelled);
 
   @override
   bool get isReadOnly => _session.readOnly;
