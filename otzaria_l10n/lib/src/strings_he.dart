@@ -1624,6 +1624,15 @@ class _LibraryScreen extends LibraryScreenStrings {
   @override
   String get personalChipElsewhere => 'הוכן למחשב אחר';
   @override
+  String get verifyingAfterInterruptionTitle =>
+      'בודקים שהספרייה שלמה אחרי עדכון שנקטע';
+  @override
+  String get verifyingAfterInterruptionBody =>
+      'העדכון הקודם נפסק באמצע, ולכן התוכנה עוברת עכשיו על כל הספרייה כדי '
+      'לוודא שלא נפגעה. זה יכול לקחת כמה דקות, במיוחד בכונן נייד, והמסך '
+      'נראה כאילו לא קורה דבר. אל תסגרו את התוכנה ואל תנתקו את הכונן: '
+      'סגירה באמצע תתחיל את הבדיקה מההתחלה.';
+  @override
   String get personalChange => 'שינוי';
   @override
   String personalCardThis(String version) =>

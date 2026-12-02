@@ -1680,6 +1680,16 @@ class _LibraryScreen extends LibraryScreenStrings {
   @override
   String get personalChipElsewhere => 'Prepared for another computer';
   @override
+  String get verifyingAfterInterruptionTitle =>
+      'Checking the library after an interrupted update';
+  @override
+  String get verifyingAfterInterruptionBody =>
+      'The previous update stopped midway, so the app is now going over the '
+      'whole library to make sure it was not damaged. This can take several '
+      'minutes, especially on a removable drive, and the screen may look '
+      'idle. Do not close the app or unplug the drive: closing it midway '
+      'restarts the check from the beginning.';
+  @override
   String get personalChange => 'Change';
   @override
   String personalCardThis(String version) =>
