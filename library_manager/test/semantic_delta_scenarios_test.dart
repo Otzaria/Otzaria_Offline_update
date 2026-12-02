@@ -189,8 +189,9 @@ void main() {
   /// synthetic anchor machine for the newest installer in `mirror/app`.
   Future<SemanticFleet> driveFleet(
     List<SemanticMachineState> pcs,
-    List<String>? installers,
-  ) async {
+    List<String>? installers, {
+    SemanticMachineState? own,
+  }) async {
     final dir = Directory(p.join(temp.path, 'data'))
       ..createSync(recursive: true);
     final now = DateTime.now().toUtc().toIso8601String();
@@ -202,6 +203,9 @@ void main() {
         },
       }),
     );
+    if (own != null) {
+      await LibraryStateStore.inDir(dir.path).recordOwnSemanticState(own);
+    }
     final manager = LibraryManager(
       dataDir: dir.path,
       mirroredOtzariaVersions: installers == null
@@ -550,6 +554,113 @@ void main() {
         anyOf(isNull, 0),
       );
     });
+
+    test('c13 the downloading QA491 windows PC gets its delta, while a '
+        'fresh PC gets the anchor base (#361)', () async {
+      publishRealLayout();
+      final fleet = await driveFleet(
+        [],
+        ['0.9.98.3+809'],
+        own: const SemanticMachineState(
+          supportsWindows: true,
+          family: SemanticVectorsFamily.windows,
+          libraryVersion: 36,
+          identityDigest: identityC,
+          generation: _qa,
+          setGeneration: _qa,
+        ),
+      );
+
+      final got = await sync(fleet);
+      expect(got, {qaAnchorBase38, qaDelta36to38});
+      expect(mb(got), 1848 + 74);
+      expect(await sync(fleet), isEmpty);
+      expect(
+        await assets().peekPending(
+          mirrorDir: mirror,
+          libraryTag: libraryTagOf(38),
+          fleet: fleet,
+        ),
+        isFalse,
+      );
+
+      github.apiTags.clear();
+      github.downloads.clear();
+      for (final own in [false, true]) {
+        final root = p.join(temp.path, own ? 'own' : 'fresh');
+        final db = p.join(root, 'books', 'seforim.db');
+        if (own) {
+          await writeInstalledSet(
+            p.join(root, 'vectors'),
+            version: 36,
+            identity: identityC,
+            familyId: SemanticModelSpec.qa491.familyId,
+          );
+        }
+        final engine = FakeVectorsEngine(
+          version: own ? 36 : 0,
+          identity: own ? identityC : identityD,
+        );
+        final offline = assets(engine: engine);
+        final status = await offline.assess(
+          mirrorDir: mirror,
+          dbPath: db,
+          libraryVersion: 38,
+          support: const SemanticAppSupport(
+            generation: _qa,
+            windows: true,
+            basis: SemanticSupportBasis.declared,
+          ),
+        );
+        expect(
+          status.state,
+          SmartSearchState.readyOnDrive,
+          reason: own ? 'own windows PC' : 'fresh PC',
+        );
+        await offline.install(
+          generation: _qa,
+          mirrorDir: mirror,
+          dbPath: db,
+          libraryVersion: 38,
+          supportsWindows: true,
+        );
+        expect(engine.version, 38);
+        expect(engine.installs, hasLength(1));
+        expect(
+          engine.installs.single.modelIdentityJson,
+          own ? kQa491WindowsModelIdentityJson : fakeQa491ModelJson,
+        );
+        expect(
+          (jsonDecode(engine.installs.single.manifestJson) as Map)['kind'],
+          own ? 'delta' : 'base',
+        );
+      }
+      expect(github.apiTags, isEmpty);
+      expect(github.downloads, isEmpty);
+    });
+
+    for (final ownIdentity in [identityC, identityB]) {
+      final matches = ownIdentity == identityC;
+      test('c14 a ${matches ? 'matching' : 'different'} downloading PC '
+          'identity shapes a shared QA491 windows plan (#361)', () async {
+        publishRealLayout();
+        final fleet = await driveFleet(
+          [_qaWin(36)],
+          ['0.9.98.3+809'],
+          own: SemanticMachineState(
+            supportsWindows: true,
+            family: SemanticVectorsFamily.windows,
+            libraryVersion: 36,
+            identityDigest: ownIdentity,
+            generation: _qa,
+            setGeneration: _qa,
+          ),
+        );
+        final got = await sync(fleet);
+        expect(got, {matches ? qaDelta36to38 : qaWindowsBase38});
+        expect(mb(got), matches ? 74 : 1838);
+      });
+    }
   });
 
   group('d. a complete base for the previous version is on the drive', () {
