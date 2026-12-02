@@ -108,12 +108,14 @@ void main() {
 
   LibraryManager hermeticManager({
     OtzariaSettingsReader settingsReader = const OtzariaSettingsReader(),
+    bool mirrorReadOnly = false,
   }) => LibraryManager(
     dataDir: dataDir,
     operatingSystem: 'linux',
     processGuard: const _NeverRunningGuard(),
     environment: hermeticEnvironment(),
     settingsReader: settingsReader,
+    mirrorReadOnly: mirrorReadOnly,
   );
 
   Uint8List buildPatchableDb(int dbVersion, List<List> rows) =>
@@ -216,6 +218,38 @@ void main() {
       );
       expect((await manager.checkForUpdate()).pendingCompanions, isEmpty);
     });
+
+    for (final readOnly in [true, false]) {
+      test('mirrorReadOnly מגיע גם להתקנת הנלווים: $readOnly', () async {
+        await installExistingDb(27, appliedTag: 'v27');
+        await writeMirror(tag: 'v27');
+        await writeCompanionMirror(tag: 'v2', content: 'BAD');
+        final dir = p.join(dataDir, 'mirror', 'companions');
+        final source = File(p.join(dir, 'lexical.db'));
+        final sidecar = File(PatchDownloader.resumeSidecarPath(source.path));
+        await sidecar.writeAsString('verified');
+        final manifestFile = File(
+          p.join(dir, CompanionMirrorManifest.fileName),
+        );
+        final manifest = jsonDecode(await manifestFile.readAsString()) as Map;
+        (manifest['dictionary'] as Map)['sha256'] = 'a' * 64;
+        await manifestFile.writeAsString(jsonEncode(manifest));
+        final manager = hermeticManager(mirrorReadOnly: readOnly);
+        addTearDown(manager.dispose);
+        final warnings = <Object>[];
+        await _withoutNetwork((_) async {
+          final check = await manager.checkForUpdate();
+          expect(check.pendingCompanions, {CompanionAsset.dictionary});
+          await manager.applyUpdate(
+            check,
+            onCompanionWarning: (_, error) => warnings.add(error),
+          );
+        });
+        expect(warnings, [isA<FormatException>()]);
+        expect(source.existsSync(), readOnly);
+        expect(sidecar.existsSync(), readOnly);
+      });
+    }
 
     test('רשומה שהקובץ שלה חסר במראה אינה הצעה, אבל כן מדווחת', () async {
       await installExistingDb(27, appliedTag: 'v27');

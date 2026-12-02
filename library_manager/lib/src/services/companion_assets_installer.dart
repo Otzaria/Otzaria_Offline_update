@@ -79,12 +79,16 @@ class CompanionAssetsInstaller {
   const CompanionAssetsInstaller({
     this.freeBytesFor,
     this.maxOutputBytes = kDefaultMaxExtractedBytes,
+    this.mirrorReadOnly = false,
   }) : assert(maxOutputBytes > 0);
 
   /// Replaces the disk probe, for tests.
   final int? Function(String path)? freeBytesFor;
 
   final int maxOutputBytes;
+
+  /// Disables mirror writes even when the filesystem itself permits them.
+  final bool mirrorReadOnly;
 
   /// שם תיקיית ה-PDF של התלמוד בתוך תיקיית הספרייה
   /// (`DatabaseConstants.talmudBavliFolderName`).
@@ -610,9 +614,8 @@ class CompanionAssetsInstaller {
         String? digest;
         if (!await timedInstallStage(
           'talmud.zstd',
-          () => _guardDamagedSource(
-            source.path,
-            () => ZstdFileDecompressor.decompressFileToFile(
+          () => _guardDamagedSource(mirrorDir, source.path, () async {
+            final ok = await ZstdFileDecompressor.decompressFileToFile(
               source.path,
               tarPath,
               maxOutputBytes: maxOutputBytes,
@@ -622,14 +625,15 @@ class CompanionAssetsInstaller {
               onSourceDigest: entry.sha256 == null
                   ? null
                   : (hex) => digest = hex,
-            ),
-          ),
+            );
+            if (ok) _verifyDigest(entry, digest, source);
+            return ok;
+          }),
         )) {
           throw StateError(
             strings.companionExtractionFailed(strings.companionTalmudName),
           );
         }
-        _verifyDigest(entry, digest, source);
         checkCompanionCancelled(isCancelled);
         final expected = await timedInstallStage(
           'talmud.readTar',
@@ -831,9 +835,8 @@ class CompanionAssetsInstaller {
           String? digest;
           if (!await timedInstallStage(
             'catalog.zstd',
-            () => _guardDamagedSource(
-              source.path,
-              () => ZstdFileDecompressor.decompressFileToFile(
+            () => _guardDamagedSource(mirrorDir, source.path, () async {
+              final ok = await ZstdFileDecompressor.decompressFileToFile(
                 source.path,
                 staged,
                 maxOutputBytes: maxOutputBytes,
@@ -843,18 +846,20 @@ class CompanionAssetsInstaller {
                 onSourceDigest: entry.sha256 == null
                     ? null
                     : (hex) => digest = hex,
-              ),
-            ),
+              );
+              if (ok) _verifyDigest(entry, digest, source);
+              return ok;
+            }),
           )) {
             throw StateError(
               strings.companionExtractionFailed(strings.companionCatalogName),
             );
           }
-          _verifyDigest(entry, digest, source);
         } else {
           await timedInstallStage(
             'catalog.copyHash',
             () => _copyVerified(
+              mirrorDir,
               source,
               staged,
               entry,
@@ -981,6 +986,7 @@ class CompanionAssetsInstaller {
         await timedInstallStage(
           'dictionary.copyHash',
           () => _copyVerified(
+            mirrorDir,
             source,
             staged,
             entry,
@@ -1064,33 +1070,55 @@ class CompanionAssetsInstaller {
     });
   }
 
-  // A zstd content failure on the drive is a damaged copy, not a bug: say so
-  // and point at re-downloading, as the update and smart-search paths do.
+  // A second read avoids discarding a good asset after a transient USB read.
   Future<T> _guardDamagedSource<T>(
+    String mirrorDir,
     String sourcePath,
     Future<T> Function() body,
   ) async {
-    try {
-      return await body();
-    } on ZstdStreamException catch (e) {
-      if (e is ZstdOutputLimitExceeded ||
-          e is ZstdResourceException ||
-          e is ZstdCancelledException) {
-        rethrow;
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await body();
+      } catch (error) {
+        final corrupt =
+            error is CompanionChecksumMismatch ||
+            (error is ZstdStreamException &&
+                error is! ZstdOutputLimitExceeded &&
+                error is! ZstdResourceException &&
+                error is! ZstdCancelledException);
+        if (!corrupt) rethrow;
+        if (attempt == 0) continue;
+        throw await _damagedDriveFile(mirrorDir, sourcePath);
       }
-      throw _damagedDriveFile(sourcePath);
-    } on CompanionChecksumMismatch {
-      throw _damagedDriveFile(sourcePath);
     }
   }
 
-  // Dropping the sidecar makes the online machine re-hash this file instead
-  // of trusting its size.
-  FormatException _damagedDriveFile(String sourcePath) {
-    try {
-      File(PatchDownloader.resumeSidecarPath(sourcePath)).deleteSync();
-    } on FileSystemException {
-      // Read-only drive: the message alone still tells the user what to do.
+  Future<FormatException> _damagedDriveFile(
+    String mirrorDir,
+    String sourcePath,
+  ) async {
+    // The online peek checks size only: a missing source schedules a repair.
+    if (!mirrorReadOnly) {
+      try {
+        final root = await Directory(mirrorDir).resolveSymbolicLinks();
+        if (p.isWithin(root, await File(sourcePath).resolveSymbolicLinks())) {
+          for (final path in [
+            sourcePath,
+            PatchDownloader.resumeSidecarPath(sourcePath),
+          ]) {
+            try {
+              final file = File(path);
+              if (p.isWithin(root, await file.resolveSymbolicLinks())) {
+                await file.delete();
+              }
+            } on FileSystemException {
+              // A locked file must not hide the original content failure.
+            }
+          }
+        }
+      } on FileSystemException {
+        // The drive may already have been removed.
+      }
     }
     return FormatException(
       AppL10n.strings.libraryDomain.localFileHashMismatch(sourcePath),
@@ -1105,6 +1133,7 @@ class CompanionAssetsInstaller {
   }
 
   Future<void> _copyVerified(
+    String mirrorDir,
     File source,
     String destination,
     CompanionMirrorEntry entry,
@@ -1114,6 +1143,7 @@ class CompanionAssetsInstaller {
   ) async {
     final expectedSize = entry.size > 0 ? entry.size : await source.length();
     await _guardDamagedSource(
+      mirrorDir,
       source.path,
       () => copyCompanionFile(
         source: source,
@@ -1131,7 +1161,9 @@ class CompanionAssetsInstaller {
     final expected = entry.sha256;
     if (expected == null) return;
     if (actual == null || actual.toLowerCase() != expected.toLowerCase()) {
-      throw _damagedDriveFile(source.path);
+      throw CompanionChecksumMismatch(
+        AppL10n.strings.libraryDomain.localFileHashMismatch(source.path),
+      );
     }
   }
 }

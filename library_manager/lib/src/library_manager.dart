@@ -272,8 +272,8 @@ class LibraryManager {
         removableProbe: _removableProbe,
         writeProbe: _writeProbe,
       );
-  final CompanionAssetsInstaller _companionsInstaller =
-      const CompanionAssetsInstaller();
+  late final CompanionAssetsInstaller _companionsInstaller =
+      CompanionAssetsInstaller(mirrorReadOnly: mirrorReadOnly);
 
   final OtzariaSettingsWriter _settingsWriter = const OtzariaSettingsWriter();
 
