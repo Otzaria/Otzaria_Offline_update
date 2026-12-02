@@ -3,16 +3,27 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:library_manager/library_manager.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
-import 'package:otzaria_manager/otzaria_manager.dart' show OtzariaCapabilities;
+import 'package:otzaria_manager/otzaria_manager.dart'
+    show
+        LibraryMirrorHandoff,
+        LibraryMirrorOutcome,
+        LibraryMirrorUpdateReport,
+        LibraryMirrorUpdateResult,
+        LibraryMirrorWatchEnd,
+        OtzariaCapabilities,
+        OtzariaUserError;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
 import '../services/app_logger.dart';
 import '../services/elevation.dart';
+import '../services/library_handoff_store.dart';
 import '../services/storage_failure.dart';
 import '../settings/app_settings.dart' show SemanticDownloadPreference;
 import 'dispose_guard.dart';
 import 'download_plan.dart' show LibrarySizeProbe;
+import 'drive_notice.dart';
 import 'online_check.dart';
+import 'otzaria_library_handoff.dart';
 import 'progress_notifier.dart';
 import 'smart_search_note.dart';
 import 'stage_clock.dart';
@@ -70,6 +81,14 @@ enum LibraryPersonalDownloadNote {
   mirrorRepaired,
 }
 
+typedef _HandoffState = (
+  String?,
+  int?,
+  LibraryUpdatePlanKind?,
+  int?,
+  String?,
+);
+
 class LibraryModuleController extends ChangeNotifier
     with DisposeGuard, ProgressNotifier {
   LibraryModuleController({
@@ -83,8 +102,11 @@ class LibraryModuleController extends ChangeNotifier
     Future<List<String>> Function()? mirroredOtzariaVersions,
     OtzariaInstanceLock? instanceLock,
     bool mirrorReadOnly = false,
+    OtzariaLibraryHandoffPort? otzariaHandoff,
     LibraryManager? manager,
-  })  : _mirroredOtzariaUpdate = mirroredOtzariaUpdate,
+  })  : _otzariaHandoff = otzariaHandoff,
+        _handoffStore = LibraryHandoffStore(stateDir ?? dataDir),
+        _mirroredOtzariaUpdate = mirroredOtzariaUpdate,
         _mirroredReadableDbSchema = mirroredReadableDbSchema,
         _manager = manager ??
             LibraryManager(
@@ -97,6 +119,7 @@ class LibraryModuleController extends ChangeNotifier
               mirroredOtzariaVersions: mirroredOtzariaVersions,
               instanceLock: instanceLock,
               mirrorReadOnly: mirrorReadOnly,
+              onLog: (message) => AppLogger.maybeInstance?.info(message),
             );
 
   final Future<String?> Function()? _mirroredOtzariaUpdate;
@@ -475,6 +498,9 @@ class LibraryModuleController extends ChangeNotifier
 
   /// בכונן ספרייה מלאה שתימחק בהורדה הבאה במצב אישי — לאזהרה שלפני הבחירה.
   Future<bool> mirrorHoldsFullDb() => _manager.mirrorHoldsFullDb();
+
+  /// אחרי ביטול שהחזיר את המראה לאחור, תיאור ה-API של הכונן מתאים לה מחדש.
+  Future<void> rewriteMirrorApiIndex() => _manager.writeMirrorApiIndex();
 
   /// אף מחשב לא נרשם — נקרא מקובץ ה-state, לא מהבדיקה האחרונה.
   Future<bool> hasNoRegisteredMachine() async =>
@@ -1314,10 +1340,328 @@ class LibraryModuleController extends ChangeNotifier
   Future<void> updateWithFullDownload() =>
       _apply(useFullDownloadFallback: true);
 
+  final OtzariaLibraryHandoffPort? _otzariaHandoff;
+  final LibraryHandoffStore _handoffStore;
+  bool _otzariaUpdating = false;
+  bool _stopOtzariaWait = false;
+  bool _reconciling = false;
+  _HandoffState? _otzariaSaidCurrent;
+
+  static const Duration _pendingHandoffMaxAge = Duration(days: 1);
+
+  /// מסירה לאוצריא שלא הוכרעה: אין החלה, הורדה או סגירת אוצריא בינתיים.
+  bool get isOtzariaUpdating => _otzariaUpdating;
+
+  bool _driveReleased = false;
+  bool _laterWorkReadsDrive = false;
+  void Function(bool released)? _onDriveReleased;
+
+  /// מה להגיד על הכונן בזמן מסירה לאוצריא.
+  DriveNotice get driveNotice => deriveDriveNotice(
+        sourceReleased: _driveReleased,
+        laterWorkReadsDrive: _laterWorkReadsDrive,
+      );
+
+  void stopWaitingForOtzaria() => _stopOtzariaWait = true;
+
+  /// ההחלטה היחידה מי מחיל עדכון מסד ממתין: `true` — אוצריא.
+  /// קבצים נלווים וחיפוש חכם לבדם נשארים של הכלי.
+  Future<bool> canUpdateViaOtzaria() async {
+    final check = _lastCheck;
+    final port = _otzariaHandoff;
+    if (port == null ||
+        _applying ||
+        _otzariaUpdating ||
+        _reconciling ||
+        check == null ||
+        isFreshInstall ||
+        status != LibraryModuleStatus.updateAvailable ||
+        !check.dbUpdateAvailable ||
+        _otzariaSaidCurrent == _handoffState(check)) {
+      return false;
+    }
+    try {
+      return await port.canUpdateLibraryFromMirror();
+    } catch (e, st) {
+      AppLogger.instance.error('בדיקת עדכון הספרייה בידי אוצריא נכשלה', e, st);
+      return false;
+    }
+  }
+
+  static _HandoffState _handoffState(LibraryUpdateCheckResult check) => (
+        check.dbPath,
+        check.localVersion?.dbVersion,
+        check.plan?.kind,
+        check.plan?.finalTargetVersion,
+        check.latestContentTag,
+      );
+
+  /// מוסר את עדכון המסד לאוצריא ומחכה לשורה הסופית שלה. רק
+  /// [LibraryHandoffEnd.completed] אומר שהמסד עודכן.
+  Future<LibraryHandoffEnd> updateViaOtzaria({
+    bool laterWorkReadsDrive = false,
+    void Function(bool released)? onDriveReleased,
+  }) async {
+    _laterWorkReadsDrive = laterWorkReadsDrive;
+    _onDriveReleased = onDriveReleased;
+    try {
+      return await _updateViaOtzaria();
+    } finally {
+      _onDriveReleased = null;
+      _laterWorkReadsDrive = false;
+    }
+  }
+
+  Future<LibraryHandoffEnd> _updateViaOtzaria() async {
+    final check = _lastCheck;
+    final port = _otzariaHandoff;
+    final dbPath = check?.dbPath;
+    if (check == null || dbPath == null || port == null) {
+      throw StateError('the library cannot be handed to Otzaria now');
+    }
+    // Reachable by a race with a launch-time reconcile, so not a StateError.
+    if (_applying || _otzariaUpdating || _reconciling) {
+      errorMessage = AppL10n.strings.home.libraryApplyActive;
+      notifyListeners();
+      return LibraryHandoffEnd.failed;
+    }
+    final t = AppL10n.strings.libraryDomain;
+    lastApplyCompleted = false;
+    applyNote = null;
+    errorMessage = null;
+    needsElevation = false;
+    _stopOtzariaWait = false;
+    _setOtzariaUpdating(true, stage: t.handoffWaitingForUser);
+    final LibraryMirrorHandoff handoff;
+    try {
+      handoff = await port.requestLibraryUpdateFromMirror();
+    } catch (e, st) {
+      AppLogger.instance.error('מסירת עדכון הספרייה לאוצריא נכשלה', e, st);
+      errorMessage = e is OtzariaUserError ? e.message : t.handoffLaunchFailed;
+      _setOtzariaUpdating(false);
+      return LibraryHandoffEnd.failed;
+    }
+    final local = check.localVersion;
+    final pending = PendingLibraryHandoff(
+      handoff: handoff,
+      dbPath: dbPath,
+      fromVersion:
+          local != null && local.hasVersionMeta ? local.dbVersion : null,
+      latestVersion: check.latestVersion,
+      latestContentTag: check.latestContentTag,
+    );
+    try {
+      await _handoffStore.save(pending);
+      final result = await port.watchLibraryUpdateFromMirror(
+        handoff,
+        onReport: _showOtzariaReport,
+        isCancelled: () => _stopOtzariaWait || isDisposed,
+      );
+      if (_finalReport(result) case final report?) {
+        return await _settle(pending, report);
+      }
+      // A closing tool keeps the record for the next launch to reconcile.
+      if (isDisposed) return LibraryHandoffEnd.unconfirmed;
+      // Otzaria may still be writing the DB: the block lasts while it runs.
+      if (await port.isOtzariaRunningNow()) {
+        unawaited(_awaitOtzaria(pending));
+        return LibraryHandoffEnd.unconfirmed;
+      }
+      await _handoffStore.clear(handoff.requestId);
+    } catch (e, st) {
+      AppLogger.instance.error('ההמתנה לעדכון הספרייה באוצריא נכשלה', e, st);
+      _setOtzariaUpdating(false);
+      errorMessage = AppL10n.strings.task.otzariaUpdateFailed;
+      return LibraryHandoffEnd.failed;
+    }
+    _setOtzariaUpdating(false);
+    // Otzaria may have changed the DB before it vanished without a line.
+    await checkForUpdate(fresh: true);
+    return LibraryHandoffEnd.unconfirmed;
+  }
+
+  /// מסירה שהכלי נסגר באמצעה: השורה הסופית נקראת עכשיו, או ממשיכים לחכות
+  /// כל עוד אוצריא פתוחה ושורה שלה מעידה שקיבלה את הבקשה.
+  Future<void> reconcileOtzariaHandoff() async {
+    final port = _otzariaHandoff;
+    if (port == null || _otzariaUpdating || _applying || _reconciling) return;
+    _reconciling = true;
+    try {
+      await _reconcile(port);
+    } finally {
+      _reconciling = false;
+    }
+  }
+
+  Future<void> _reconcile(OtzariaLibraryHandoffPort port) async {
+    final pending = await _handoffStore.load();
+    if (pending == null) return;
+    final handoff = pending.handoff;
+    try {
+      final report = await port.lastLibraryUpdateReport(handoff);
+      AppLogger.instance.info('מסירה לאוצריא מהרצה קודמת (בקשה '
+          '${handoff.requestId}): ${report?.outcomeName ?? 'בלי שורה'}');
+      if (report != null && report.isFinal) {
+        await _recordOtzariaOutcome(pending, report);
+        return;
+      }
+      // Without a line, a running Otzaria may be a new process that never got
+      // the request: blocking on it would last its whole session.
+      if (report != null &&
+          !_handoffExpired(pending) &&
+          await port.isOtzariaRunningNow()) {
+        _setOtzariaUpdating(
+          true,
+          stage: AppL10n.strings.libraryDomain.handoffRunning,
+          released: report.outcome == LibraryMirrorOutcome.sourceReleased,
+        );
+        unawaited(_awaitOtzaria(pending));
+        return;
+      }
+    } catch (e, st) {
+      AppLogger.instance.error('בירור מסירה קודמת לאוצריא נכשל', e, st);
+      return;
+    }
+    await _handoffStore.clear(handoff.requestId);
+  }
+
+  static bool _handoffExpired(PendingLibraryHandoff pending) =>
+      DateTime.now().toUtc().difference(pending.handoff.handedOffAt) >=
+      _pendingHandoffMaxAge;
+
+  void _showOtzariaReport(LibraryMirrorUpdateReport report) {
+    final t = AppL10n.strings.libraryDomain;
+    final outcome = report.outcome;
+    stageText = outcome == LibraryMirrorOutcome.started ||
+            outcome == LibraryMirrorOutcome.sourceReleased
+        ? t.handoffRunning
+        : t.handoffWaitingForUser;
+    // Any other line leaves it as is: a newer Otzaria's word must not flip it.
+    final released = switch (outcome) {
+      LibraryMirrorOutcome.sourceReleased => true,
+      LibraryMirrorOutcome.waitingForUser => false,
+      _ => _driveReleased,
+    };
+    if (released != _driveReleased) {
+      _driveReleased = released;
+      _onDriveReleased?.call(released);
+    }
+    notifyProgress();
+  }
+
+  static LibraryMirrorUpdateReport? _finalReport(
+    LibraryMirrorUpdateResult result,
+  ) =>
+      result.end == LibraryMirrorWatchEnd.reported ? result.report : null;
+
+  /// ממשיך לחכות כל עוד אוצריא פתוחה, אחרי "הפסק להמתין" או בהרצה הבאה.
+  Future<void> _awaitOtzaria(PendingLibraryHandoff pending) async {
+    LibraryMirrorUpdateResult? result;
+    try {
+      result = await _otzariaHandoff!.watchLibraryUpdateFromMirror(
+        pending.handoff,
+        onReport: _showOtzariaReport,
+        isCancelled: () => isDisposed,
+        whileRunning: true,
+      );
+    } catch (e, st) {
+      AppLogger.instance.error('ההמתנה לעדכון הספרייה באוצריא נכשלה', e, st);
+    }
+    // A closing tool keeps the record for the next launch to reconcile.
+    if (isDisposed) return;
+    if (result != null) {
+      if (_finalReport(result) case final report?) {
+        try {
+          await _settle(pending, report);
+        } catch (e, st) {
+          AppLogger.instance.error('סיום עדכון הספרייה באוצריא נכשל', e, st);
+          _setOtzariaUpdating(false);
+        }
+        return;
+      }
+      await _handoffStore.clear(pending.handoff.requestId);
+    }
+    _setOtzariaUpdating(false);
+    if (result != null) await checkForUpdate(fresh: true);
+  }
+
+  Future<LibraryHandoffEnd> _settle(
+    PendingLibraryHandoff pending,
+    LibraryMirrorUpdateReport report,
+  ) async {
+    await _recordOtzariaOutcome(pending, report);
+    _setOtzariaUpdating(false);
+    final outcome = report.outcome;
+    final end = switch (outcome) {
+      LibraryMirrorOutcome.completed => LibraryHandoffEnd.completed,
+      LibraryMirrorOutcome.completedUnverified =>
+        LibraryHandoffEnd.completedUnverified,
+      LibraryMirrorOutcome.upToDate => LibraryHandoffEnd.upToDate,
+      LibraryMirrorOutcome.declined ||
+      LibraryMirrorOutcome.cancelled =>
+        LibraryHandoffEnd.declined,
+      _ => LibraryHandoffEnd.failed,
+    };
+    if (isDisposed) return end;
+    await checkForUpdate(fresh: true);
+    final check = _lastCheck;
+    if (end == LibraryHandoffEnd.upToDate &&
+        check != null &&
+        check.dbUpdateAvailable) {
+      // Offering Otzaria the same state again would loop forever.
+      _otzariaSaidCurrent = _handoffState(check);
+      AppLogger.instance.warn('אוצריא דיווחה שהספרייה מעודכנת, אבל בדיקת הכלי '
+          'מוצאת עדכון למסד — הכלי יחיל אותו בעצמו');
+    }
+    if (end == LibraryHandoffEnd.failed && !isDisposed) {
+      final t = AppL10n.strings.task;
+      final lead = switch (outcome) {
+        LibraryMirrorOutcome.busy => t.otzariaUpdateBusy,
+        LibraryMirrorOutcome.rejected => t.otzariaUpdateRejected,
+        LibraryMirrorOutcome.blocked => t.otzariaUpdateBlocked,
+        LibraryMirrorOutcome.superseded => t.otzariaUpdateSuperseded,
+        _ => t.otzariaUpdateFailed,
+      };
+      errorMessage = report.message == null ? lead : '$lead\n${report.message}';
+      notifyListeners();
+    }
+    return end;
+  }
+
+  Future<void> _recordOtzariaOutcome(
+    PendingLibraryHandoff pending,
+    LibraryMirrorUpdateReport report,
+  ) async {
+    if (report.outcome == LibraryMirrorOutcome.completed ||
+        report.outcome == LibraryMirrorOutcome.completedUnverified) {
+      final version = await _manager.recordExternalDbUpdate(
+        dbPath: pending.dbPath,
+        fromVersion: pending.fromVersion,
+        latestVersion: pending.latestVersion,
+        latestContentTag: pending.latestContentTag,
+        onStateWarning: (error) => AppLogger.instance
+            .warn('רישום שאחרי עדכון שאוצריא ביצעה נכשל: $error'),
+      );
+      // The DB was not read: the next launch retries from the kept record.
+      if (version == null && !_handoffExpired(pending)) return;
+    }
+    await _handoffStore.clear(pending.handoff.requestId);
+  }
+
+  void _setOtzariaUpdating(bool value, {String? stage, bool released = false}) {
+    _otzariaUpdating = value;
+    _driveReleased = value && released;
+    stageText = value ? stage : null;
+    applyProgress = null;
+    applyReceivedBytes = null;
+    applyTotalBytes = null;
+    if (!isDisposed) notifyListeners();
+  }
+
   Future<void> _apply({required bool useFullDownloadFallback}) async {
     lastApplyCompleted = false;
     applyNote = null;
-    if (_applying) return;
+    if (_applying || _otzariaUpdating) return;
     _applying = true;
     final inFlight = _checkInFlight;
     if (inFlight != null) {

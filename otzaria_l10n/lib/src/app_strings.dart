@@ -300,6 +300,10 @@ abstract class TaskStrings {
   String libraryBody(int? lowMinutes, int? highMinutes);
   String get pluginsBody;
   String get keepDrive;
+
+  /// אוצריא סיימה לקרוא מהכונן, אבל הכלי עוד קורא ממנו באותה הרצה.
+  String get keepDriveUntilToolFinishes;
+  String get driveReleased;
   String appVersion(String version);
   String appInstalled(String version);
   String get appWizardOpen;
@@ -312,6 +316,21 @@ abstract class TaskStrings {
   String get libraryWaitingClose;
   String get librarySkipped;
   String get libraryAwaitsApp;
+
+  /// עדכון הספרייה שאוצריא מבצעת בעצמה מהכונן, בחלון שלה.
+  String get libraryByOtzariaBody;
+  String get libraryAlreadyCurrent;
+  String get libraryCompletedUnverifiedNote;
+  String get libraryDeclinedTitle;
+  String get libraryDeclinedBody;
+  String get libraryUnconfirmedTitle;
+  String get libraryUnconfirmedBody;
+  String get libraryUnconfirmedReleasedBody;
+  String get otzariaUpdateBusy;
+  String get otzariaUpdateRejected;
+  String get otzariaUpdateFailed;
+  String get otzariaUpdateBlocked;
+  String get otzariaUpdateSuperseded;
   String pluginsWaiting(int count);
   String get pluginsCurrent;
   String get pluginsSent;
@@ -2004,6 +2023,11 @@ abstract class LibraryDomainStrings {
   /// (`quick_check` על מסד מלא חוסם דקות). [elapsed] הוא `mm:ss`.
   String applyStageElapsed(String stage, String elapsed);
   String get applyInstallingCompanions;
+
+  /// השלבים של עדכון שאוצריא מבצעת בעצמה, במסך הספרייה.
+  String get handoffWaitingForUser;
+  String get handoffRunning;
+  String get handoffLaunchFailed;
   String get applyDone;
 }
 

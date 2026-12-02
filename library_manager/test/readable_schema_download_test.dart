@@ -438,6 +438,33 @@ void main() {
     expect(outcome.keptNewerMirror, isFalse);
   });
 
+  test('a download writes the mirror API index of what is usable', () async {
+    await download(readableDbSchema: 5);
+
+    final index =
+        jsonDecode(
+              File(
+                p.join(dataDir, 'mirror', MirrorApiIndexWriter.indexFileName),
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
+    final listed = <String>{
+      for (final url in (index['files'] as Map).keys)
+        Uri.parse(url as String).pathSegments.skip(4).join('/'),
+    };
+    expect(listed, await mirroredAssets());
+    for (final entry in (index['files'] as Map).values) {
+      final file = File(
+        p.joinAll([
+          dataDir,
+          'mirror',
+          ...((entry as Map)['path'] as String).split('/'),
+        ]),
+      );
+      expect(file.lengthSync(), entry['size']);
+    }
+  });
+
   test('a schema-6 installer stops before schema 7', () async {
     final outcome = await download(readableDbSchema: 6);
 

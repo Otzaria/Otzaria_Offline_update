@@ -1,6 +1,9 @@
 abstract interface class AutoInstallLibrary {
   bool get isFreshInstall;
   bool get hasUpdateAvailable;
+
+  /// The same decision as "update here": Otzaria applies the DB update itself.
+  Future<bool> canHandOffToOtzaria();
   Future<void> update();
   Future<void> recheck();
 }
@@ -48,7 +51,8 @@ class AutoInstallFlow {
         library.hasUpdateAvailable) {
       if (await isOtzariaRunning()) {
         skippedWhileRunning = true;
-      } else if (!exitPending()) {
+      } else if (!exitPending() && !await library.canHandOffToOtzaria()) {
+        // Otzaria's own update asks in its window: "update here" offers it.
         await library.update();
       }
     }

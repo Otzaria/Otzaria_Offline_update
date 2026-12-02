@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/material.dart';
 
+import '../controllers/drive_notice.dart';
 import '../controllers/library_module_controller.dart';
 import '../services/byte_size.dart';
 import '../services/native_file_dialogs.dart';
@@ -18,7 +19,12 @@ Widget libraryApplyProgressRow(
         stage: c.stageText ?? context.strings.libraryScreen.updatingProgress,
         progress: c.applyProgress,
         detail: formatBytesProgress(c.applyReceivedBytes, c.applyTotalBytes),
-        warning: context.strings.home.doNotRemoveDriveWarning,
+        warning: switch (c.driveNotice) {
+          DriveNotice.keep => context.strings.home.doNotRemoveDriveWarning,
+          DriveNotice.keepUntilToolFinishes =>
+            context.strings.task.keepDriveUntilToolFinishes,
+          DriveNotice.disconnectNow => context.strings.task.driveReleased,
+        },
       ),
     );
 

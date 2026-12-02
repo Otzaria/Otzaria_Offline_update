@@ -79,6 +79,7 @@ class OtzariaCapabilities {
     this.libraryDbPath,
     this.reportsQueueFormat,
     this.pluginInstallResults,
+    this.libraryUpdateFromMirror,
     this.semanticVectorFamilies,
     this.writtenAt,
   });
@@ -107,6 +108,9 @@ class OtzariaCapabilities {
   final String? libraryDbPath;
   final int? reportsQueueFormat;
   final int? pluginInstallResults;
+
+  /// `>= 1`: Otzaria runs `library/update-from-mirror` itself.
+  final int? libraryUpdateFromMirror;
 
   /// Vector release-tag prefixes Otzaria installs, preferred first.
   final List<String>? semanticVectorFamilies;
@@ -137,6 +141,7 @@ class OtzariaCapabilities {
       libraryDbPath: text('libraryDbPath'),
       reportsQueueFormat: field<int>('reportsQueueFormat'),
       pluginInstallResults: field<int>('pluginInstallResults'),
+      libraryUpdateFromMirror: field<int>('libraryUpdateFromMirror'),
       semanticVectorFamilies: _strings(json['semanticVectorFamilies']),
       writtenAt: writtenAt == null ? null : DateTime.tryParse(writtenAt),
     );

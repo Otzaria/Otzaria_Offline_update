@@ -174,6 +174,22 @@ class LibraryModulePort
   }
 
   @override
+  Future<bool> canHandOffToOtzaria() => _library.canUpdateViaOtzaria();
+
+  @override
+  void stopWaitingForOtzaria() => _library.stopWaitingForOtzaria();
+
+  @override
+  Future<LibraryHandoffEnd> handOffToOtzaria({
+    bool laterWorkReadsDrive = false,
+    void Function(bool released)? onDriveReleased,
+  }) =>
+      _library.updateViaOtzaria(
+        laterWorkReadsDrive: laterWorkReadsDrive,
+        onDriveReleased: onDriveReleased,
+      );
+
+  @override
   String? get semanticOpenNote => _library.semanticOpenNote;
 
   @override
@@ -358,6 +374,9 @@ class CancelledDownloadRollback implements DownloadRollback {
         for (final component in inProgress) ...?_dirs[component],
       ]);
     } finally {
+      if (inProgress.contains(MirrorComponent.library)) {
+        await _library.rewriteMirrorApiIndex();
+      }
       await refreshAfterCancelledDownload(
         otzaria: _otzaria,
         library: _library,
