@@ -81,9 +81,12 @@ class LibraryHandoffStore {
 
   Future<void> save(PendingLibraryHandoff pending) async {
     final key = await _machineKey();
-    await _store.update((json) => {
-          'machines': {..._machines(json), key: pending.toJson()},
-        });
+    await _store.update(
+      (json) => {
+        'machines': {..._machines(json), key: pending.toJson()}
+      },
+      requiredWrite: true,
+    );
   }
 
   /// Only [requestId]'s record: a newer handoff may have replaced it.

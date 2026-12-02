@@ -401,6 +401,32 @@ class LibraryDbLocator {
     return (current: current, fallbacks: fallbacks);
   }
 
+  /// Unlike discovery, a handoff requires proof from this app's settings.
+  Future<bool> isActiveOtzariaDb(String dbPath, {String? dataRoot}) async {
+    final root =
+        dataRoot ?? await otzariaSettingsRoot(await otzariaLaunchPath?.call());
+    if (root == null) return false;
+    final current = (await settingsReader.read(
+      _guarded(root),
+    ))?.resolveDbPath(path: _path, fileName: databaseFileName);
+    if (current == null ||
+        !_path.isAbsolute(current) ||
+        !_path.isAbsolute(dbPath)) {
+      return false;
+    }
+    try {
+      var selected = await File(_guarded(dbPath)).resolveSymbolicLinks();
+      var active = await File(_guarded(current)).resolveSymbolicLinks();
+      if (_operatingSystem == 'windows') {
+        selected = selected.toLowerCase();
+        active = active.toLowerCase();
+      }
+      return _path.equals(selected, active);
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   Future<String?> resolveDbPath() async {
     for (final candidate in await dbCandidates()) {
       if (await File(_guarded(candidate)).exists()) return candidate;
