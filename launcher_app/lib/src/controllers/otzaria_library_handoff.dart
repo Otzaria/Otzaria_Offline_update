@@ -21,7 +21,9 @@ abstract interface class OtzariaLibraryHandoffPort {
   Future<bool> canUpdateLibraryFromMirror();
 
   /// Throws when Otzaria could not be launched with the request.
-  Future<LibraryMirrorHandoff> requestLibraryUpdateFromMirror();
+  Future<LibraryMirrorHandoff> requestLibraryUpdateFromMirror({
+    Future<void> Function(LibraryMirrorHandoff handoff)? beforeLaunch,
+  });
 
   Future<LibraryMirrorUpdateResult> watchLibraryUpdateFromMirror(
     LibraryMirrorHandoff handoff, {

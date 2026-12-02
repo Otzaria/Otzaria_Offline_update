@@ -532,6 +532,8 @@ class AppSession extends ChangeNotifier {
       unawaited(_launcherFlow.checkMirror());
       final local = _asCheck(() async {
         await _otzaria.ensureChecked();
+        await _library.reconcileOtzariaHandoff();
+        if (!isActive) return;
         _markChecked();
       });
       _startupLocal.complete(local.catchError((_) {}));
@@ -971,6 +973,7 @@ class AppSession extends ChangeNotifier {
       _otzaria.refreshRunningState(force: true);
 
   Future<bool> closeOtzaria() => _offers.holdFor(() async {
+        if (_library.isOtzariaUpdating) return false;
         final closed = await _otzaria.closeRunning();
         if (isActive) _syncRunningPoll();
         return closed;

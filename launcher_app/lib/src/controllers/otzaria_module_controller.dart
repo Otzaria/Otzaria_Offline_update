@@ -516,8 +516,12 @@ class OtzariaModuleController extends ChangeNotifier
 
   /// אוצריא נפתחת, או מקבלת את הקישור אם כבר פתוחה.
   @override
-  Future<LibraryMirrorHandoff> requestLibraryUpdateFromMirror() async {
-    final handoff = await _manager.requestLibraryUpdateFromMirror();
+  Future<LibraryMirrorHandoff> requestLibraryUpdateFromMirror({
+    Future<void> Function(LibraryMirrorHandoff handoff)? beforeLaunch,
+  }) async {
+    final handoff = await _manager.requestLibraryUpdateFromMirror(
+      beforeLaunch: beforeLaunch,
+    );
     AppLogger.instance.info(
       'עדכון הספרייה נמסר לאוצריא (בקשה ${handoff.requestId})',
     );
