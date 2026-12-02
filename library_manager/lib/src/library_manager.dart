@@ -345,6 +345,10 @@ class LibraryManager {
     OtzariaSettingsSnapshot(_locator.settingsReader),
   );
 
+  /// מסירה לאוצריא מותרת רק למסד שבמיקום הנוכחי בהגדרות שלה.
+  Future<bool> isActiveOtzariaDb(String dbPath, {String? dataRoot}) =>
+      _snapshotLocator().isActiveOtzariaDb(dbPath, dataRoot: dataRoot);
+
   Future<OtzariaSettings?> _semanticSettings([
     LibraryDbLocator? locator,
   ]) async {

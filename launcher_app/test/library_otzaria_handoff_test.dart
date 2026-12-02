@@ -9,6 +9,7 @@ import 'package:launcher_app/src/controllers/shell_module_ports.dart';
 import 'package:launcher_app/src/services/app_logger.dart';
 import 'package:launcher_app/src/services/library_handoff_store.dart';
 import 'package:library_manager/library_manager.dart';
+import 'package:otzaria_downloads/atomic_write_testing.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_manager/otzaria_manager.dart'
     show
@@ -17,6 +18,7 @@ import 'package:otzaria_manager/otzaria_manager.dart'
         LibraryMirrorUpdateReport,
         LibraryMirrorUpdateResult,
         LibraryMirrorWatchEnd;
+import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
 import 'test_support.dart';
@@ -40,17 +42,29 @@ class _Manager extends LibraryManager {
 
   final bool fresh;
   int checks = 0;
+  Completer<void>? checkGate;
   int applies = 0;
   final List<Map<String, Object?>> recorded = [];
   Object? recordThrows;
   bool dbUnreadable = false;
   bool dbUpdate = true;
+  bool activeDbMatches = true;
+  bool preparedDbMatches = true;
+  String? probedDataRoot;
+
+  @override
+  Future<bool> isActiveOtzariaDb(String dbPath, {String? dataRoot}) async {
+    probedDataRoot = dataRoot;
+    return activeDbMatches && (dataRoot == null || preparedDbMatches);
+  }
+
   bool otzariaFinishedUpdate = false;
   int target = 2;
 
   @override
   Future<LibraryUpdateCheckResult> checkForUpdate() async {
     checks++;
+    await checkGate?.future;
     final done = otzariaFinishedUpdate;
     return LibraryUpdateCheckResult(
       dbPath: '/db/seforim.db',
@@ -134,14 +148,18 @@ class _Otzaria implements OtzariaLibraryHandoffPort {
   }
 
   @override
-  Future<LibraryMirrorHandoff> requestLibraryUpdateFromMirror() async {
-    requests++;
-    if (launchError case final error?) throw error;
-    return LibraryMirrorHandoff(
-      requestId: 'r$requests',
+  Future<LibraryMirrorHandoff> requestLibraryUpdateFromMirror({
+    Future<void> Function(LibraryMirrorHandoff handoff)? beforeLaunch,
+  }) async {
+    final handoff = LibraryMirrorHandoff(
+      requestId: 'r${requests + 1}',
       handedOffAt: DateTime.now().toUtc(),
       dataRoot: dataRoot,
     );
+    await beforeLaunch?.call(handoff);
+    if (launchError case final error?) throw error;
+    requests++;
+    return handoff;
   }
 
   @override
@@ -230,6 +248,11 @@ void main() {
       expect(await controller.canUpdateViaOtzaria(), isTrue);
     });
 
+    test('מסד אחר מזה שאוצריא משתמשת בו נשאר להחלה בכלי', () async {
+      manager.activeDbMatches = false;
+      expect(await controller.canUpdateViaOtzaria(), isFalse);
+    });
+
     test('בלי יכולת באוצריא או בכונן — לא', () async {
       otzaria.capable = false;
       expect(await controller.canUpdateViaOtzaria(), isFalse);
@@ -264,6 +287,62 @@ void main() {
   });
 
   group('הרצה', () {
+    test('אין בדיקה והתאוששות בזמן שאוצריא מחילה', () async {
+      otzaria.gate = Completer<void>();
+      final run = controller.updateViaOtzaria();
+      await until(() => otzaria.cancelProbe != null);
+      final checksBefore = manager.checks;
+      await controller.checkForUpdate(fresh: true);
+      final checksDuring = manager.checks;
+      otzaria.gate!.complete();
+      await run;
+      expect(checksDuring, checksBefore);
+      expect(manager.checks, checksBefore + 1);
+    });
+
+    test('בדיקה שכבר התחילה מסתיימת לפני המסירה ונלקח המצב החדש', () async {
+      manager.checkGate = Completer<void>();
+      final check = controller.checkForUpdate(fresh: true);
+      await until(() => manager.checks == 2);
+      final run = controller.updateViaOtzaria();
+      await pumpEventQueue();
+      expect(otzaria.requests, 0);
+      manager.target = 3;
+      manager.checkGate!.complete();
+      await check;
+      expect(await run, LibraryHandoffEnd.completed);
+      expect(manager.recorded.single['latestVersion'], 3);
+    });
+
+    test('מיקום שהשתנה אחרי בדיקת היכולת נבדק שוב לפני ההפעלה', () async {
+      expect(await controller.canUpdateViaOtzaria(), isTrue);
+      manager.activeDbMatches = false;
+      expect(await controller.updateViaOtzaria(), LibraryHandoffEnd.failed);
+      expect(otzaria.requests, 0);
+      expect(await store().load(), isNull);
+    });
+
+    test('זיהוי התקנה אחרת נבדק בשורש שבבקשה המוכנה ולא בנתיב השמור', () async {
+      expect(await controller.canUpdateViaOtzaria(), isTrue);
+      manager.preparedDbMatches = false;
+      expect(await controller.updateViaOtzaria(), LibraryHandoffEnd.failed);
+      expect(manager.probedDataRoot, otzaria.dataRoot);
+      expect(otzaria.requests, 0);
+      expect(await store().load(), isNull);
+    });
+
+    test('כשל בשמירת בקשה אינו מאפשר מסירה שאינה שורדת סגירה', () async {
+      final original = atomicTempPathFor;
+      addTearDown(() => atomicTempPathFor = original);
+      atomicTempPathFor = (path) => path.endsWith(LibraryHandoffStore.fileName)
+          ? p.join(tempDir.path, 'missing', 'state.tmp')
+          : original(path);
+      expect(await controller.updateViaOtzaria(), LibraryHandoffEnd.failed);
+      expect(otzaria.requests, 0);
+      expect(controller.isOtzariaUpdating, isFalse);
+      expect(await store().load(), isNull);
+    });
+
     test('בזמן המסירה: דגל, טקסט שלב לפי הדיווח, והחלה כאן אינה רצה', () async {
       otzaria
         ..reportsToSend = [_report('waiting_for_user'), _report('started')]
@@ -725,18 +804,20 @@ void main() {
       expect(await store().load(), isNull);
     });
 
-    test('בלי שורה כלל ואוצריא פתוחה — לא חוסמים: אולי לא קיבלה את הבקשה',
+    test('דיאלוג האישור הראשוני בלי שורה עדיין שומר וחוסם מסירה פתוחה',
         () async {
       await leavePending();
       otzaria.running = true;
 
       await controller.reconcileOtzariaHandoff();
 
-      expect(controller.isOtzariaUpdating, isFalse);
-      expect(await store().load(), isNull);
+      expect(controller.isOtzariaUpdating, isTrue);
+      expect((await store().load())?.handoff.requestId, 'old');
+      expect(controller.stageText,
+          AppL10n.strings.libraryDomain.handoffWaitingForUser);
     });
 
-    test('ישנה מיממה — נמחקת גם כשאוצריא פתוחה', () async {
+    test('גיל הבקשה אינו הוכחה שהעדכון באוצריא הסתיים', () async {
       await store().save(
         PendingLibraryHandoff(
           handoff: LibraryMirrorHandoff(
@@ -754,8 +835,8 @@ void main() {
 
       await controller.reconcileOtzariaHandoff();
 
-      expect(controller.isOtzariaUpdating, isFalse);
-      expect(await store().load(), isNull);
+      expect(controller.isOtzariaUpdating, isTrue);
+      expect((await store().load())?.handoff.requestId, 'old');
     });
 
     test('שורה שאינה סופית ואוצריא פתוחה — חוסמים עד שהיא מסיימת', () async {
@@ -774,6 +855,37 @@ void main() {
 
       expect(manager.recorded, hasLength(1));
       expect(await store().load(), isNull);
+    });
+
+    test('בדיקת פתיחה לאחר בירור אינה מוחקת staging של אוצריא', () async {
+      final db = File(p.join(tempDir.path, 'seforim.db'));
+      await db.writeAsString('active library');
+      final staging = File('${db.path}.new');
+      await staging.writeAsString('extracted library awaiting swap');
+      final realManager = LibraryManager(dataDir: tempDir.path);
+      await realManager.setCustomDbPath(db.path, explicit: true);
+      controller.dispose();
+      controller = LibraryModuleController(
+        dataDir: tempDir.path,
+        manager: realManager,
+        otzariaHandoff: otzaria,
+      );
+      otzaria.controller = controller;
+      await store().save(PendingLibraryHandoff(
+        handoff: LibraryMirrorHandoff(
+          requestId: 'old',
+          handedOffAt: DateTime.now().toUtc(),
+          dataRoot: tempDir.path,
+        ),
+        dbPath: db.path,
+      ));
+      otzaria
+        ..running = true
+        ..last = _report('started');
+      await controller.reconcileOtzariaHandoff();
+      await controller.checkForUpdate();
+      expect(await staging.readAsString(), 'extracted library awaiting swap');
+      expect(controller.isOtzariaUpdating, isTrue);
     });
 
     test('הרשומה של המחשב הזה בלבד, ו-clear של בקשה אחרת אינו מוחק', () async {
@@ -822,6 +934,11 @@ void main() {
       final reconcile = controller.reconcileOtzariaHandoff();
       await pumpEventQueue();
 
+      expect(controller.isOtzariaUpdating, isTrue);
+      await controller.checkForUpdate();
+      await controller.update();
+      expect(manager.checks, 1);
+      expect(manager.applies, 0);
       expect(await controller.canUpdateViaOtzaria(), isFalse);
       expect(await controller.updateViaOtzaria(), LibraryHandoffEnd.failed);
       expect(

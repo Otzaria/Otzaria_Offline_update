@@ -511,8 +511,10 @@ class OtzariaManager {
 
   /// מוסר לאוצריא את הבקשה. אוצריא שואלת אישור בחלון משלה ומעדכנת בעצמה;
   /// התוצאה מגיעה דרך [watchLibraryUpdateFromMirror].
+  /// [beforeLaunch] must persist the pending request before any URI is sent.
   Future<LibraryMirrorHandoff> requestLibraryUpdateFromMirror({
     String? requestId,
+    Future<void> Function(LibraryMirrorHandoff handoff)? beforeLaunch,
   }) async {
     final state = (await _loadVerifiedState()) ?? (await _detectInKnownDirs());
     final root = state == null ? null : _dataRootOf(state);
@@ -520,7 +522,12 @@ class OtzariaManager {
       throw OtzariaUserError(AppL10n.strings.appDomain.noOtzariaInstallFound);
     }
     final id = requestId ?? newLibraryMirrorRequestId();
-    final handedOffAt = DateTime.now().toUtc();
+    final handoff = LibraryMirrorHandoff(
+      requestId: id,
+      handedOffAt: DateTime.now().toUtc(),
+      dataRoot: root,
+    );
+    await beforeLaunch?.call(handoff);
     await _launcher.launch(
       state.launchPath,
       withUri: OtzariaDeepLinks.libraryUpdateFromMirror(
@@ -528,11 +535,7 @@ class OtzariaManager {
         requestId: id,
       ),
     );
-    return LibraryMirrorHandoff(
-      requestId: id,
-      handedOffAt: handedOffAt,
-      dataRoot: root,
-    );
+    return handoff;
   }
 
   Future<LibraryMirrorUpdateResult> watchLibraryUpdateFromMirror(

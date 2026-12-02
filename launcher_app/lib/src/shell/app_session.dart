@@ -526,6 +526,8 @@ class AppSession extends ChangeNotifier {
       unawaited(_launcherFlow.checkMirror());
       final local = _asCheck(() async {
         await _otzaria.ensureChecked();
+        await _library.reconcileOtzariaHandoff();
+        if (!isActive) return;
         _markChecked();
       });
       _startupLocal.complete(local.catchError((_) {}));

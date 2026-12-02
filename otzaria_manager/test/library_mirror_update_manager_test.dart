@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -240,6 +241,35 @@ void main() {
       );
       expect(uri.queryParameters['request'], handoff.requestId);
       expect(handoff.dataRoot, dataRoot.path);
+    });
+
+    test('הכנת רשומה עמידה מסתיימת לפני שהקישור נמסר', () async {
+      final m = manager();
+      await m.checkForUpdate();
+      final ready = Completer<LibraryMirrorHandoff>();
+      final gate = Completer<void>();
+      final run =
+          m.requestLibraryUpdateFromMirror(beforeLaunch: (handoff) async {
+        ready.complete(handoff);
+        await gate.future;
+      });
+      final prepared = await ready.future;
+      expect(launcher.uris, isEmpty);
+      gate.complete();
+      expect(await run, same(prepared));
+      expect(launcher.uris, hasLength(1));
+    });
+
+    test('כשל בהכנת הרשומה אינו מפעיל את אוצריא', () async {
+      final m = manager();
+      await m.checkForUpdate();
+      await expectLater(
+        m.requestLibraryUpdateFromMirror(beforeLaunch: (_) async {
+          throw const FileSystemException('cannot persist pending handoff');
+        }),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(launcher.uris, isEmpty);
     });
 
     test('התוצאה נקראת מקובץ התוצאות של שורש הנתונים, גם בהתקנה ניידת',
