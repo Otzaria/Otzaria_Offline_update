@@ -274,8 +274,11 @@ void main() {
   });
 
   test('a rate-limited semantic release is not reported as invalid', () async {
+    final catalog = File('test/fixtures/semantic_catalog_r2.json');
     final client = MockClient(
-      (_) async => http.Response('', 403, headers: {'retry-after': '60'}),
+      (request) async => request.url.host == 'raw.githubusercontent.com'
+          ? http.Response.bytes(catalog.readAsBytesSync(), 200)
+          : http.Response('', 403, headers: {'retry-after': '60'}),
     );
     final temp = await Directory.systemTemp.createTemp('github-fetch-');
     addTearDown(() => temp.delete(recursive: true));

@@ -1553,108 +1553,6 @@ void main() {
       expect(reader.reads, isNotEmpty);
       expect(reader.reads.values, everyElement(1));
     });
-
-    test('a set off the drive\'s delta chain is left alone, reported and '
-        'recorded as needing a base', () async {
-      if (await const OtzariaProcessGuard().isAnyRunning(
-        OtzariaProcessGuard.processNamesFor(Platform.operatingSystem),
-      )) {
-        markTestSkipped('אוצריא פתוחה — ההחלה נחסמת בכוונה');
-        return;
-      }
-      final dbPath = await installExistingDb(30, appliedTag: 'v30');
-      final semanticMirror = p.join(dataDir, 'mirror', 'semantic');
-      final github = FakeVectorsGithub()
-        ..windowsBase(30)
-        ..delta(28, 29)
-        ..delta(29, 30);
-      addTearDown(github.client.close);
-      final online = SemanticSearchAssets(
-        httpClient: github.client,
-        models: fakeModels,
-      );
-      addTearDown(online.dispose);
-      await online.sync(
-        mirrorDir: semanticMirror,
-        libraryTag: libraryTagOf(30),
-        fleet: const SemanticFleet([
-          SemanticMachineState(
-            supportsWindows: true,
-            family: SemanticVectorsFamily.windows,
-            libraryVersion: 28,
-            identityDigest: identityA,
-          ),
-        ]),
-        libraryTagFor: libraryTagOf,
-      );
-      for (final model in SemanticSearchAssets.modelFiles) {
-        final file = File(
-          p.join(
-            semanticMirror,
-            libraryTagOf(30),
-            SemanticSearchAssets.modelFolder,
-            model.name,
-          ),
-        );
-        final handle = await file.open(mode: FileMode.write);
-        await handle.truncate(model.size);
-        await handle.close();
-      }
-      final capabilities = File(
-        p.join(
-          hermeticEnvironment()['HOME']!,
-          '.local',
-          'share',
-          'otzaria',
-          OtzariaCapabilities.fileName,
-        ),
-      );
-      await capabilities.parent.create(recursive: true);
-      await capabilities.writeAsString(
-        '{"appVersion":"0.9.99","semanticVectorFamilies":["vectors-windows","vectors"]}',
-      );
-      final vectors = p.join(tempDir.path, 'vectors');
-      await writeInstalledSet(vectors, version: 26);
-      final engine = FakeVectorsEngine(version: 26);
-      final warnings = <Object>[];
-
-      await _withoutNetwork((_) async {
-        final manager = LibraryManager(
-          dataDir: dataDir,
-          operatingSystem: 'linux',
-          processGuard: const _NeverRunningGuard(),
-          environment: hermeticEnvironment(),
-          settingsReader: _CountingSettingsReader(
-            settings: const OtzariaSettings(
-              searchFeedbackConsent: 'granted',
-              searchFeedbackConsentVersion: 1,
-            ),
-          ),
-          otzariaAppVersion: () async => '0.9.99',
-          semanticEngineFactory: (_) async => engine,
-        );
-        addTearDown(manager.dispose);
-        await manager.applyUpdate(
-          LibraryUpdateCheckResult(
-            dbPath: dbPath,
-            semanticPending: true,
-            semanticConsentGranted: true,
-          ),
-          onCompanionWarning: (_, error) => warnings.add(error),
-        );
-      });
-
-      expect(warnings, [isA<SemanticChainNotApplicableException>()]);
-      expect(engine.installs, isEmpty);
-      final state = await LibraryStateStore(
-        p.join(dataDir, LibraryStateStore.fileName),
-      ).loadOwnSemanticState();
-      expect(state?.needsBase, isTrue);
-      expect(state?.supportsWindows, isTrue);
-      expect(state?.family, SemanticVectorsFamily.windows);
-      expect(state?.libraryVersion, 26);
-      expect(state?.identityDigest, identityA);
-    });
   });
 
   group('mirrorReadOnly reaches the applier', () {
@@ -1709,17 +1607,13 @@ void main() {
           tag: 'v$mirroredVersion',
           compressedDb: Uint8List.fromList([1]),
         );
-        final github = FakeVectorsGithub()..legacyBase(30);
+        final github = FakeVectorsGithub()..base(30);
         addTearDown(github.client.close);
-        final online = SemanticSearchAssets(
-          httpClient: github.client,
-          models: fakeModels,
-        );
+        final online = SemanticSearchAssets(httpClient: github.client);
         addTearDown(online.dispose);
         await online.sync(
           mirrorDir: p.join(dataDir, 'mirror', 'semantic'),
           libraryTag: libraryTagOf(30),
-          libraryTagFor: libraryTagOf,
         );
 
         await _withoutNetwork((_) async {
@@ -1735,8 +1629,7 @@ void main() {
               ),
             ),
             otzariaAppVersion: () async => '0.9.98.2',
-            semanticAssetsFactory: (_) =>
-                SemanticSearchAssets(models: fakeModels),
+            semanticAssetsFactory: (_) => SemanticSearchAssets(),
           );
           addTearDown(manager.dispose);
           final check = await manager.checkForUpdate();
@@ -1746,6 +1639,155 @@ void main() {
         });
       });
     }
+  });
+
+  group('old smart-search leftovers', () {
+    late String semanticDir;
+    late File leftover;
+    late Directory oldModel;
+
+    setUp(() async {
+      semanticDir = p.join(dataDir, 'mirror', 'semantic');
+      leftover = File(p.join(semanticDir, 'semantic-incompatible.json'));
+      oldModel = Directory(
+        p.join(semanticDir, libraryTagOf(30), 'meivin-round2-onnx'),
+      );
+      await installExistingDb(30, appliedTag: 'v30');
+      await writeMirror(tag: 'v30', compressedDb: Uint8List.fromList([1]));
+    });
+
+    LibraryManager newManager({bool readOnly = false}) {
+      final manager = LibraryManager(
+        dataDir: dataDir,
+        mirrorReadOnly: readOnly,
+        operatingSystem: 'linux',
+        processGuard: const _NeverRunningGuard(),
+        environment: hermeticEnvironment(),
+        settingsReader: _CountingSettingsReader(
+          settings: const OtzariaSettings(
+            searchFeedbackConsent: 'granted',
+            searchFeedbackConsentVersion: 1,
+          ),
+        ),
+        otzariaAppVersion: () async => '0.9.98.2',
+        semanticAssetsFactory: (_) => SemanticSearchAssets(),
+      );
+      addTearDown(manager.dispose);
+      return manager;
+    }
+
+    Future<LibraryUpdateCheckResult> check(LibraryManager manager) async {
+      late LibraryUpdateCheckResult result;
+      await _withoutNetwork(
+        (_) async => result = await manager.checkForUpdate(),
+      );
+      return result;
+    }
+
+    Future<void> fillDrive() async {
+      final github = FakeVectorsGithub()..base(30);
+      addTearDown(github.client.close);
+      final online = SemanticSearchAssets(httpClient: github.client);
+      addTearDown(online.dispose);
+      await online.sync(mirrorDir: semanticDir, libraryTag: libraryTagOf(30));
+    }
+
+    Future<void> plantLeftover() async {
+      await leftover.parent.create(recursive: true);
+      await leftover.writeAsString(
+        jsonEncode({
+          'engine': {'lineTextVersion': 4, 'keyVersion': 1},
+          'releases': {
+            'vectors-${libraryTagOf(30)}': {
+              'key': 'k',
+              'lineTextVersion': 3,
+              'keyVersion': 1,
+            },
+          },
+        }),
+      );
+      await File(p.join(oldModel.path, 'model.json')).create(recursive: true);
+    }
+
+    test(
+      'are removed once, when the drive holds the catalogue model',
+      () async {
+        await fillDrive();
+        final manager = newManager();
+        await plantLeftover();
+
+        final result = await check(manager);
+        expect(result.semanticStatus?.state, SmartSearchState.readyOnDrive);
+        expect(leftover.existsSync(), isFalse);
+        expect(oldModel.existsSync(), isFalse);
+
+        await plantLeftover();
+        await check(manager);
+        expect(leftover.existsSync(), isTrue, reason: 'one pass per manager');
+      },
+    );
+
+    test('stay while the drive holds nothing of the catalogue model', () async {
+      await storeCatalog(semanticDir);
+      final manager = newManager();
+      await plantLeftover();
+
+      final result = await check(manager);
+
+      expect(
+        result.semanticStatus?.state,
+        isNot(SmartSearchState.readyOnDrive),
+      );
+      expect(leftover.existsSync(), isTrue);
+      expect(oldModel.existsSync(), isTrue);
+    });
+
+    test('stay when a refreshed catalogue never got its sync', () async {
+      await fillDrive();
+      await storeCatalog(semanticDir, model: FixtureModel('b'), revision: 2);
+      final manager = newManager();
+      await plantLeftover();
+
+      final result = await check(manager);
+
+      expect(result.semanticStatus?.state, SmartSearchState.driveNotMatching);
+      expect(leftover.existsSync(), isTrue);
+      expect(oldModel.existsSync(), isTrue);
+    });
+
+    test('are left alone on a read-only mirror', () async {
+      await fillDrive();
+      await plantLeftover();
+      final manager = newManager(readOnly: true);
+
+      await check(manager);
+      await check(manager);
+
+      expect(leftover.existsSync(), isTrue);
+      expect(oldModel.existsSync(), isTrue);
+    });
+
+    test('a link inside the mirror is never followed', () async {
+      await fillDrive();
+      await plantLeftover();
+      final outside = File(p.join(tempDir.path, 'outside', 'precious.txt'))
+        ..createSync(recursive: true);
+      try {
+        Link(p.join(oldModel.path, 'link')).createSync(outside.parent.path);
+      } on FileSystemException {
+        markTestSkipped('symbolic links are not available here');
+        return;
+      }
+
+      await check(newManager());
+
+      expect(outside.existsSync(), isTrue);
+      expect(
+        oldModel.existsSync(),
+        isTrue,
+        reason: 'kept whole, with its link',
+      );
+    });
   });
 
   group('smart-search install against the target Otzaria', () {
@@ -1766,17 +1808,13 @@ void main() {
       String? capabilitiesJson,
     }) async {
       final dbPath = await installExistingDb(30, appliedTag: 'v30');
-      final github = FakeVectorsGithub()..legacyBase(30);
+      final github = FakeVectorsGithub()..base(30);
       addTearDown(github.client.close);
-      final online = SemanticSearchAssets(
-        httpClient: github.client,
-        models: fakeModels,
-      );
+      final online = SemanticSearchAssets(httpClient: github.client);
       addTearDown(online.dispose);
       await online.sync(
         mirrorDir: p.join(dataDir, 'mirror', 'semantic'),
         libraryTag: libraryTagOf(30),
-        libraryTagFor: libraryTagOf,
       );
       if (capabilitiesJson != null) {
         final capabilities = File(
@@ -1808,10 +1846,8 @@ void main() {
           ),
           otzariaAppVersion: () async => installed,
           otzariaLaunchPath: launchPath == null ? null : () async => launchPath,
-          semanticAssetsFactory: (_) => SemanticSearchAssets(
-            models: fakeModels,
-            engineFactory: (_) async => engine,
-          ),
+          semanticAssetsFactory: (_) =>
+              SemanticSearchAssets(engineFactory: (_) async => engine),
         );
         addTearDown(manager.dispose);
         await manager.applyUpdate(
@@ -1940,146 +1976,6 @@ void main() {
         AppL10n.strings.libraryDomain.semanticStatusVerificationFailed,
       );
     });
-  });
-
-  group('smart-search status after an Otzaria upgrade', () {
-    Future<LibraryUpdateCheckResult> checkAs({
-      required String installed,
-      required String capabilitiesJson,
-      bool qa491Drive = false,
-    }) async {
-      await installExistingDb(30, appliedTag: 'v30');
-      await writeMirror(tag: 'v30', compressedDb: Uint8List.fromList([1]));
-      final github = FakeVectorsGithub();
-      if (qa491Drive) {
-        github.qa491Base(30);
-      } else {
-        github.legacyBase(30, identity: identityB);
-      }
-      addTearDown(github.client.close);
-      final online = SemanticSearchAssets(
-        httpClient: github.client,
-        models: fakeModels,
-        specs: fakeSpecs,
-      );
-      addTearDown(online.dispose);
-      await online.sync(
-        mirrorDir: p.join(dataDir, 'mirror', 'semantic'),
-        libraryTag: libraryTagOf(30),
-        fleet: SemanticFleet(const [], [
-          qa491Drive
-              ? SemanticModelGeneration.qa491
-              : SemanticModelGeneration.round2,
-        ]),
-        libraryTagFor: libraryTagOf,
-      );
-      final capabilities = File(
-        p.join(
-          hermeticEnvironment()['HOME']!,
-          '.local',
-          'share',
-          'otzaria',
-          OtzariaCapabilities.fileName,
-        ),
-      );
-      await capabilities.parent.create(recursive: true);
-      await capabilities.writeAsString(capabilitiesJson);
-      // Round2 anchor model and set already installed at v30.
-      await installModels(
-        p.join(tempDir.path, 'books', SemanticSearchAssets.modelFolder),
-      );
-      await writeInstalledSet(
-        p.join(tempDir.path, 'vectors'),
-        version: 30,
-        windows: false,
-        identity: identityB,
-      );
-      late LibraryUpdateCheckResult result;
-      await _withoutNetwork((_) async {
-        final manager = LibraryManager(
-          dataDir: dataDir,
-          operatingSystem: 'linux',
-          processGuard: const _NeverRunningGuard(),
-          environment: hermeticEnvironment(),
-          settingsReader: _CountingSettingsReader(
-            settings: const OtzariaSettings(
-              semanticDataEnabled: true,
-              searchFeedbackConsent: 'granted',
-              searchFeedbackConsentVersion: 1,
-            ),
-          ),
-          otzariaAppVersion: () async => installed,
-          semanticAssetsFactory: (_) =>
-              SemanticSearchAssets(models: fakeModels, specs: fakeSpecs),
-        );
-        addTearDown(manager.dispose);
-        result = await manager.checkForUpdate();
-      });
-      return result;
-    }
-
-    const round2Caps =
-        '{"appVersion":"0.9.98.2","semanticVectorFamilies":["vectors-windows","vectors"]}';
-
-    test(
-      'the Round2 file of the previous app proves a Round2 install',
-      () async {
-        final result = await checkAs(
-          installed: '0.9.98.2',
-          capabilitiesJson: round2Caps,
-        );
-        expect(result.semanticState, SmartSearchState.installedVerified);
-        expect(result.semanticAllClear, isTrue);
-      },
-    );
-
-    test(
-      'after the upgrade the old file is not "everything is current"',
-      () async {
-        final result = await checkAs(
-          installed: '0.9.98.3+809',
-          capabilitiesJson: round2Caps,
-        );
-        expect(result.semanticAllClear, isFalse);
-        expect(result.semanticPending, isFalse);
-        expect(result.semanticState, SmartSearchState.driveNotMatching);
-        expect(
-          result.semanticStatus?.reason,
-          SmartSearchReason.driveOtherGeneration,
-        );
-      },
-    );
-
-    test(
-      'the same app writing its own file is read despite build metadata',
-      () async {
-        final result = await checkAs(
-          installed: '0.9.98.3+809',
-          capabilitiesJson:
-              '{"appVersion":"0.9.98.3","semanticVectorFamilies":["vectors-qa491-windows","vectors-qa491"]}',
-          qa491Drive: true,
-        );
-        expect(
-          result.semanticStatus?.required?.generation,
-          SemanticModelGeneration.qa491,
-        );
-        expect(result.semanticState, SmartSearchState.readyOnDrive);
-        expect(result.semanticPending, isTrue);
-      },
-    );
-
-    test(
-      'an app newer than this tool knows and an old file prove nothing',
-      () async {
-        final result = await checkAs(
-          installed: '0.9.99',
-          capabilitiesJson: round2Caps,
-        );
-        expect(result.semanticAllClear, isFalse);
-        expect(result.semanticState, SmartSearchState.unverified);
-        expect(result.semanticStatus?.reason, SmartSearchReason.appUnproven);
-      },
-    );
   });
 
   group('setCustomDbPath / currentDbPath', () {
@@ -2355,15 +2251,19 @@ void main() {
       Future<void> Function() body,
     ) async {
       final vectorTags = <String>[];
+      await storeCatalog(p.join(dataDir, 'mirror', 'semantic'));
       await http.runWithClient(
         body,
         () => MockClient((request) async {
+          if (request.url.host == 'raw.githubusercontent.com') {
+            return http.Response('', 503);
+          }
           final path = request.url.path;
           if (path == '/repos/Otzaria/SeforimLibrary/releases') {
             return http.Response(jsonEncode(releases), 200);
           }
-          const vectorsPrefix =
-              '/repos/Otzaria/SeforimLibrary/releases/tags/vectors-';
+          final vectorsPrefix =
+              '/repos/Otzaria/SeforimLibrary/releases/tags/${fixtureModel.prefix}';
           if (path.startsWith(vectorsPrefix)) {
             vectorTags.add(path.substring(vectorsPrefix.length));
             return http.Response('', 404);
@@ -2424,165 +2324,6 @@ void main() {
         },
       );
       expect(vectorTags, isEmpty);
-    });
-
-    group('checkForUpdate judges the family the machine would install', () {
-      Future<LibraryUpdateCheckResult> check({
-        String? unreadableManifest,
-        bool windowsUnreadableAtSync = false,
-        bool liveWindowsSet = false,
-        required bool windowsCapable,
-      }) async {
-        await installExistingDb(29, appliedTag: 'v29');
-        await writeMirror(
-          tag: 'v30',
-          compressedDb: compressWithZstd(bindings!, buildRealDb(30)),
-        );
-        final github = FakeVectorsGithub();
-        github
-          ..legacyBase(30)
-          ..windowsBase(30, lineTextVersion: windowsUnreadableAtSync ? 1 : 4);
-        addTearDown(github.client.close);
-        final online = SemanticSearchAssets(
-          httpClient: github.client,
-          models: fakeModels,
-        );
-        addTearDown(online.dispose);
-        await online.sync(
-          mirrorDir: p.join(dataDir, 'mirror', 'semantic'),
-          libraryTag: libraryTagOf(30),
-          fleet: const SemanticFleet([
-            SemanticMachineState(
-              supportsWindows: false,
-              family: SemanticVectorsFamily.legacy,
-              libraryVersion: 0,
-            ),
-            SemanticMachineState(
-              supportsWindows: true,
-              family: SemanticVectorsFamily.windows,
-              libraryVersion: 0,
-            ),
-          ]),
-          libraryTagFor: libraryTagOf,
-        );
-        if (unreadableManifest != null) {
-          // The engine can no longer read this family: its manifest declares an
-          // older line-text version, with the mirror's record kept consistent.
-          final vectorsDir = p.join(
-            dataDir,
-            'mirror',
-            'semantic',
-            libraryTagOf(30),
-            'vectors',
-          );
-          final manifestFile = File(p.join(vectorsDir, unreadableManifest));
-          final manifest =
-              jsonDecode(await manifestFile.readAsString())
-                  as Map<String, dynamic>;
-          ((manifest['identity'] as Map)['text'] as Map)['line_text_version'] =
-              1;
-          final bytes = utf8.encode(jsonEncode(manifest));
-          await manifestFile.writeAsBytes(bytes);
-          await editMirrorMeta(p.join(dataDir, 'mirror', 'semantic'), (record) {
-            if (record['manifestName'] == unreadableManifest) {
-              record['manifestSize'] = bytes.length;
-              record['manifestSha256'] = Sha256Stream.ofBytes(bytes);
-            }
-            final base = record['base'];
-            if (base is Map && base['name'] == unreadableManifest) {
-              base['size'] = bytes.length;
-              base['sha256'] = Sha256Stream.ofBytes(bytes);
-            }
-          });
-        }
-        {
-          final capabilities = File(
-            p.join(
-              hermeticEnvironment()['HOME']!,
-              '.local',
-              'share',
-              'otzaria',
-              OtzariaCapabilities.fileName,
-            ),
-          );
-          await capabilities.parent.create(recursive: true);
-          await capabilities.writeAsString(
-            windowsCapable
-                ? '{"appVersion":"0.9.99","semanticVectorFamilies":["vectors-windows","vectors"]}'
-                : '{"appVersion":"0.9.99","semanticVectorFamilies":["vectors"]}',
-          );
-        }
-        if (liveWindowsSet) {
-          await writeInstalledSet(p.join(tempDir.path, 'vectors'), version: 29);
-        }
-        late LibraryUpdateCheckResult result;
-        await _withoutNetwork((_) async {
-          final manager = LibraryManager(
-            dataDir: dataDir,
-            operatingSystem: 'linux',
-            processGuard: const _NeverRunningGuard(),
-            environment: hermeticEnvironment(),
-            settingsReader: _CountingSettingsReader(
-              settings: const OtzariaSettings(
-                searchFeedbackConsent: 'granted',
-                searchFeedbackConsentVersion: 1,
-              ),
-            ),
-            otzariaAppVersion: () async => '0.9.99',
-            semanticAssetsFactory: (_) =>
-                SemanticSearchAssets(models: fakeModels),
-          );
-          addTearDown(manager.dispose);
-          result = await manager.checkForUpdate();
-        });
-        return result;
-      }
-
-      test('an unreadable legacy set does not block the windows set the '
-          'machine would install', () async {
-        if (bindings == null) {
-          markTestSkipped('אין ספריית zstd לטעינה בסביבה הזו');
-          return;
-        }
-        final result = await check(
-          unreadableManifest: legacyManifestName(30),
-          windowsCapable: true,
-        );
-
-        expect(result.semanticPending, isTrue);
-        expect(result.semanticIncompatibility, isNull);
-      });
-
-      test('without windows support the readable legacy set is the one '
-          'judged', () async {
-        if (bindings == null) {
-          markTestSkipped('אין ספריית zstd לטעינה בסביבה הזו');
-          return;
-        }
-        final result = await check(
-          unreadableManifest: baseManifestName(30),
-          windowsCapable: false,
-        );
-
-        expect(result.semanticPending, isTrue);
-        expect(result.semanticIncompatibility, isNull);
-      });
-
-      test('a windows machine on a live windows set is told the mirror fell '
-          'back to a set it cannot take', () async {
-        if (bindings == null) {
-          markTestSkipped('אין ספריית zstd לטעינה בסביבה הזו');
-          return;
-        }
-        final result = await check(
-          windowsUnreadableAtSync: true,
-          liveWindowsSet: true,
-          windowsCapable: true,
-        );
-
-        expect(result.semanticPending, isFalse);
-        expect(result.semanticIncompatibility, isNotNull);
-      });
     });
   });
 }

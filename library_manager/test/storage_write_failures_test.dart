@@ -170,21 +170,19 @@ void main() {
   group('הורדת החיפוש החכם למראה', () {
     test('כשל העתקה של מודל שנעשה בו שימוש חוזר מגיע כ-StorageFull', () async {
       final github = FakeVectorsGithub()
-        ..legacyBase(29)
-        ..legacyBase(30);
+        ..base(29)
+        ..base(30);
       addTearDown(github.client.close);
       final mirror = p.join(temp.path, 'mirror');
       Future<void> sync(int version) async {
         final assets = SemanticSearchAssets(
           httpClient: github.client,
-          models: fakeModels,
           freeBytesFor: (_) => null,
         );
         try {
           await assets.sync(
             mirrorDir: mirror,
             libraryTag: libraryTagOf(version),
-            libraryTagFor: libraryTagOf,
           );
         } finally {
           assets.dispose();
@@ -195,7 +193,7 @@ void main() {
       final source = p.join(
         mirror,
         libraryTagOf(29),
-        SemanticSearchAssets.modelFolder,
+        fixtureModel.folder,
         'model.json',
       );
 

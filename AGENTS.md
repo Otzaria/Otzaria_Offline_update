@@ -652,8 +652,7 @@ or older than `onlineCheckMaxAge`, 15 minutes): a morning check must not skip an
 app released at noon. The library is never skipped in personal-update mode,
 where the target comes from the recorded DB version. The skip is named on the
 "drive is ready" task screen; a silent one produced the "why did it not
-download the plugins" confusion. The pre-click smart-search peek reads the OLD
-installers' generation: after the app succeeds, in "always" or a forced click,
+download the plugins" confusion. After the app succeeds, in "always" or a forced click,
 `refreshOnlineSemantic` re-peeks it, and smart search joins the run unless the
 library is then blocked (`host.isBlocked`, `blocksComponent`).
 
@@ -1154,38 +1153,26 @@ a removable drive, `SemanticSearchAssets` can verify while copying to local
 scratch, so the ~1.8GB archive is read from the drive once. With insufficient
 scratch space it verifies and installs directly from the drive.
 
-**Smart search has two axes, model generation (Round2/QA491) and vector shape
-(anchor/windows); never fold one into the other or default an unproven
-generation to Round2.**
-Round2 data was installed for a QA491 app and reported "everything up to
-date" (2026-11-03). `OtzariaCapabilities.semanticSupport` proves the
-generation, `SemanticSearchAssets.assess` answers; only `allClear` is done.
-`AppSession` passes `mirroredOtzariaVersions` (`app_session_test.dart`).
-Rest: `library_manager/README.md`; `semantic_generations_test.dart`.
+**Smart search follows a model catalogue, not a generation table; never
+default an unproven state to "installed" or "up to date".**
+Round2 data was reported "up to date" for a QA491 app (2026-11-03). The model
+comes from `mirror/semantic/semantic-model-catalog.json`: a higher `revision`
+replaces it only after the sync it drives succeeded. `SemanticSearchAssets.assess`
+answers. `cleanSemanticLegacyLeftovers` runs only once the drive holds that
+model; its other guards are in `library_manager/README.md`.
 
-**A drive downloads at most one full smart-search base per model generation.**
-A drive reached 5.2GB of a 1.8GB feature (#265): `SemanticFleet.groups` split a
-generation by capability, and every older installer in `mirror/app` added its own
-generation. Now anchor-only and windows-capable machines not on a windows set
-share one anchor base; only machines already on a windows set keep a windows
-group (delta chain). A generation with no anchor-only machine stays one windows
-group. Only the newest installer's generation is added. `_pick` gives a machine
-without a windows set the anchor plan, never a windows chain. `semantic_delta_scenarios_test.dart`.
-
-**The downloading machine's own smart-search record shapes the download.**
-Excluding it ("its Otzaria fetches online") stranded a user who downloads and
-installs on one computer: on a windows set, each download brought the anchor
-set it refuses, and the drive never matched (#361). `_semanticFleet` reads
-`liveSemanticStates()` whole, but only *other* machines suppress the
-installers' fresh-install machine: a windows set here is no base for a new
-computer. `online_request_count_test.dart`.
+**A drive holds one smart-search base for the catalogue's recommended model.**
+A drive reached 5.2GB of a 1.8GB feature (#265) by downloading a base per
+generation and capability. There is no fleet or delta chain now: one windows
+base per library tag, and `pruneOldGenerations` keeps only the current tag.
+`semantic_catalog_download_test.dart`.
 
 **A markerless model folder may be repaired only when its pinned identity
 and file names are recognized.**
 Issue #136 (2026-10-28) got stuck before repair because a known partial model
 lacked the launcher's marker. Require the configured `model.json` SHA and
 only regular files with known model names; never extend this to vectors.
-`SemanticSearchAssets._ensureOwnedDirectory`, `semantic_vectors_delta_test.dart`.
+`SemanticSearchAssets._ensureOwnedDirectory`, `semantic_catalog_download_test.dart`.
 
 **Smart-search consent is a dialog on "update this computer", once per
 machine.** As a home notice it went unnoticed (maintainer, 2026-10). Unanswered
@@ -2638,7 +2625,7 @@ verify something new.
 | --- | --- |
 | `otzaria_downloads` | Unit-tested plus real local HTTP transport on Windows. Interrupted transfers resume and cancellation is bounded. Not verified against production servers. A removable drive was measured only partly: `PatchDownloader` alone, a local server, one USB drive (`otzaria_downloads/README.md`); the full app flow and the write-speed probe were never run on a drive. |
 | "Damaged drive" classification (errno 1392, `StorageCorruptException`) | Unit-tested only — never seen from a real failing drive |
-| QA491 smart-search compatibility | Tested on Windows with native 7.0.1: official manifests pass identity validation; a synthetic QA491 set installs, reopens and passes CRC verification. No live Otzaria install or ONNX inference was run. |
+| Smart-search catalogue install | Tested with a fake engine and synthetic catalogue fixtures, plus native 7.0.1 identity validation on Windows. No live Otzaria install or ONNX inference was run. |
 | `WindowsExeVersionReader`, `WindowsInstallRegistry` | **Run against a real install** (`otzaria.exe` 0.9.96+90960, Windows 11, 2026-08-10) |
 | `otzaria_manager` on macOS + launcher build/run there | **Verified** against a real `otzaria-macos.zip` — but that predates the custom title bar and `RunningOtzariaLocator._probeMac` |
 | `ZstdFileDecompressor` | Verified against real libzstd on Windows (`library_manager/test/zstd_file_decompressor_test.dart`) — **not** on a full ~1GB DB. `flutter test` never builds the plugin binary, so `_openLibrary` falls back to `ZSTD_LIBRARY_PATH` and then the system `libzstd`; the zstd tests load it through `nativeZstd()` (`test/support/zstd_fixtures.dart`), which skips without it unless `REQUIRE_NATIVE_ZSTD=1` — set on the Linux `analyze + native zstd (linux)` CI job, so there they run instead of skipping. Locally on macOS: `ZSTD_LIBRARY_PATH=/opt/homebrew/lib/libzstd.dylib` |
