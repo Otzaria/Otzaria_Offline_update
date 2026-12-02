@@ -210,6 +210,50 @@ void main() {
       expect(otzaria.latestVersion, tag);
     });
 
+    test('reverting the library rewrites the mirror API index to match',
+        () async {
+      void manifest(List<String> names) =>
+          File(p.join(library.mirrorDir, 'releases.json')).writeAsStringSync(
+            jsonEncode({
+              'formatVersion': 1,
+              'releases': [
+                {
+                  'tag': 'v2',
+                  'isPrerelease': false,
+                  'isDraft': false,
+                  'assets': [
+                    for (final name in names)
+                      {
+                        'name': name,
+                        'downloadUrl': 'assets/v2/$name',
+                        'size': 4,
+                      },
+                  ],
+                },
+              ],
+            }),
+          );
+      libraryAsset('assets/v2/earlier.bin')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('olds');
+      manifest(['earlier.bin']);
+      final rollback = await capture();
+
+      libraryAsset('assets/v2/new.bin').writeAsStringSync('news');
+      manifest(['earlier.bin', 'new.bin']);
+      final index = File(
+        p.join(tempDir.path, 'mirror', MirrorApiIndexWriter.indexFileName),
+      );
+      await library.rewriteMirrorApiIndex();
+      expect(index.readAsStringSync(), contains('new.bin'));
+
+      await rollback.rollback({MirrorComponent.library});
+
+      final text = index.readAsStringSync();
+      expect(text, contains('earlier.bin'));
+      expect(text, isNot(contains('new.bin')));
+    });
+
     test('library and plugins in progress together: both revert, app stays',
         () async {
       final earlier = libraryAsset('assets/earlier.bin')

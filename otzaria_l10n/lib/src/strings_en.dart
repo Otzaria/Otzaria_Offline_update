@@ -556,6 +556,12 @@ class _Task extends TaskStrings {
   @override
   String get keepDrive => 'Do not disconnect the drive until the end';
   @override
+  String get keepDriveUntilToolFinishes =>
+      'Otzaria has finished reading from the drive, but the tool still needs it — disconnect it only after the tool finishes';
+  @override
+  String get driveReleased =>
+      'You can disconnect the drive — Otzaria has finished reading from it and is completing the update';
+  @override
   String appVersion(String version) => 'Version $version';
   @override
   String appInstalled(String version) => 'Installed · version $version';
@@ -582,6 +588,43 @@ class _Task extends TaskStrings {
   @override
   String get libraryAwaitsApp =>
       'The library is waiting for the app update, which cannot be installed yet — try again later';
+  @override
+  String get libraryByOtzariaBody =>
+      'Otzaria is updating the library from the drive, in its own window: confirm the update there, and its progress is shown there. You can close this tool — the update in Otzaria continues.';
+  @override
+  String get libraryAlreadyCurrent =>
+      'Otzaria reported that the library is already up to date';
+  @override
+  String get libraryCompletedUnverifiedNote =>
+      'Otzaria updated the library to an intermediate version that was not fully verified, after you declined the full download. We recommend downloading and installing the full library.';
+  @override
+  String get libraryDeclinedTitle => 'The update was cancelled in Otzaria';
+  @override
+  String get libraryDeclinedBody =>
+      'Otzaria kept the previous library. You can try again at any time.';
+  @override
+  String get libraryUnconfirmedTitle =>
+      'Otzaria did not report that it finished';
+  @override
+  String get libraryUnconfirmedBody =>
+      'The update may still be waiting for confirmation, or running, in the Otzaria window. Finish it there and do not unplug the drive until it ends — then check on the home page that the library was updated.';
+  @override
+  String get libraryUnconfirmedReleasedBody =>
+      'Otzaria has finished reading from the drive, but did not report that the update ended — it may still be running in its window. You can disconnect the drive. Wait for the update to finish there, then check on the home page that the library was updated.';
+  @override
+  String get otzariaUpdateBusy =>
+      'Otzaria is busy with another operation and did not start the update. Wait for it to finish, then press "Try again".';
+  @override
+  String get otzariaUpdateRejected =>
+      'Otzaria did not accept the request to update the library from the drive.';
+  @override
+  String get otzariaUpdateFailed => 'Otzaria could not update the library.';
+  @override
+  String get otzariaUpdateBlocked =>
+      'Otzaria cannot update the library right now.';
+  @override
+  String get otzariaUpdateSuperseded =>
+      'Another update request in Otzaria replaced this one.';
   @override
   String pluginsWaiting(int count) => plural(
         count,
@@ -4008,6 +4051,14 @@ class _LibraryDomain extends LibraryDomainStrings {
   String applyStageElapsed(String stage, String elapsed) => '$stage — $elapsed';
   @override
   String get applyInstallingCompanions => 'Installing companion files…';
+  @override
+  String get handoffWaitingForUser => 'Waiting for confirmation in Otzaria';
+  @override
+  String get handoffRunning =>
+      'Otzaria is updating the library — progress is shown in its window';
+  @override
+  String get handoffLaunchFailed =>
+      'Otzaria could not be opened to update the library. The details were saved in the log.';
   @override
   String get applyDone => 'Done.';
 }
