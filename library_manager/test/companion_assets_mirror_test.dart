@@ -163,6 +163,58 @@ void main() {
     );
   });
 
+  test('נלווה פגום באותו גודל מזוהה בהורדה הבאה ומתוקן מקצה לקצה', () async {
+    final built = buildMirror();
+    addTearDown(built.mirror.dispose);
+    final original = await built.mirror.sync(destDir: destDir);
+    final manifestFile = File(
+      p.join(destDir, CompanionMirrorManifest.fileName),
+    );
+    final dictionary = original.entries[CompanionAsset.dictionary]!;
+    Future<void> dictionaryOnly() => manifestFile.writeAsString(
+      jsonEncode(
+        CompanionMirrorManifest(
+          entries: {CompanionAsset.dictionary: dictionary},
+        ).toJson(),
+      ),
+    );
+    await dictionaryOnly();
+    final source = File(p.join(destDir, dictionary.fileName));
+    await source.writeAsBytes(List.filled(dictionary.size, 0));
+    final dbPath = p.join(tempDir.path, 'library', 'seforim.db');
+    await Directory(p.dirname(dbPath)).create();
+    final failed = await const CompanionAssetsInstaller().install(
+      mirrorDir: destDir,
+      dbPath: dbPath,
+    );
+    expect(
+      failed.outcomes[CompanionAsset.dictionary],
+      CompanionInstallOutcome.failed,
+    );
+    await manifestFile.writeAsString(jsonEncode(original.toJson()));
+    expect(await built.mirror.peekPending(destDir: destDir), {
+      CompanionAsset.dictionary,
+    });
+    built.fetched.clear();
+    await built.mirror.sync(destDir: destDir);
+    expect(built.fetched, ['lexical.db']);
+    expect(await source.readAsBytes(), bodyOf('lexical.db'));
+    expect(await built.mirror.peekPending(destDir: destDir), isEmpty);
+    await dictionaryOnly();
+    final installed = await const CompanionAssetsInstaller().install(
+      mirrorDir: destDir,
+      dbPath: dbPath,
+    );
+    expect(
+      installed.outcomes[CompanionAsset.dictionary],
+      CompanionInstallOutcome.installed,
+    );
+    expect(
+      await File(p.join(p.dirname(dbPath), 'lexical.db')).readAsBytes(),
+      bodyOf('lexical.db'),
+    );
+  });
+
   test('שלושת הפריטים יורדים ונרשמים ב-companions.json', () async {
     final built = buildMirror();
     addTearDown(built.mirror.dispose);

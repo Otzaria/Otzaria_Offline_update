@@ -6,6 +6,7 @@ import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:library_manager/library_manager.dart';
+import 'package:library_manager/src/services/zstd_file_decompressor.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart'
@@ -531,6 +532,7 @@ void main() {
         ),
       );
       expect(sidecar.existsSync(), isFalse);
+      expect(File(p.join(mirrorDir, name)).existsSync(), isFalse);
     });
 
     test(
@@ -567,6 +569,7 @@ void main() {
             p.join(mirrorDir, name),
           ),
         );
+        expect(File(p.join(mirrorDir, name)).existsSync(), isFalse);
       },
     );
 
@@ -1402,6 +1405,173 @@ void main() {
         ),
       );
     });
+
+    for (final readOnly in [true, false]) {
+      test(
+        'עותק פגום וסימון האימות נשמרים רק במראה לקריאה בלבד: $readOnly',
+        () async {
+          final source = File(p.join(mirrorDir, 'lexical.db'));
+          await source.writeAsString('BAD');
+          final sidecar = File(PatchDownloader.resumeSidecarPath(source.path));
+          await sidecar.writeAsString('verified');
+          await writeManifest({
+            'dictionary': {
+              'fileName': 'lexical.db',
+              'size': 3,
+              'tag': 'v2',
+              'sha256': sha256.convert(utf8.encode('NEW')).toString(),
+            },
+          });
+          final report = await CompanionAssetsInstaller(
+            mirrorReadOnly: readOnly,
+          ).install(mirrorDir: mirrorDir, dbPath: dbPath);
+          expect(
+            report.outcomes[CompanionAsset.dictionary],
+            CompanionInstallOutcome.failed,
+          );
+          expect(await target.readAsString(), 'OLD');
+          expect(await marker.readAsString(), 'v1');
+          expect(source.existsSync(), readOnly);
+          expect(sidecar.existsSync(), readOnly);
+          if (readOnly) {
+            expect(await source.readAsString(), 'BAD');
+            expect(await sidecar.readAsString(), 'verified');
+          }
+        },
+      );
+    }
+
+    test(
+      'מניפסט שמצביע מחוץ למראה אינו מתיר למחוק את המקור או ה-sidecar',
+      () async {
+        final source = File(p.join(p.dirname(mirrorDir), 'outside.db'));
+        await source.writeAsString('BAD');
+        final sidecar = File(PatchDownloader.resumeSidecarPath(source.path));
+        await sidecar.writeAsString('outside verification');
+        await writeManifest({
+          'dictionary': {
+            'fileName': '../outside.db',
+            'size': 3,
+            'tag': 'v2',
+            'sha256': sha256.convert(utf8.encode('NEW')).toString(),
+          },
+        });
+        final report = await installer.install(
+          mirrorDir: mirrorDir,
+          dbPath: dbPath,
+        );
+        expect(
+          report.outcomes[CompanionAsset.dictionary],
+          CompanionInstallOutcome.failed,
+        );
+        expect(source.existsSync(), isTrue);
+        expect(sidecar.existsSync(), isTrue);
+        expect(await source.readAsString(), 'BAD');
+        expect(await sidecar.readAsString(), 'outside verification');
+      },
+    );
+
+    test(
+      'קישור במראה אינו מתיר למחוק מקור חיצוני או את סימון האימות',
+      () async {
+        final source = File(p.join(tempDir.path, 'outside.db'));
+        await source.writeAsString('BAD');
+        final link = Link(p.join(mirrorDir, 'linked.db'));
+        await link.create(source.path);
+        final sidecar = File(PatchDownloader.resumeSidecarPath(link.path));
+        await sidecar.writeAsString('verified');
+        await writeManifest({
+          'dictionary': {
+            'fileName': 'linked.db',
+            'size': 3,
+            'tag': 'v2',
+            'sha256': sha256.convert(utf8.encode('NEW')).toString(),
+          },
+        });
+        final report = await installer.install(
+          mirrorDir: mirrorDir,
+          dbPath: dbPath,
+        );
+        expect(
+          report.outcomes[CompanionAsset.dictionary],
+          CompanionInstallOutcome.failed,
+        );
+        expect(await source.readAsString(), 'BAD');
+        expect(link.existsSync(), isTrue);
+        expect(await sidecar.readAsString(), 'verified');
+      },
+      testOn: '!windows',
+    );
+
+    test(
+      'קריאה שנייה מצליחה אחרי כשל תוכן זמני אינה מוחקת קובץ תקין',
+      () async {
+        final source = File(p.join(mirrorDir, 'lexical.db'));
+        await source.writeAsString('BAD');
+        await writeManifest({
+          'dictionary': {
+            'fileName': 'lexical.db',
+            'size': 3,
+            'tag': 'v2',
+            'sha256': sha256.convert(utf8.encode('NEW')).toString(),
+          },
+        });
+        var repaired = false;
+        final report = await installer.install(
+          mirrorDir: mirrorDir,
+          dbPath: dbPath,
+          onProgress: (_, done, total) {
+            if (!repaired && done == total && done > 0) {
+              repaired = true;
+              source.writeAsStringSync('NEW');
+            }
+          },
+        );
+        expect(
+          report.outcomes[CompanionAsset.dictionary],
+          CompanionInstallOutcome.installed,
+        );
+        expect(await source.readAsString(), 'NEW');
+        expect(await target.readAsString(), 'NEW');
+      },
+    );
+
+    for (final error in [
+      const ZstdCancelledException('cancelled'),
+      const ZstdOutputLimitExceeded(1, 'output limit'),
+      const ZstdResourceException('resources'),
+      const FileSystemException('output unavailable'),
+      StateError('progress callback'),
+    ]) {
+      test(
+        'כשל שאינו פגם בתוכן נשמר בלי מחיקה או ניסיון חוזר: ${error.runtimeType}',
+        () async {
+          final source = File(p.join(mirrorDir, 'lexical.db'));
+          await source.writeAsString('NEW');
+          final sidecar = File(PatchDownloader.resumeSidecarPath(source.path));
+          await sidecar.writeAsString('verified');
+          await writeManifest({
+            'dictionary': {'fileName': 'lexical.db', 'size': 3, 'tag': 'v2'},
+          });
+          var callbacks = 0;
+          final report = await installer.install(
+            mirrorDir: mirrorDir,
+            dbPath: dbPath,
+            onProgress: (_, done, __) {
+              if (done > 0) {
+                callbacks++;
+                throw error;
+              }
+            },
+          );
+          expect(report.errors[CompanionAsset.dictionary], same(error));
+          expect(callbacks, 1);
+          expect(await source.readAsString(), 'NEW');
+          expect(await sidecar.readAsString(), 'verified');
+          expect(await target.readAsString(), 'OLD');
+        },
+      );
+    }
 
     test('קובץ קטוע במראה אינו מחליף את המילון', () async {
       await File(p.join(mirrorDir, 'lexical.db')).writeAsString('LEX');
