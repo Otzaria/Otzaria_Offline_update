@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 
+import '../controllers/otzaria_library_handoff.dart' show LibraryHandoffEnd;
 import '../services/app_logger.dart';
 import '../shell/home_guidance.dart' show GuidanceItem;
 import '../shell/shell_tasks.dart';
+
+export '../controllers/otzaria_library_handoff.dart' show LibraryHandoffEnd;
 
 /// איך נגמרה הרצת אשף ההתקנה של אוצריא.
 enum AppInstallOutcome {
@@ -73,6 +76,18 @@ abstract interface class UpdateHereLibrary {
 
   /// `false` — הבדיקה עצמה נכשלה ([errorMessage]); "אין עדכון" הוא `true`.
   Future<bool> recheck();
+
+  /// אוצריא מעדכנת את מסד הספרייה בעצמה מהכונן (ובו עדכון כזה ממתין).
+  Future<bool> canHandOffToOtzaria();
+
+  /// מוסר את עדכון המסד לאוצריא ומחכה לתוצאה שלה; אחריו המצב נבדק מחדש.
+  /// [laterWorkReadsDrive] — שלב של הכלי עוד יקרא מהכונן אחרי המסירה;
+  /// [onDriveReleased] — אוצריא פסקה לקרוא ממנו (`true`), או שוב צריכה אותו.
+  Future<LibraryHandoffEnd> handOffToOtzaria({
+    bool laterWorkReadsDrive = false,
+    void Function(bool released)? onDriveReleased,
+  });
+  void stopWaitingForOtzaria();
 
   /// למה החיפוש החכם פתוח אחרי הבדיקה האחרונה; `null` — סגור, או שההסכמה
   /// היא שמטפלת בו.
@@ -394,6 +409,7 @@ class UpdateHereFlow {
             ranAny: ranAny,
             full: fullLibrary,
             grantConsent: grantConsent,
+            appFollows: stages.indexOf(GuidanceItem.app) > i,
           ),
         GuidanceItem.app => await _app(
             first: first,
@@ -471,8 +487,17 @@ class UpdateHereFlow {
     bool rechecked = false,
     bool full = false,
     bool grantConsent = false,
+    bool appFollows = false,
   }) async {
     String? consentNote;
+    // Otzaria must not be closed while it re-indexes after its update: no
+    // handoff when an install or the consent write would close it.
+    Future<bool> handsOff() async =>
+        !full &&
+        !grantConsent &&
+        !appFollows &&
+        await library.canHandOffToOtzaria();
+    var viaOtzaria = false;
     if (afterApp) {
       // האשף אולי עוד מעתיק קבצים: הספרייה לא תוחל לפני שהתוכנה הותקנה.
       if (_appStoppedWaiting) {
@@ -512,8 +537,12 @@ class UpdateHereFlow {
         minutes: updates ? library.applyEstimate(full: full) : null,
         semanticOnly: grantConsent && !updates,
       );
+      viaOtzaria = await handsOff();
+      if (!host.isActive) return false;
       // האשף פתח את אוצריא; סוגרים אותה לבד, ושואלים רק אם לא נסגרה.
-      if (await host.isOtzariaRunning() && !await host.closeOtzaria()) {
+      if (!viaOtzaria &&
+          await host.isOtzariaRunning() &&
+          !await host.closeOtzaria()) {
         while (await host.isOtzariaRunning()) {
           if (!host.isActive) return false;
           final close = await _tasks.askToCloseOtzaria(afterWizard: true);
@@ -527,7 +556,19 @@ class UpdateHereFlow {
         }
       }
     } else {
-      final closed = await _ensureClosed(ranAny: ranAny);
+      viaOtzaria = await handsOff();
+      if (!host.isActive) return false;
+      if (!viaOtzaria) {
+        final closed = await _ensureClosed(ranAny: ranAny);
+        if (closed != true) return closed;
+      }
+    }
+    if (viaOtzaria) {
+      final handed = await _handOff();
+      if (handed != null) return handed;
+      // Otzaria reported "up to date" while the check still finds work: the
+      // tool applies it itself in this run.
+      final closed = await _ensureClosed(ranAny: true);
       if (closed != true) return closed;
     }
     if (grantConsent) {
@@ -566,6 +607,78 @@ class UpdateHereFlow {
       note: notes.isEmpty ? null : notes.join('\n'),
     );
     return true;
+  }
+
+  /// מוסר את המסד לאוצריא ומתרגם את סיומו לשלב. `null` — אוצריא אמרה
+  /// "מעודכנת" ובכל זאת יש מה להחיל: הכלי ממשיך בעצמו.
+  Future<bool?> _handOff() async {
+    final task = _tasks.updateTask!;
+    _tasks
+      ..stageRunning(GuidanceItem.library)
+      ..libraryByOtzaria(true);
+    // Otzaria's lines can still arrive after the wait ended; they must not
+    // write on a task that moved on.
+    var live = true;
+    final LibraryHandoffEnd end;
+    try {
+      end = await library.handOffToOtzaria(
+        laterWorkReadsDrive: task.laterStagesFollow,
+        onDriveReleased: (released) {
+          if (live && host.isActive && _tasks.updateTask != null) {
+            _tasks.libraryDriveReleased(released);
+          }
+        },
+      );
+    } catch (_) {
+      live = false;
+      if (host.isActive) _tasks.libraryByOtzaria(false);
+      rethrow;
+    }
+    live = false;
+    if (!host.isActive) return false;
+    _tasks.libraryByOtzaria(false);
+    switch (end) {
+      case LibraryHandoffEnd.completed:
+        // Companions and smart search wait for the next run: closing Otzaria
+        // now would cut its re-indexing.
+        _tasks.stageFinished(
+          GuidanceItem.library,
+          StageOutcome.done,
+          note: library.semanticOpenNote,
+        );
+        return true;
+      case LibraryHandoffEnd.completedUnverified:
+        _tasks.stageFinished(
+          GuidanceItem.library,
+          StageOutcome.done,
+          note: AppL10n.strings.task.libraryCompletedUnverifiedNote,
+        );
+        return true;
+      case LibraryHandoffEnd.upToDate:
+        if (library.hasUpdateAvailable) {
+          _tasks.libraryDriveReleased(false);
+          return null;
+        }
+        _tasks.stageFinished(
+          GuidanceItem.library,
+          StageOutcome.skipped,
+          note: AppL10n.strings.task.libraryAlreadyCurrent,
+        );
+        return true;
+      case LibraryHandoffEnd.declined:
+        _tasks
+          ..stageStopped(GuidanceItem.library, StageOutcome.declined)
+          ..updateCancelledByUser();
+      case LibraryHandoffEnd.unconfirmed:
+        _tasks
+          ..stageStopped(GuidanceItem.library, StageOutcome.stoppedWaiting)
+          ..updateCancelledByUser();
+      case LibraryHandoffEnd.failed:
+        _tasks.updateFailed(
+          UpdateFailure(GuidanceItem.library, message: library.errorMessage),
+        );
+    }
+    return false;
   }
 
   Future<bool?> _app({
@@ -661,5 +774,6 @@ class UpdateHereFlow {
   void stopWaiting() {
     _tasks.requestStopWaiting();
     app.stopWaiting();
+    library.stopWaitingForOtzaria();
   }
 }

@@ -79,6 +79,7 @@ class LibraryScreen extends StatelessWidget {
 
   bool get _isBusy =>
       library.isApplying ||
+      library.isOtzariaUpdating ||
       library.status == LibraryModuleStatus.updating ||
       isDownloading;
 

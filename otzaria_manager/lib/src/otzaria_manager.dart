@@ -1,6 +1,7 @@
 import 'dart:io'
     show
         Directory,
+        File,
         FileSystemEntity,
         FileSystemEntityType,
         FileSystemException,
@@ -17,6 +18,7 @@ import 'models/otzaria_release.dart';
 import 'models/otzaria_update_check_result.dart';
 import 'otzaria_user_error.dart';
 import 'services/installed_version_reader.dart';
+import 'services/library_mirror_update.dart';
 import 'services/mac_app_version_reader.dart';
 import 'services/otzaria_app_locator.dart';
 import 'services/otzaria_app_mirror.dart';
@@ -82,7 +84,13 @@ class OtzariaManager {
     OtzariaArch? Function(String exePath)? exeArchOf,
     List<String>? legacyInstallDirs,
     void Function(FileSystemException error)? onStateNotSaved,
+    LibraryMirrorUpdateTiming mirrorUpdateTiming =
+        const LibraryMirrorUpdateTiming(),
+    Future<bool> Function(String mirrorRoot)? isMirrorIndexReady,
   })  : _onStateNotSaved = onStateNotSaved,
+        _mirrorUpdateTiming = mirrorUpdateTiming,
+        _isMirrorIndexReady = isMirrorIndexReady ?? _mirrorIndexExists,
+        _mirrorRoot = p.absolute(p.join(dataDir, 'mirror')),
         _platform =
             platform ?? OtzariaTargetPlatform.detect(Platform.operatingSystem),
         _environment = environment ?? defaultEnvironment(),
@@ -127,6 +135,12 @@ class OtzariaManager {
   }
 
   final String mirrorDir;
+  final String _mirrorRoot;
+  final LibraryMirrorUpdateTiming _mirrorUpdateTiming;
+  final Future<bool> Function(String mirrorRoot) _isMirrorIndexReady;
+
+  static Future<bool> _mirrorIndexExists(String mirrorRoot) =>
+      File(p.join(mirrorRoot, otzariaMirrorIndexFileName)).exists();
 
   final OtzariaTargetPlatform _platform;
   final Map<String, String> _environment;
@@ -459,6 +473,98 @@ class OtzariaManager {
 
   Future<void> requestLibraryReindex() =>
       launch(withUri: OtzariaDeepLinks.libraryReindex);
+
+  /// אוצריא המותקנת מעדכנת את הספרייה מהכונן בעצמה, והכונן נושא את האינדקס
+  /// שלה. אוצריא מקבלת רק נתיב Windows עם אות כונן — לא UNC ולא macOS.
+  Future<bool> canUpdateLibraryFromMirror() async {
+    if (_platform != OtzariaTargetPlatform.windows ||
+        !isDriveLetterPath(_mirrorRoot) ||
+        !await _isMirrorIndexReady(_mirrorRoot)) {
+      return false;
+    }
+    final state = (await _loadVerifiedState()) ?? (await _detectInKnownDirs());
+    if (state == null) return false;
+    final root = _dataRootOf(state);
+    if (root == null) return false;
+    final capabilities = await OtzariaCapabilities.read(root);
+    if ((capabilities?.libraryUpdateFromMirror ?? 0) < 1) return false;
+    if (capabilities!.exePath != null &&
+        !capabilities.describesExe(state.launchPath)) {
+      return false;
+    }
+    final writtenBy = capabilities.appVersion;
+    final raw = state.appVersion;
+    // ה-exe נושא `0.9.98+99803` ואוצריא כותבת `0.9.98.3`: משווים אחרי גזירת ה-hotfix.
+    final installed =
+        raw == null ? null : OtzariaUpdateCheckResult.versionFromDisk(raw);
+    return writtenBy == null ||
+        installed == null ||
+        OtzariaCapabilities.compareAppVersions(installed, writtenBy) >= 0;
+  }
+
+  String? _dataRootOf(OtzariaInstallState state) =>
+      OtzariaCapabilities.dataRootFor(
+        state.launchPath,
+        platform: _platform,
+        environment: _environment,
+      );
+
+  /// מוסר לאוצריא את הבקשה. אוצריא שואלת אישור בחלון משלה ומעדכנת בעצמה;
+  /// התוצאה מגיעה דרך [watchLibraryUpdateFromMirror].
+  /// [beforeLaunch] must persist the pending request before any URI is sent.
+  Future<LibraryMirrorHandoff> requestLibraryUpdateFromMirror({
+    String? requestId,
+    Future<void> Function(LibraryMirrorHandoff handoff)? beforeLaunch,
+  }) async {
+    final state = (await _loadVerifiedState()) ?? (await _detectInKnownDirs());
+    final root = state == null ? null : _dataRootOf(state);
+    if (state == null || root == null) {
+      throw OtzariaUserError(AppL10n.strings.appDomain.noOtzariaInstallFound);
+    }
+    final id = requestId ?? newLibraryMirrorRequestId();
+    final handoff = LibraryMirrorHandoff(
+      requestId: id,
+      handedOffAt: DateTime.now().toUtc(),
+      dataRoot: root,
+    );
+    await beforeLaunch?.call(handoff);
+    await _launcher.launch(
+      state.launchPath,
+      withUri: OtzariaDeepLinks.libraryUpdateFromMirror(
+        mirrorPath: _mirrorRoot,
+        requestId: id,
+      ),
+    );
+    return handoff;
+  }
+
+  Future<LibraryMirrorUpdateResult> watchLibraryUpdateFromMirror(
+    LibraryMirrorHandoff handoff, {
+    void Function(LibraryMirrorUpdateReport report)? onReport,
+    bool Function()? isCancelled,
+    bool whileRunning = false,
+  }) =>
+      LibraryMirrorUpdateWatcher(
+        readReports: () => LibraryMirrorUpdateResults.read(handoff.dataRoot),
+        isOtzariaRunning: () async => (await _runningLocator.probe()).isRunning,
+        timing: _mirrorUpdateTiming,
+      ).watch(
+        requestId: handoff.requestId,
+        handedOffAt: handoff.handedOffAt,
+        onReport: onReport,
+        isCancelled: isCancelled,
+        whileRunning: whileRunning,
+      );
+
+  /// השורה האחרונה של הבקשה בקובץ התוצאות, בלי להמתין.
+  Future<LibraryMirrorUpdateReport?> lastLibraryUpdateReport(
+    LibraryMirrorHandoff handoff,
+  ) async =>
+      LibraryMirrorUpdateResults.latestFor(
+        await LibraryMirrorUpdateResults.read(handoff.dataRoot),
+        handoff.requestId,
+        handoff.handedOffAt,
+      );
 
   Future<OtzariaInstallState?> _loadVerifiedState() async {
     final stored = await _stateStore.load();

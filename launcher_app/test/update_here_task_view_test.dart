@@ -98,6 +98,68 @@ void main() {
     expect(find.text('46% · ${t.libraryVersion(27)}'), findsOneWidget);
   });
 
+  testWidgets('אוצריא מעדכנת את הספרייה: הסבר, פס, "הפסק להמתין" ו"אל תנתק"',
+      (tester) async {
+    await show(tester, 'libByOtzaria');
+    expect(find.text(t.updatingLibrary), findsOneWidget);
+    expect(find.text(t.libraryByOtzariaBody), findsOneWidget);
+    expect(find.text(t.keepDrive), findsOneWidget);
+    await tester.tap(find.byKey(ShellKeys.taskStopWaiting));
+    expect(calls, ['stop waiting']);
+  });
+
+  testWidgets('אוצריא שחררה את הכונן: שלוש הנוסחאות, לפי מה שנשאר לכלי',
+      (tester) async {
+    await show(tester, 'libByOtzaria');
+    expect(find.text(t.keepDrive), findsOneWidget);
+    expect(find.text(t.driveReleased), findsNothing);
+
+    await show(tester, 'libByOtzariaReleasedMore');
+    expect(find.text(t.keepDriveUntilToolFinishes), findsOneWidget);
+    expect(find.text(t.keepDrive), findsNothing);
+    expect(find.text(t.driveReleased), findsNothing);
+
+    await show(tester, 'libByOtzariaReleasedLast');
+    expect(find.text(t.driveReleased), findsOneWidget);
+    expect(find.text(t.keepDrive), findsNothing);
+    expect(find.text(t.keepDriveUntilToolFinishes), findsNothing);
+  });
+
+  testWidgets('לא התקבל סיום אחרי שחרור: לא נאמר שהכונן בשימוש',
+      (tester) async {
+    await show(tester, 'libUnconfirmedReleased');
+    expect(find.text(t.libraryUnconfirmedTitle), findsOneWidget);
+    expect(find.text(t.libraryUnconfirmedReleasedBody), findsOneWidget);
+    expect(find.text(t.libraryUnconfirmedBody), findsNothing);
+  });
+
+  testWidgets('עדכון הספרייה הרגיל: בלי "הפסק להמתין" ובלי הסבר על אוצריא',
+      (tester) async {
+    await show(tester, 'instLib');
+    expect(find.byKey(ShellKeys.taskStopWaiting), findsNothing);
+    expect(find.text(t.libraryByOtzariaBody), findsNothing);
+  });
+
+  testWidgets('ביטול בחלון של אוצריא: רגוע, "נסה שוב" ו"חזרה לבית"',
+      (tester) async {
+    await show(tester, 'libDeclined');
+    expect(find.text(t.libraryDeclinedTitle), findsOneWidget);
+    expect(find.text(t.libraryDeclinedBody), findsOneWidget);
+    expect(badge(tester).kind, ResultBadgeKind.calm);
+    await tester.tap(find.byKey(ShellKeys.taskPrimary));
+    expect(calls, ['retry']);
+  });
+
+  testWidgets('אוצריא לא דיווחה על סיום: לא ידוע — לבית, בלי "נסה שוב"',
+      (tester) async {
+    await show(tester, 'libUnconfirmed');
+    expect(find.text(t.libraryUnconfirmedTitle), findsOneWidget);
+    expect(find.text(t.libraryUnconfirmedBody), findsOneWidget);
+    expect(find.text(stringsOf().common.retry), findsNothing);
+    await tester.tap(find.byKey(ShellKeys.taskPrimary));
+    expect(calls, ['home']);
+  });
+
   testWidgets('שלב התוכנה: האשף פתוח — פס בלי ערך ו"הפסק להמתין"',
       (tester) async {
     await show(tester, 'instApp');
