@@ -68,6 +68,9 @@ abstract interface class MirrorDownloadHost {
   Future<SemanticSearchAnswer?> confirmSemanticSearch();
   Future<DownloadRollback> captureRollback();
   Future<void> sweepMirror();
+
+  /// מתאים את תיאור ה-API של הכונן למראה, גם כשהספרייה לא הורדה בריצה הזו.
+  Future<void> writeMirrorApiIndex();
   void stateChanged();
   void downloadSnapshotFailed(Object error);
 
@@ -269,6 +272,8 @@ class MirrorDownloadFlow {
     var plan = planWith(semantic: includeSemanticSearch);
     final components = _componentsOf(plan, s);
     if (components.isEmpty) {
+      await host.writeMirrorApiIndex();
+      if (!host.isActive) return;
       host.downloadFoundNothing(rechecked: rechecked);
       return;
     }
@@ -400,6 +405,12 @@ class MirrorDownloadFlow {
             () => plugins.storageFull,
           ),
       ]);
+
+      // A library that ran wrote the index itself, or its revert does.
+      if (!interrupted.contains(MirrorComponent.library) &&
+          (!plan.runsLibrary(s) || library.downloadFailed)) {
+        await host.writeMirrorApiIndex();
+      }
 
       if (cancelled()) {
         if (_keepProgress) return;

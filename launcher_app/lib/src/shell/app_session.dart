@@ -127,6 +127,7 @@ class AppSession extends ChangeNotifier {
               : null,
       instanceLock: const OtzariaInstanceLock(),
       mirrorReadOnly: readOnly,
+      otzariaHandoff: _otzaria,
       manager: libraryManager,
     )..addListener(_onChange);
     _plugins = PluginsModuleController(
@@ -996,6 +997,8 @@ class AppSession extends ChangeNotifier {
     if (!isActive) return;
     unawaited(_plugins.refreshInstalled());
 
+    await _library.reconcileOtzariaHandoff();
+    if (!isActive) return;
     await _library.checkForUpdate();
     if (!isActive) return;
     await _autoInstallIfEnabled();
@@ -1293,6 +1296,7 @@ class AppSession extends ChangeNotifier {
   bool get pluginActionsBlockedElsewhere =>
       installsBlockedByDownload.contains(GuidanceItem.plugins) ||
       _library.isApplying ||
+      _library.isOtzariaUpdating ||
       _library.status == LibraryModuleStatus.updating ||
       _otzaria.status == OtzariaModuleStatus.installing ||
       _customApps.isBusy;
@@ -1313,10 +1317,12 @@ class AppSession extends ChangeNotifier {
   /// התקנת אוצריא וההחלה של הספרייה — רק אחרי שהמראה שלהן נכתבה.
   bool get appInstallBlocked =>
       _installingHere ||
+      _library.isOtzariaUpdating ||
       exitPending ||
       installsBlockedByDownload.contains(GuidanceItem.app);
   bool get libraryApplyBlocked =>
       _installingHere ||
+      _library.isOtzariaUpdating ||
       exitPending ||
       installsBlockedByDownload.contains(GuidanceItem.library);
 
@@ -1333,6 +1339,7 @@ class AppSession extends ChangeNotifier {
       exitPending ||
       tasks.updateInProgress ||
       _library.isApplying ||
+      _library.isOtzariaUpdating ||
       _library.status == LibraryModuleStatus.updating ||
       _otzaria.status == OtzariaModuleStatus.installing;
 
@@ -1558,6 +1565,8 @@ class AppSession extends ChangeNotifier {
     // וגם מסירות שממשיכות ברקע אחרי "סיום בלי לחכות".
     final updatingHere = _plugins.isDeliveryRunActive ||
         switch (tasks.updateTask) {
+          // אוצריא מעדכנת בעצמה; סגירת הכלי אינה קוטעת דבר.
+          UpdateHereTask(libraryByOtzaria: true) => false,
           UpdateHereTask(phase: UpdateHereTaskPhase.running) => true,
           _ => false,
         };
@@ -1957,6 +1966,10 @@ class _SessionDownloadHost implements MirrorDownloadHost {
 
   @override
   Future<void> sweepMirror() => _session._sweepMirrorJunk();
+
+  @override
+  Future<void> writeMirrorApiIndex() =>
+      _session._library.rewriteMirrorApiIndex();
 
   @override
   void stateChanged() {

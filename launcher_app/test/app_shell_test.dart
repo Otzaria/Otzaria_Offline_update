@@ -1891,6 +1891,7 @@ void main() {
       }
       expect(host, contains('_session._refreshStaleOnlineChecks(s)'));
       expect(host, contains('_session._sweepMirrorJunk()'));
+      expect(host, contains('_session._library.rewriteMirrorApiIndex()'));
     });
 
     test('ההחלפה של קובץ ההרצה נחסמת בכל פעולה שיציאה קוטעת', () {

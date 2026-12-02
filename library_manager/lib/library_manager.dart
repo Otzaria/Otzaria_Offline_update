@@ -10,6 +10,7 @@ export 'src/services/library_changes_notes.dart';
 export 'src/services/library_db_locator.dart';
 export 'src/services/library_state_store.dart';
 export 'src/services/library_updater_l10n.dart';
+export 'src/services/mirror_api_index.dart';
 export 'src/services/otzaria_instance_lock.dart';
 export 'src/services/otzaria_process_guard.dart';
 export 'src/services/otzaria_settings_reader.dart';
