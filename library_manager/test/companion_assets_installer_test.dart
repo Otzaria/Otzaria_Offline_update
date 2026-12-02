@@ -6,7 +6,10 @@ import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:library_manager/library_manager.dart';
+import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
+import 'package:seforim_library_updater/seforim_library_updater.dart'
+    show PatchDownloader;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import 'support/zstd_fixtures.dart';
@@ -489,6 +492,83 @@ void main() {
         expect(lines.where((l) => l == 'talmud.$stage'), hasLength(1));
       }
     });
+
+    test('ארכיון פגום בכונן מדווח כקובץ פגום שיש להוריד שוב (#368)', () async {
+      if (bindings == null) {
+        markTestSkipped('אין ספריית zstd לטעינה בסביבה הזו');
+        return;
+      }
+      const name = 'talmud_bavli_latest.tar.zst';
+      File(p.join(mirrorDir, name)).writeAsBytesSync([
+        0x28, 0xB5, 0x2F, 0xFD, //
+        ...List<int>.generate(4096, (i) => (i * 37 + 11) & 0xFF),
+      ]);
+      final sidecar = File(
+        PatchDownloader.resumeSidecarPath(p.join(mirrorDir, name)),
+      )..writeAsStringSync('{}');
+      await writeManifest({
+        'talmud': {
+          'fileName': name,
+          'size': mirrorSize(name),
+          'tag': 'v1',
+          'compressed': true,
+        },
+      });
+      final report = await installer.install(
+        mirrorDir: mirrorDir,
+        dbPath: dbPath,
+      );
+      expect(
+        report.outcomes[CompanionAsset.talmud],
+        CompanionInstallOutcome.failed,
+      );
+      final error = report.errors[CompanionAsset.talmud];
+      expect(error, isA<FormatException>());
+      expect(
+        (error as FormatException).message,
+        AppL10n.strings.libraryDomain.localFileHashMismatch(
+          p.join(mirrorDir, name),
+        ),
+      );
+      expect(sidecar.existsSync(), isFalse);
+    });
+
+    test(
+      'קטלוג דחוס פגום בכונן מדווח כקובץ פגום שיש להוריד שוב (#368)',
+      () async {
+        if (bindings == null) {
+          markTestSkipped('אין ספריית zstd לטעינה בסביבה הזו');
+          return;
+        }
+        const name = 'otzar-HB_catalog.db.zst';
+        File(p.join(mirrorDir, name)).writeAsBytesSync([
+          0x28, 0xB5, 0x2F, 0xFD, //
+          ...List<int>.generate(4096, (i) => (i * 37 + 11) & 0xFF),
+        ]);
+        await writeManifest({
+          'catalog': {
+            'fileName': name,
+            'size': mirrorSize(name),
+            'version': 42,
+            'compressed': true,
+          },
+        });
+        final report = await installer.install(
+          mirrorDir: mirrorDir,
+          dbPath: dbPath,
+        );
+        expect(
+          report.outcomes[CompanionAsset.catalog],
+          CompanionInstallOutcome.failed,
+        );
+        expect(
+          (report.errors[CompanionAsset.catalog]! as FormatException).message,
+          AppL10n.strings.libraryDomain.localFileHashMismatch(
+            p.join(mirrorDir, name),
+          ),
+        );
+      },
+    );
 
     test('לפני ההחלפה כל הקבצים כבר מלאים בתיקיית הביניים', () async {
       if (bindings == null) {
@@ -1315,6 +1395,12 @@ void main() {
       expect(await target.readAsString(), 'OLD');
       expect(await marker.readAsString(), 'v1');
       expect(File('${target.path}.new').existsSync(), isFalse);
+      expect(
+        (report.errors[CompanionAsset.dictionary]! as FormatException).message,
+        AppL10n.strings.libraryDomain.localFileHashMismatch(
+          p.join(mirrorDir, 'lexical.db'),
+        ),
+      );
     });
 
     test('קובץ קטוע במראה אינו מחליף את המילון', () async {
