@@ -5,7 +5,11 @@ import 'dart:isolate';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart'
-    show DiskSpaceProbe, kDefaultMaxExtractedBytes, withFileOperationLock;
+    show
+        DiskSpaceProbe,
+        PatchDownloader,
+        kDefaultMaxExtractedBytes,
+        withFileOperationLock;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import 'companion_assets.dart';
@@ -606,21 +610,26 @@ class CompanionAssetsInstaller {
         String? digest;
         if (!await timedInstallStage(
           'talmud.zstd',
-          () => ZstdFileDecompressor.decompressFileToFile(
+          () => _guardDamagedSource(
             source.path,
-            tarPath,
-            maxOutputBytes: maxOutputBytes,
-            isCancelled: isCancelled,
-            onOutputProgress: (written) =>
-                onProgress?.call(stage, written, null),
-            onSourceDigest: entry.sha256 == null ? null : (hex) => digest = hex,
+            () => ZstdFileDecompressor.decompressFileToFile(
+              source.path,
+              tarPath,
+              maxOutputBytes: maxOutputBytes,
+              isCancelled: isCancelled,
+              onOutputProgress: (written) =>
+                  onProgress?.call(stage, written, null),
+              onSourceDigest: entry.sha256 == null
+                  ? null
+                  : (hex) => digest = hex,
+            ),
           ),
         )) {
           throw StateError(
             strings.companionExtractionFailed(strings.companionTalmudName),
           );
         }
-        _verifyDigest(entry, digest, strings.companionTalmudName);
+        _verifyDigest(entry, digest, source);
         checkCompanionCancelled(isCancelled);
         final expected = await timedInstallStage(
           'talmud.readTar',
@@ -822,23 +831,26 @@ class CompanionAssetsInstaller {
           String? digest;
           if (!await timedInstallStage(
             'catalog.zstd',
-            () => ZstdFileDecompressor.decompressFileToFile(
+            () => _guardDamagedSource(
               source.path,
-              staged,
-              maxOutputBytes: maxOutputBytes,
-              isCancelled: isCancelled,
-              onOutputProgress: (written) =>
-                  onProgress?.call(stage, written, null),
-              onSourceDigest: entry.sha256 == null
-                  ? null
-                  : (hex) => digest = hex,
+              () => ZstdFileDecompressor.decompressFileToFile(
+                source.path,
+                staged,
+                maxOutputBytes: maxOutputBytes,
+                isCancelled: isCancelled,
+                onOutputProgress: (written) =>
+                    onProgress?.call(stage, written, null),
+                onSourceDigest: entry.sha256 == null
+                    ? null
+                    : (hex) => digest = hex,
+              ),
             ),
           )) {
             throw StateError(
               strings.companionExtractionFailed(strings.companionCatalogName),
             );
           }
-          _verifyDigest(entry, digest, strings.companionCatalogName);
+          _verifyDigest(entry, digest, source);
         } else {
           await timedInstallStage(
             'catalog.copyHash',
@@ -1052,6 +1064,39 @@ class CompanionAssetsInstaller {
     });
   }
 
+  // A zstd content failure on the drive is a damaged copy, not a bug: say so
+  // and point at re-downloading, as the update and smart-search paths do.
+  Future<T> _guardDamagedSource<T>(
+    String sourcePath,
+    Future<T> Function() body,
+  ) async {
+    try {
+      return await body();
+    } on ZstdStreamException catch (e) {
+      if (e is ZstdOutputLimitExceeded ||
+          e is ZstdResourceException ||
+          e is ZstdCancelledException) {
+        rethrow;
+      }
+      throw _damagedDriveFile(sourcePath);
+    } on CompanionChecksumMismatch {
+      throw _damagedDriveFile(sourcePath);
+    }
+  }
+
+  // Dropping the sidecar makes the online machine re-hash this file instead
+  // of trusting its size.
+  FormatException _damagedDriveFile(String sourcePath) {
+    try {
+      File(PatchDownloader.resumeSidecarPath(sourcePath)).deleteSync();
+    } on FileSystemException {
+      // Read-only drive: the message alone still tells the user what to do.
+    }
+    return FormatException(
+      AppL10n.strings.libraryDomain.localFileHashMismatch(sourcePath),
+    );
+  }
+
   File _readyMirrorFile(String mirrorDir, CompanionMirrorEntry entry) {
     if (!_mirrorFileReady(mirrorDir, entry)) {
       throw StateError(AppL10n.strings.libraryDomain.companionsMirrorMissing);
@@ -1068,28 +1113,25 @@ class CompanionAssetsInstaller {
     bool Function()? isCancelled,
   ) async {
     final expectedSize = entry.size > 0 ? entry.size : await source.length();
-    await copyCompanionFile(
-      source: source,
-      destination: destination,
-      maxOutputBytes: maxOutputBytes,
-      expectedSize: expectedSize,
-      expectedSha256: entry.sha256,
-      isCancelled: isCancelled,
-      onProgress: (written) => onProgress?.call(stage, written, expectedSize),
+    await _guardDamagedSource(
+      source.path,
+      () => copyCompanionFile(
+        source: source,
+        destination: destination,
+        maxOutputBytes: maxOutputBytes,
+        expectedSize: expectedSize,
+        expectedSha256: entry.sha256,
+        isCancelled: isCancelled,
+        onProgress: (written) => onProgress?.call(stage, written, expectedSize),
+      ),
     );
   }
 
-  void _verifyDigest(CompanionMirrorEntry entry, String? actual, String name) {
+  void _verifyDigest(CompanionMirrorEntry entry, String? actual, File source) {
     final expected = entry.sha256;
     if (expected == null) return;
     if (actual == null || actual.toLowerCase() != expected.toLowerCase()) {
-      throw StateError(
-        AppL10n.strings.libraryDomain.checksumMismatchDetailed(
-          name,
-          expected,
-          actual ?? '',
-        ),
-      );
+      throw _damagedDriveFile(source.path);
     }
   }
 }

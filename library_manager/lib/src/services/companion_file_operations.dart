@@ -14,6 +14,11 @@ import 'storage_guard.dart';
 
 typedef CompanionTarEntry = ({String path, int offset, int size});
 
+/// The bytes read from the source do not hash to the expected sha256.
+class CompanionChecksumMismatch extends FormatException {
+  const CompanionChecksumMismatch(super.message);
+}
+
 void checkCompanionCancelled(bool Function()? isCancelled) {
   if (isCancelled?.call() == true) throw const PatchDownloadCancelled();
 }
@@ -127,7 +132,7 @@ Future<int> copyCompanionFile({
     final digest = hasher?.close();
     if (expectedSha256 != null &&
         digest?.toLowerCase() != expectedSha256.toLowerCase()) {
-      throw FormatException(
+      throw CompanionChecksumMismatch(
         AppL10n.strings.libraryDomain.checksumMismatchDetailed(
           p.basename(source.path),
           expectedSha256,
