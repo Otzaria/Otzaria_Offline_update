@@ -80,7 +80,6 @@ class LibraryModuleController extends ChangeNotifier
     Future<String?> Function()? otzariaAppVersion,
     Future<String?> Function()? mirroredOtzariaUpdate,
     Future<int?> Function()? mirroredReadableDbSchema,
-    Future<List<String>> Function()? mirroredOtzariaVersions,
     OtzariaInstanceLock? instanceLock,
     bool mirrorReadOnly = false,
     LibraryManager? manager,
@@ -94,7 +93,6 @@ class LibraryModuleController extends ChangeNotifier
               otzariaLaunchPath: otzariaLaunchPath,
               otzariaAppVersion: otzariaAppVersion,
               mirroredReadableDbSchema: mirroredReadableDbSchema,
-              mirroredOtzariaVersions: mirroredOtzariaVersions,
               instanceLock: instanceLock,
               mirrorReadOnly: mirrorReadOnly,
             );
@@ -1104,8 +1102,7 @@ class LibraryModuleController extends ChangeNotifier
       _lastCheck = check;
       if (check.semanticStatus case final s? when !check.semanticAllClear) {
         AppLogger.maybeInstance?.info(
-          'חיפוש חכם בכונן: מצב=${s.state.name} סיבה=${s.reason.name} '
-          'drive=${s.driveGenerations} installed=${s.installedGeneration}',
+          'חיפוש חכם בכונן: מצב=${s.state.name} סיבה=${s.reason.name}',
         );
       }
       isFreshInstall = check.isFreshInstall;
@@ -1265,20 +1262,16 @@ class LibraryModuleController extends ChangeNotifier
   Future<String?> _otzariaFirstVersion(LibraryUpdateCheckResult check) async {
     final version = await _mirroredOtzariaUpdate?.call();
     if (version == null) return null;
-    final semantic = check.semanticStatus;
-    final generation = semantic?.required?.generation;
-    final changesSemantic = semantic != null &&
-        semantic.state != SmartSearchState.notInUse &&
-        OtzariaCapabilities.semanticGenerationForAppVersion(version) !=
-            generation;
-    if (!changesSemantic) {
-      if (!check.needsNewerOtzaria) return null;
-      final readable =
-          OtzariaCapabilities.readableDbSchemaForAppVersion(version);
-      final current = check.readableDbSchemaVersion;
-      if (readable == null || current == null || readable <= current) {
-        return null;
-      }
+    final reason = check.semanticIncompatibility?.reason;
+    if (reason == SemanticIncompatibilityReason.updateOtzaria ||
+        reason == SemanticIncompatibilityReason.otzariaUnproven) {
+      return version;
+    }
+    if (!check.needsNewerOtzaria) return null;
+    final readable = OtzariaCapabilities.readableDbSchemaForAppVersion(version);
+    final current = check.readableDbSchemaVersion;
+    if (readable == null || current == null || readable <= current) {
+      return null;
     }
     return version;
   }

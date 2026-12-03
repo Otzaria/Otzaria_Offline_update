@@ -634,6 +634,23 @@ class LibraryStateStore {
     await _writeAll(json);
   }
 
+  /// Drops every smart-search machine record [isStale] accepts; returns how
+  /// many went. The file is rewritten only when something goes.
+  Future<int> removeSemanticRecords(bool Function(Map record) isStale) =>
+      _exclusively(() async {
+        final json = await _readAll(forWrite: true);
+        final raw = json[_semanticField];
+        if (raw is! Map) return 0;
+        final stale = [
+          for (final MapEntry(:key, :value) in raw.entries)
+            if (value is Map && isStale(value)) key,
+        ];
+        if (stale.isEmpty) return 0;
+        stale.forEach(raw.remove);
+        await _writeAll(json);
+        return stale.length;
+      });
+
   static bool _isLegacyPathKey(String key, Set<String> hosts) {
     if (key.startsWith(manualKeyPrefix)) return false;
     final separator = key.indexOf('|');

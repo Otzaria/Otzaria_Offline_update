@@ -154,6 +154,9 @@ class _FakeGithub {
   ];
 
   late final MockClient client = MockClient.streaming((request, _) async {
+    if (request.url.host == 'raw.githubusercontent.com') {
+      return http.StreamedResponse(const Stream<List<int>>.empty(), 503);
+    }
     requests.add(request.url);
     if (request.url.host == 'dl' &&
         request.url.pathSegments.last == 'talmud_bavli_latest.tar.zst') {
@@ -422,7 +425,7 @@ void main() {
     for (final personal in [false, true]) {
       test('download progress includes smart search before showing a known '
           'total (personal up to date: $personal, issue #156)', () async {
-        final vectors = FakeVectorsGithub()..legacyBase(2);
+        final vectors = FakeVectorsGithub()..base(2);
         addTearDown(vectors.client.close);
         await online(() async {
           if (personal) {
@@ -453,7 +456,10 @@ void main() {
 
           expect(warnings, isEmpty);
           expect(outcome.upToDate, personal);
-          expect(vectors.downloads, contains('legacy-v2.oxv.zst'));
+          expect(vectors.downloads, contains(baseSegmentName(2)));
+          // The one request the catalogue adds: it is fetched once per download
+          // so the drive carries the model the offline install will use.
+          expect(vectors.catalogRequests, 1);
           final beforeSemantic = progress.where((sample) => !sample.$3);
           expect(beforeSemantic, isNotEmpty);
           expect(
@@ -1110,6 +1116,7 @@ void main() {
     test('personal mode already up to date takes the smart-search tag from the '
         'same list', () async {
       await online(() async {
+        await storeCatalog(p.join(dataDir, 'mirror', 'semantic'));
         await LibraryStateStore(
           p.join(dataDir, 'library_state.json'),
         ).recordKnownDbVersion(await LibraryStateStore.currentMachineKey(), 2);
@@ -1132,7 +1139,7 @@ void main() {
             (u) =>
                 u.path ==
                 '/repos/Otzaria/SeforimLibrary/releases/tags/'
-                    'vectors-v2-20261011',
+                    '${fixtureModel.prefix}v2-20261011',
           ),
           isNotEmpty,
         );
@@ -1241,7 +1248,7 @@ void main() {
 
     test('a disk-full write inside the real smart-search downloader crosses '
         'the boundary as StorageFullException', () async {
-      final vectors = FakeVectorsGithub()..legacyBase(2);
+      final vectors = FakeVectorsGithub()..base(2);
       addTearDown(vectors.client.close);
       await online(() async {
         final manager = LibraryManager(
@@ -1260,7 +1267,7 @@ void main() {
               includeSemanticSearch: true,
               onCompanionWarning: (name, _) => warnings.add(name),
             ),
-            matches: (path) => p.basename(path) == 'legacy-v2.oxv.zst',
+            matches: (path) => p.basename(path) == baseSegmentName(2),
           ).then(
             (_) => finished.complete(null),
             onError: (Object error) => finished.complete(error),
@@ -1444,6 +1451,45 @@ void main() {
           expect(thrown, isA<PatchDownloadCancelled>(), reason: '$thrown');
         });
       });
+
+      for (final (userCancel, knownMessage) in [
+        (true, true),
+        (false, true),
+        (true, false),
+      ]) {
+        test('export StateError normalization: userCancel=$userCancel, '
+            'knownMessage=$knownMessage', () async {
+          await online(() async {
+            var cancelled = false;
+            var staged = false;
+            final error = StateError(
+              knownMessage
+                  ? AppL10n.strings.libraryDomain.exportCancelled
+                  : 'unrelated failure',
+            );
+            final manager = LibraryManager(dataDir: dataDir);
+            addTearDown(manager.dispose);
+            await expectLater(
+              manager.downloadToMirror(
+                // The first export stage runs before the parallel branch's I/O.
+                onStage: (_) {
+                  staged = true;
+                  cancelled = userCancel;
+                  throw error;
+                },
+                onCompanionStage: (_) {},
+                isCancelled: () => cancelled,
+              ),
+              throwsA(
+                userCancel && knownMessage
+                    ? isA<PatchDownloadCancelled>()
+                    : same(error),
+              ),
+            );
+            expect(staged, isTrue);
+          });
+        });
+      }
     });
 
     test('a disk-full write inside the real downloader crosses the boundary '
@@ -1620,223 +1666,6 @@ void main() {
         expect(manager.peekedSemanticIncompatibility?.lineTextVersion, 1);
       });
     });
-
-    for (final scenario in [
-      (null, [SemanticModelGeneration.round2]),
-      (<String>[], <SemanticModelGeneration>[]),
-      (['v0.9.98.3'], [SemanticModelGeneration.qa491]),
-      (['v0.9.98.3-rc1', 'latest'], <SemanticModelGeneration>[]),
-      // Only the newest installer's generation is planned for.
-      (['v0.9.98.2', 'v0.9.98.3'], [SemanticModelGeneration.qa491]),
-      (['v0.9.98.3', 'v0.9.98.2'], [SemanticModelGeneration.qa491]),
-      (['v0.9.98.2', 'latest'], [SemanticModelGeneration.round2]),
-    ]) {
-      test('a drive without machine records plans for its installers '
-          '${scenario.$1}', () async {
-        await online(() async {
-          final seen = <SemanticFleet>[];
-          final versions = scenario.$1;
-          final manager = LibraryManager(
-            dataDir: dataDir,
-            mirroredOtzariaVersions: versions == null
-                ? null
-                : () async => versions,
-            semanticAssetsFactory: (_) => _RecordingSemanticAssets(seen),
-          );
-          addTearDown(manager.dispose);
-
-          await manager.peekPendingSemanticSearch();
-
-          expect([
-            for (final group in seen.single.groups) group.generation,
-          ], scenario.$2);
-        });
-      });
-    }
-
-    test(
-      'a new installer generation is served beside older recorded machines',
-      () async {
-        await online(() async {
-          await File(p.join(dataDir, LibraryStateStore.fileName)).writeAsString(
-            jsonEncode({
-              'semanticMachines': {
-                'offline-pc|user': const SemanticMachineState(
-                  supportsWindows: false,
-                  family: SemanticVectorsFamily.legacy,
-                  generation: SemanticModelGeneration.round2,
-                ).toJson(),
-              },
-            }),
-          );
-          final manager = LibraryManager(
-            dataDir: dataDir,
-            mirroredOtzariaVersions: () async => ['v0.9.98.3'],
-          );
-          addTearDown(manager.dispose);
-
-          final fleet = await manager.semanticFleetForTest();
-
-          expect(
-            {for (final group in fleet.groups) group.generation},
-            {SemanticModelGeneration.round2, SemanticModelGeneration.qa491},
-          );
-          final persisted = await LibraryStateStore(
-            p.join(dataDir, LibraryStateStore.fileName),
-          ).liveSemanticStates();
-          expect(persisted, hasLength(1));
-          expect(persisted.single.generation, SemanticModelGeneration.round2);
-        });
-      },
-    );
-
-    List<String> vectorTags() => [
-      for (final url in github.requests)
-        if (url.path.startsWith('$_libraryReleasesPath/tags/'))
-          url.pathSegments.last,
-    ];
-
-    test('without a recorded machine only the legacy vectors are asked '
-        'for', () async {
-      await online(() async {
-        final manager = LibraryManager(dataDir: dataDir);
-        addTearDown(manager.dispose);
-
-        await manager.downloadToMirror(
-          includeSemanticSearch: true,
-          onCompanionWarning: (_, _) {},
-        );
-
-        expect(vectorTags(), ['vectors-v2-20261011']);
-        expect(github.count(_libraryReleasesPath), 1);
-      });
-    });
-
-    test('the downloading machine\'s own record shapes the download, since it '
-        'may install from the drive too (#361)', () async {
-      await online(() async {
-        await LibraryStateStore(
-          p.join(dataDir, LibraryStateStore.fileName),
-        ).recordOwnSemanticState(
-          const SemanticMachineState(supportsWindows: true, family: null),
-        );
-        final manager = LibraryManager(dataDir: dataDir);
-        addTearDown(manager.dispose);
-
-        await manager.downloadToMirror(
-          includeSemanticSearch: true,
-          onCompanionWarning: (_, _) {},
-        );
-
-        expect(vectorTags(), [
-          'vectors-windows-v2-20261011',
-          'vectors-v2-20261011',
-        ]);
-      });
-    });
-
-    test('another machine of the installers\' generation still replaces the '
-        'fresh-install anchor machine (#361)', () async {
-      const windowsSet = SemanticMachineState(
-        supportsWindows: true,
-        family: SemanticVectorsFamily.windows,
-        libraryVersion: 40,
-        identityDigest: 'identity',
-        generation: SemanticModelGeneration.qa491,
-        setGeneration: SemanticModelGeneration.qa491,
-      );
-      final store = LibraryStateStore(
-        p.join(dataDir, LibraryStateStore.fileName),
-      );
-      await store.recordOwnSemanticState(windowsSet);
-      final file = File(p.join(dataDir, LibraryStateStore.fileName));
-      final json = jsonDecode(await file.readAsString()) as Map;
-      final records = json['semanticMachines'] as Map;
-      records['offline-pc|user'] = {
-        ...windowsSet.toJson(),
-        'seen': (records.values.single as Map)['seen'],
-      };
-      await file.writeAsString(jsonEncode(json));
-      final manager = LibraryManager(
-        dataDir: dataDir,
-        mirroredOtzariaVersions: () async => ['v0.9.98.3'],
-      );
-      addTearDown(manager.dispose);
-
-      final fleet = await manager.semanticFleetForTest();
-
-      expect(fleet.groups, hasLength(1));
-      expect(fleet.groups.single.family, SemanticVectorsFamily.windows);
-      expect(fleet.groups.single.machines, hasLength(2));
-    });
-
-    test('a machine that downloads and installs on a windows set gets its '
-        'windows group, beside the anchor base a fresh install needs '
-        '(#361)', () async {
-      await LibraryStateStore(
-        p.join(dataDir, LibraryStateStore.fileName),
-      ).recordOwnSemanticState(
-        const SemanticMachineState(
-          supportsWindows: true,
-          family: SemanticVectorsFamily.windows,
-          libraryVersion: 40,
-          identityDigest: 'identity',
-          generation: SemanticModelGeneration.qa491,
-          setGeneration: SemanticModelGeneration.qa491,
-        ),
-      );
-      final manager = LibraryManager(
-        dataDir: dataDir,
-        mirroredOtzariaVersions: () async => ['v0.9.98.3'],
-      );
-      addTearDown(manager.dispose);
-
-      final fleet = await manager.semanticFleetForTest();
-
-      expect(
-        [
-          for (final group in fleet.groups)
-            (group.generation, group.family, group.keepsWindowsSets),
-        ],
-        [
-          (SemanticModelGeneration.qa491, SemanticVectorsFamily.legacy, false),
-          (SemanticModelGeneration.qa491, SemanticVectorsFamily.windows, true),
-        ],
-      );
-    });
-
-    test('machines that all support windows vectors cost one more call, and '
-        'only while that family is unpublished', () async {
-      await online(() async {
-        await File(p.join(dataDir, LibraryStateStore.fileName)).writeAsString(
-          jsonEncode({
-            'semanticMachines': {
-              'offline-pc|user': const SemanticMachineState(
-                supportsWindows: true,
-                family: null,
-              ).toJson(),
-            },
-          }),
-        );
-        final manager = LibraryManager(dataDir: dataDir);
-        addTearDown(manager.dispose);
-
-        expect(await manager.peekLatestOnlineVersion(), 2);
-        expect(await manager.peekPendingSemanticSearch(), isFalse);
-        await manager.downloadToMirror(
-          includeSemanticSearch: true,
-          onCompanionWarning: (_, _) {},
-        );
-
-        expect(vectorTags(), [
-          'vectors-windows-v2-20261011',
-          'vectors-v2-20261011',
-          'vectors-windows-v2-20261011',
-          'vectors-v2-20261011',
-        ]);
-        expect(github.count(_libraryReleasesPath), 1);
-      });
-    });
   });
 }
 
@@ -1855,8 +1684,6 @@ class _FailingSemanticAssets extends SemanticSearchAssets {
   Future<void> sync({
     required String mirrorDir,
     required String libraryTag,
-    SemanticFleet fleet = const SemanticFleet(),
-    String? Function(int version)? libraryTagFor,
     void Function(String)? onStage,
     void Function(int, int?)? onBytesProgress,
     bool Function()? isCancelled,
@@ -1865,22 +1692,6 @@ class _FailingSemanticAssets extends SemanticSearchAssets {
       onBytesProgress?.call(done, total);
     }
     throw failure;
-  }
-}
-
-class _RecordingSemanticAssets extends SemanticSearchAssets {
-  _RecordingSemanticAssets(this.fleets);
-
-  final List<SemanticFleet> fleets;
-
-  @override
-  Future<bool> peekPending({
-    required String mirrorDir,
-    required String libraryTag,
-    SemanticFleet fleet = const SemanticFleet(),
-  }) async {
-    fleets.add(fleet);
-    return false;
   }
 }
 
@@ -1897,7 +1708,6 @@ class _UnreadableSemanticAssets extends SemanticSearchAssets {
   Future<bool> peekPending({
     required String mirrorDir,
     required String libraryTag,
-    SemanticFleet fleet = const SemanticFleet(),
   }) async => false;
 }
 
@@ -1911,7 +1721,6 @@ class _RealVectorsAssets extends SemanticSearchAssets {
   }) : super(
          scheduler: scheduler,
          httpClient: client,
-         models: fakeModels,
          freeBytesFor: (_) => null,
        );
 
@@ -1921,8 +1730,6 @@ class _RealVectorsAssets extends SemanticSearchAssets {
   Future<void> sync({
     required String mirrorDir,
     required String libraryTag,
-    SemanticFleet fleet = const SemanticFleet(),
-    String? Function(int version)? libraryTagFor,
     void Function(String)? onStage,
     void Function(int, int?)? onBytesProgress,
     bool Function()? isCancelled,
@@ -1931,8 +1738,6 @@ class _RealVectorsAssets extends SemanticSearchAssets {
     return super.sync(
       mirrorDir: mirrorDir,
       libraryTag: libraryTagOf(2),
-      fleet: fleet,
-      libraryTagFor: libraryTagOf,
       onStage: onStage,
       onBytesProgress: onBytesProgress,
       isCancelled: isCancelled,

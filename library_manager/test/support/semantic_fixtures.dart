@@ -1,8 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:library_manager/src/services/semantic_catalog_store.dart';
+import 'package:library_manager/src/services/semantic_model_catalog.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_search_engine/otzaria_search_engine.dart'
     show SemanticError, SemanticErrorKind, SemanticVectorsInstallInput;
@@ -15,71 +18,142 @@ const identityA =
 const identityB =
     'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 
-/// QA491 windows and anchor identities.
-const identityC =
-    'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc';
-const identityD =
-    'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd';
+/// The one recipe the catalogue parser knows that fits a UInt64 in Dart.
+const fixtureChunkingIdentity = 5649720201833056504;
 
 String libraryTagOf(int version) => 'v$version-20261001000000';
 
 String baseManifestName(int v) =>
     'otzaria-vectors-abcd1234-v$v-base.manifest.json';
 String baseSegmentName(int v) => 'otzaria-vectors-abcd1234-v$v-base.oxv.zst';
-String legacyManifestName(int v) =>
-    'otzaria-vectors-legacy-v$v-base.manifest.json';
-String deltaManifestName(int from, int to) =>
-    'otzaria-vectors-abcd1234-v$from-v$to.manifest.json';
-String deltaSegmentName(int from, int to) =>
-    'otzaria-vectors-abcd1234-v$from-v$to.oxv.zst';
 
-const fakeModelJson = '{"fake":"legacy model identity"}';
-final _fakeModelBytes = <String, List<int>>{
-  'model.json': utf8.encode(fakeModelJson),
-  'LICENSE': utf8.encode('fake license'),
-};
+String _sha(List<int> bytes) => crypto.sha256.convert(bytes).toString();
 
-/// Small stand-ins for the pinned model, so a sync needs no real model.
-final List<SemanticAsset> fakeModels = [
-  for (final MapEntry(:key, :value) in _fakeModelBytes.entries)
-    (name: key, size: value.length, sha256: Sha256Stream.ofBytes(value)),
-];
+/// A small stand-in for a catalogue model: tiny files whose size and SHA-256
+/// are consistent with a `model.json` the real parser accepts.
+class FixtureModel {
+  FixtureModel([this.variant = 'a']);
 
-const fakeQa491ModelJson = '{"fake":"qa491 model identity"}';
-final _fakeQa491Bytes = <String, List<int>>{
-  'model.json': utf8.encode(fakeQa491ModelJson),
-  'LICENSE': utf8.encode('fake qa491 license'),
-};
+  final String variant;
 
-/// A QA491 spec with small stand-ins for its files (pass as `specs:`).
-final SemanticModelSpec fakeQa491Spec = SemanticModelSpec(
-  generation: SemanticModelGeneration.qa491,
-  folder: SemanticModelSpec.qa491.folder,
-  baseUrl: SemanticModelSpec.qa491.baseUrl,
-  familyId: SemanticModelSpec.qa491.familyId,
-  tokenizerChecksum: SemanticModelSpec.qa491.tokenizerChecksum,
-  files: [
-    for (final MapEntry(:key, :value) in _fakeQa491Bytes.entries)
-      (name: key, size: value.length, sha256: Sha256Stream.ofBytes(value)),
-  ],
-  windowsIdentityJson: kQa491WindowsModelIdentityJson,
-);
+  String get id => 'fake-$variant';
+  String get familyId => 'otzaria/Fake-$variant';
+  String get prefix => 'vectors-fake-$variant-windows-';
+  String get baseUrl =>
+      'https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-fake-$variant';
+  String get folder => 'semantic-catalog-$id';
 
-final fakeSpecs = <SemanticModelGeneration, SemanticModelSpec>{
-  SemanticModelGeneration.qa491: fakeQa491Spec,
-};
+  late final List<int> _graph = utf8.encode('fake graph $variant');
+  late final List<int> _tokenizer = utf8.encode(
+    '{"fake":"tokenizer $variant"}',
+  );
+  late final List<int> _license = utf8.encode('fake license $variant');
 
-Future<void> installModels(String dir, {bool qa491 = false}) async {
+  String get tokenizerChecksum => _sha(_tokenizer);
+
+  late final String identityJson = () {
+    final package = [
+      'otzaria-onnx-package-v1\n',
+      'model.onnx\t${_graph.length}\t${_sha(_graph)}\n',
+      'tokenizer.json\t${_tokenizer.length}\t${_sha(_tokenizer)}\n',
+    ].join();
+    return jsonEncode({
+      'family_id': familyId,
+      'tokenizer_checksum': tokenizerChecksum,
+      'embedding_dim': 256,
+      'pooling': 'in-graph',
+      'max_tokens': 512,
+      'query_max_tokens': 128,
+      'embedding_text_version': 3,
+      'normalization_version': 4,
+      'chunking_identity': fixtureChunkingIdentity,
+      'query_packages': [
+        {'checksum': _sha(utf8.encode(package)), 'quantization': 'int8'},
+      ],
+    });
+  }();
+
+  late final Map<String, List<int>> bytes = {
+    'model.onnx': _graph,
+    'tokenizer.json': _tokenizer,
+    'model.json': utf8.encode(identityJson),
+    'LICENSE': _license,
+  };
+
+  Map<String, Object?> _file(String name) => {
+    'name': name,
+    'size': bytes[name]!.length,
+    'sha256': _sha(bytes[name]!),
+  };
+
+  Map<String, Object?> profile() => {
+    'id': id,
+    'label': 'fake $variant',
+    'baseUrl': baseUrl,
+    'vectorReleasePrefix': prefix,
+    'identityJson': identityJson,
+    'graph': _file('model.onnx'),
+    'tokenizer': _file('tokenizer.json'),
+    'identity': _file('model.json'),
+    'license': _file('LICENSE'),
+  };
+
+  String catalogJson({int revision = 1, bool recommend = true}) => jsonEncode({
+    'schemaVersion': 1,
+    'revision': revision,
+    'recommended': recommend ? id : null,
+    'profiles': [profile()],
+  });
+
+  List<SemanticAsset> get files => [
+    for (final name in bytes.keys)
+      (name: name, size: bytes[name]!.length, sha256: _sha(bytes[name]!)),
+  ];
+}
+
+final fixtureModel = FixtureModel();
+
+/// Puts a catalogue in the mirror, as an earlier download would have.
+Future<void> storeCatalog(
+  String mirrorDir, {
+  FixtureModel? model,
+  int revision = 1,
+  bool recommend = true,
+}) async {
+  await Directory(mirrorDir).create(recursive: true);
+  await File(p.join(mirrorDir, SemanticCatalogStore.fileName)).writeAsString(
+    (model ?? fixtureModel).catalogJson(
+      revision: revision,
+      recommend: recommend,
+    ),
+  );
+}
+
+/// The model files as Otzaria holds them, beside the library DB.
+Future<void> installModels(String dbDir, {FixtureModel? model}) async {
+  final m = model ?? fixtureModel;
+  await SemanticCatalogStore(
+    dbDir,
+  ).commit(SemanticModelCatalog.parse(m.catalogJson()));
+  final dir = p.join(dbDir, m.folder);
   await Directory(dir).create(recursive: true);
   await File(p.join(dir, '.otzaria-semantic')).writeAsString('');
-  for (final MapEntry(:key, :value)
-      in (qa491 ? _fakeQa491Bytes : _fakeModelBytes).entries) {
+  for (final MapEntry(:key, :value) in m.bytes.entries) {
     await File(p.join(dir, key)).writeAsBytes(value);
   }
 }
 
-/// SeforimLibrary's vector releases, served from memory.
+/// The catalogue host and SeforimLibrary's vector releases, from memory.
 class FakeVectorsGithub {
+  FakeVectorsGithub({FixtureModel? model}) : model = model ?? fixtureModel {
+    catalogBody = this.model.catalogJson();
+  }
+
+  FixtureModel model;
+  String? catalogBody;
+  int catalogStatus = 200;
+  bool catalogOffline = false;
+  int catalogRequests = 0;
   final _releases = <String, Map<String, Object?>>{};
   final _files = <String, List<int>>{};
   final apiTags = <String>[];
@@ -88,14 +162,8 @@ class FakeVectorsGithub {
   final garbledTags = <String>{};
   final truncated = <String>{};
 
-  void addAsset(String releaseTag, String name) {
-    final release = _releases[releaseTag]!;
-    (release['assets']! as List).add({
-      'name': name,
-      'size': 1,
-      'browser_download_url': '$_download/$releaseTag/$name',
-    });
-  }
+  /// Model files served with the right size but other bytes.
+  final corruptedModelFiles = <String>{};
 
   static const _download =
       'https://github.com/Otzaria/SeforimLibrary/releases/download';
@@ -131,14 +199,11 @@ class FakeVectorsGithub {
     };
   }
 
-  static Map<String, Object?> manifestOf({
-    required String kind,
-    required int from,
+  Map<String, Object?> manifestOf({
     required int to,
     required String file,
     required List<int> segment,
     String identity = identityA,
-    int chunking = kWindowsChunkingIdentity,
     int lineTextVersion = 4,
     int keyVersion = 1,
     bool emptyText = false,
@@ -146,21 +211,21 @@ class FakeVectorsGithub {
   }) => {
     'format': 'otzaria-vectors-release',
     'formatVersion': 1,
-    'kind': kind,
+    'kind': 'base',
     'identity': {
       'text': emptyText
           ? <String, Object?>{}
           : {'line_text_version': lineTextVersion, 'key_version': keyVersion},
       'model': {
-        'family_id': familyId ?? SemanticModelSpec.round2.familyId,
-        'tokenizer_checksum': SemanticSearchAssets.modelFiles[1].sha256,
-        'chunking_identity': chunking,
+        'family_id': familyId ?? model.familyId,
+        'tokenizer_checksum': model.tokenizerChecksum,
+        'chunking_identity': fixtureChunkingIdentity,
       },
       'store': {'store_format_version': 3, 'vector_precision': 'rot192-i8i4'},
     },
     'identityDigest': identity,
     'codecParamsSha256': '0' * 64,
-    'fromLibraryVersion': from,
+    'fromLibraryVersion': 0,
     'toLibraryVersion': to,
     'libraryReleaseTag': libraryTagOf(to),
     'segment': {
@@ -180,148 +245,46 @@ class FakeVectorsGithub {
   static List<int> _bytes(int size, int seed) =>
       List<int>.generate(size, (i) => (i * 31 + seed) % 251);
 
-  void windowsBase(
+  /// The catalogue profile's vectors base of library version [v].
+  void base(
     int v, {
-    int segmentSize = 1000,
+    int segmentSize = 500,
     String identity = identityA,
-    int chunking = kWindowsChunkingIdentity,
     int lineTextVersion = 4,
     int keyVersion = 1,
     bool emptyText = false,
+    String? familyId,
+    String? prefix,
   }) {
     final segment = _bytes(segmentSize, v);
     _release(
-      'vectors-windows-${libraryTagOf(v)}',
+      '${prefix ?? model.prefix}${libraryTagOf(v)}',
       manifestName: baseManifestName(v),
       manifest: manifestOf(
-        kind: 'base',
-        from: 0,
         to: v,
         file: baseSegmentName(v),
         segment: segment,
         identity: identity,
-        chunking: chunking,
         lineTextVersion: lineTextVersion,
         keyVersion: keyVersion,
         emptyText: emptyText,
+        familyId: familyId,
       ),
       segmentName: baseSegmentName(v),
       segment: segment,
     );
   }
 
-  void legacyBase(
-    int v, {
-    int lineTextVersion = 4,
-    int keyVersion = 1,
-    bool emptyText = false,
-    String identity = '',
-  }) {
-    final segment = _bytes(500, v + 7);
-    _release(
-      'vectors-${libraryTagOf(v)}',
-      manifestName: legacyManifestName(v),
-      manifest: manifestOf(
-        kind: 'base',
-        from: 0,
-        to: v,
-        file: 'legacy-v$v.oxv.zst',
-        segment: segment,
-        identity: identity,
-        chunking: 2685558872390372738,
-        lineTextVersion: lineTextVersion,
-        keyVersion: keyVersion,
-        emptyText: emptyText,
-      ),
-      segmentName: 'legacy-v$v.oxv.zst',
-      segment: segment,
-    );
-  }
-
-  /// QA491 base of [v]: windows form (`vectors-qa491-windows-`) or anchor.
-  void qa491Base(
-    int v, {
-    bool windows = false,
-    String? identity,
-    int segmentSize = 800,
-    int lineTextVersion = 4,
-    int keyVersion = 1,
-  }) {
-    final segment = _bytes(segmentSize, v + (windows ? 13 : 17));
-    final digest = identity ?? (windows ? identityC : identityD);
-    final manifestName =
-        'otzaria-vectors-qa491${windows ? 'w' : 'a'}-v$v-base.manifest.json';
-    final segmentName =
-        'otzaria-vectors-qa491${windows ? 'w' : 'a'}-v$v-base.oxv.zst';
-    _release(
-      'vectors-qa491-${windows ? 'windows-' : ''}${libraryTagOf(v)}',
-      manifestName: manifestName,
-      manifest: manifestOf(
-        kind: 'base',
-        from: 0,
-        to: v,
-        file: segmentName,
-        segment: segment,
-        identity: digest,
-        chunking: windows ? kWindowsChunkingIdentity : 2685558872390372738,
-        lineTextVersion: lineTextVersion,
-        keyVersion: keyVersion,
-        familyId: SemanticModelSpec.qa491.familyId,
-      ),
-      segmentName: segmentName,
-      segment: segment,
-    );
-  }
-
-  /// QA491 windows delta of [from]..[to].
-  void qa491Delta(int from, int to, {String? identity, int segmentSize = 40}) {
-    final segment = _bytes(segmentSize, from * 100 + to + 5);
-    _release(
-      'vectors-qa491-windows-delta-${libraryTagOf(to)}',
-      manifestName: 'otzaria-vectors-qa491w-v$from-v$to.manifest.json',
-      manifest: manifestOf(
-        kind: 'delta',
-        from: from,
-        to: to,
-        file: 'otzaria-vectors-qa491w-v$from-v$to.oxv.zst',
-        segment: segment,
-        identity: identity ?? identityC,
-        familyId: SemanticModelSpec.qa491.familyId,
-      ),
-      segmentName: 'otzaria-vectors-qa491w-v$from-v$to.oxv.zst',
-      segment: segment,
-    );
-  }
-
-  /// [manifestFrom] lets the manifest disagree with the asset name.
-  void delta(
-    int from,
-    int to, {
-    int segmentSize = 50,
-    String identity = identityA,
-    int? manifestFrom,
-    int lineTextVersion = 4,
-  }) {
-    final segment = _bytes(segmentSize, from * 100 + to);
-    _release(
-      'vectors-windows-delta-${libraryTagOf(to)}',
-      manifestName: deltaManifestName(from, to),
-      manifest: manifestOf(
-        kind: 'delta',
-        from: manifestFrom ?? from,
-        to: to,
-        file: deltaSegmentName(from, to),
-        segment: segment,
-        identity: identity,
-        lineTextVersion: lineTextVersion,
-      ),
-      segmentName: deltaSegmentName(from, to),
-      segment: segment,
-    );
-  }
-
   late final MockClient client = MockClient((request) async {
     final url = request.url;
+    if (url.host == 'raw.githubusercontent.com') {
+      catalogRequests++;
+      if (catalogOffline) throw http.ClientException('offline');
+      final body = catalogBody;
+      return body == null
+          ? http.Response('', 404)
+          : http.Response(body, catalogStatus);
+    }
     if (url.host == 'api.github.com') {
       final tag = url.pathSegments.last;
       apiTags.add(tag);
@@ -334,15 +297,15 @@ class FakeVectorsGithub {
     }
     final name = url.pathSegments.last;
     downloads.add(name);
-    final qa491Model = url.toString().startsWith(
-      SemanticModelSpec.qa491.baseUrl,
-    );
-    if (qa491Model ||
-        url.toString().startsWith(SemanticSearchAssets.modelBaseUrl)) {
-      final bytes = (qa491Model ? _fakeQa491Bytes : _fakeModelBytes)[name];
-      return bytes == null
-          ? http.Response('', 404)
-          : http.Response.bytes(bytes, 200);
+    if (url.toString().startsWith('${model.baseUrl}/')) {
+      final bytes = model.bytes[name];
+      if (bytes == null) return http.Response('', 404);
+      return http.Response.bytes(
+        corruptedModelFiles.contains(name)
+            ? [for (final b in bytes) b ^ 0x55]
+            : bytes,
+        200,
+      );
     }
     final key = url.pathSegments.skip(4).join('/');
     final bytes = _files[key];
@@ -375,10 +338,9 @@ Future<void> writeInstalledSet(
       'generation': version,
       'identity': {
         'model': {
-          if (!omitFamily)
-            'family_id': familyId ?? SemanticModelSpec.round2.familyId,
+          if (!omitFamily) 'family_id': familyId ?? fixtureModel.familyId,
           'chunking_identity': windows
-              ? kWindowsChunkingIdentity
+              ? fixtureChunkingIdentity
               : 2685558872390372738,
         },
       },
@@ -434,24 +396,6 @@ class FakeVectorsEngine implements SemanticVectorsEngine {
   final void Function(SemanticVectorsInstallInput input)? onInstall;
   final installs = <SemanticVectorsInstallInput>[];
   bool disposed = false;
-  final compactions = <String>[];
-  int? compactedVersion;
-  Object? compactionError;
-
-  @override
-  Future<void> compact(
-    String vectorsDir, {
-    bool Function()? isCancelled,
-  }) async {
-    if (isCancelled?.call() ?? false) {
-      throw StateError('compaction called after cancellation');
-    }
-    compactions.add(vectorsDir);
-    compactedVersion = version;
-    final failure = compactionError;
-    if (failure != null) throw failure;
-  }
-
   @override
   Future<SemanticEngineInfo> info(String vectorsDir) async {
     final failure = infoError;
@@ -494,8 +438,7 @@ class FakeVectorsEngine implements SemanticVectorsEngine {
   void dispose() => disposed = true;
 }
 
-/// Applies [edit] to every record of `semantic.json` that describes a plan:
-/// the top level, `windows` and each entry of `plans`.
+/// Edits the published plan and its compatibility index together.
 Future<void> editMirrorMeta(
   String mirrorDir,
   void Function(Map<String, dynamic> record) edit,
@@ -511,4 +454,19 @@ Future<void> editMirrorMeta(
     edit(record);
   }
   await file.writeAsString(jsonEncode(meta));
+  final cacheFile = File(SemanticCatalogStore(mirrorDir).path);
+  final cache =
+      jsonDecode(await cacheFile.readAsString()) as Map<String, dynamic>;
+  cache['mirrorManifest'] = meta;
+  await cacheFile.writeAsString(jsonEncode(cache));
 }
+
+/// A client for tests that script GitHub's API: the catalogue host is
+/// unreachable, so the catalogue stored in the mirror is the one that counts.
+MockClient apiOnlyClient(
+  Future<http.Response> Function(http.Request request) handler,
+) => MockClient(
+  (request) => request.url.host == 'raw.githubusercontent.com'
+      ? Future.value(http.Response('', 503))
+      : handler(request),
+);
