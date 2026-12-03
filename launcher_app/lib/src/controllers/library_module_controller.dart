@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 
 import 'package:flutter/foundation.dart';
 import 'package:library_manager/library_manager.dart';
@@ -1427,7 +1428,7 @@ class LibraryModuleController extends ChangeNotifier
               companionFailures.containsKey(
                   AppL10n.strings.libraryDomain.companionSemanticName))) {
         errorMessage = applyNote =
-            _companionFailureNote(companionFailures.keys, semanticUnconfirmed);
+            _companionFailureNote(companionFailures, semanticUnconfirmed);
         needsElevation = companionFailures.values.any(Elevation.isAccessDenied);
         if (companionFailures
             .containsKey(AppL10n.strings.libraryDomain.companionSemanticName)) {
@@ -1474,20 +1475,34 @@ class LibraryModuleController extends ChangeNotifier
       };
 
   String _companionFailureNote(
-    Iterable<String> names,
+    Map<String, Object> failures,
     SmartSearchStatus? unconfirmed,
   ) {
     final t = AppL10n.strings.libraryDomain;
     final semantic = t.companionSemanticName;
-    final others = names.where((name) => name != semantic);
+    final others = failures.keys.where((name) => name != semantic);
     final unconfirmedNote =
         unconfirmed == null ? null : smartSearchNote(unconfirmed);
+    // בלי הסיבה עצמה המשתמש רואה רק "נכשלה", ואין לו מה לתקן או לדווח.
+    final reasons = [
+      for (final MapEntry(:key, :value) in failures.entries)
+        if (key != semantic || unconfirmedNote == null)
+          '$key: ${_failureReason(value)}',
+    ];
     return [
       if (others.isNotEmpty) t.companionsInstallFailed(others.join(', ')),
-      if (names.contains(semantic))
+      if (failures.containsKey(semantic))
         unconfirmedNote ?? t.companionsInstallFailed(semantic),
+      ...reasons,
     ].join('\n');
   }
+
+  static String _failureReason(Object error) => switch (error) {
+        StateError(:final message) => message,
+        FileSystemException(:final message, :final path, osError: null) =>
+          path == null || message.contains(path) ? message : '$message ($path)',
+        _ => '$error',
+      };
 
   /// שלב שיכול להימשך דקות בלי לדווח בייטים ובלי אחוזים. אימות ה-hash
   /// שבמסלול הדלתא **אינו** כזה — הוא מדווח `verifyProgress`.

@@ -799,6 +799,21 @@ void main() {
         expect(controller.lastApplyCompleted, isTrue);
       });
 
+      test('כשל בכתיבת ההגדרות: הסיבה מוצגת, לא רק "נכשלה"', () async {
+        await check(_status(SmartSearchState.readyOnDrive), consent: true);
+        final t = AppL10n.strings.libraryDomain;
+        manager.warning = StateError(t.semanticSettingsWriteFailed);
+        await controller.update();
+        expect(controller.status, LibraryModuleStatus.error);
+        expect(controller.errorMessage,
+            contains(t.companionsInstallFailed(t.companionSemanticName)));
+        expect(
+            controller.errorMessage,
+            contains(
+                '${t.companionSemanticName}: ${t.semanticSettingsWriteFailed}'));
+        expect(controller.errorMessage, isNot(contains('Bad state')));
+      });
+
       test('הצלחה מלאה: בלי הערה', () async {
         await check(_status(SmartSearchState.readyOnDrive), consent: true);
         manager.afterApply = _status(SmartSearchState.installedVerified);

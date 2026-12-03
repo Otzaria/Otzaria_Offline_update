@@ -2891,7 +2891,7 @@ class SemanticSearchAssets {
       }
       if (!owned && !await directory.list().isEmpty) {
         throw FileSystemException(
-          AppL10n.strings.libraryDomain.companionsInstallFailed(_name),
+          AppL10n.strings.libraryDomain.semanticFolderNotOwned(path),
           path,
         );
       }

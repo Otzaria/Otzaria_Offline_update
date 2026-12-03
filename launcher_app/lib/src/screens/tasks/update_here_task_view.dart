@@ -366,6 +366,7 @@ class UpdateHereTaskView extends StatelessWidget {
     final outcomes = task.outcomes;
     final appDone = outcomes[GuidanceItem.app] == StageOutcome.done;
     final libraryDone = outcomes[GuidanceItem.library] == StageOutcome.done;
+    final libraryNote = splitNoteAtRawError(task.libraryNote);
     final stoppedWaiting =
         outcomes[GuidanceItem.app] == StageOutcome.stoppedWaiting;
     final rows = task.plugins;
@@ -413,7 +414,7 @@ class UpdateHereTaskView extends StatelessWidget {
               )
             : (
                 _libraryDetail(context) ?? t.componentLibrary,
-                task.libraryNote,
+                libraryNote.body,
                 task.libraryNote == null
                     ? doneMark()
                     : quietMark(FluentIcons.warning_24_regular),
@@ -478,6 +479,9 @@ class UpdateHereTaskView extends StatelessWidget {
       extra: [
         SizedBox(height: narrow ? 12 : 20),
         RowsCard(children: [for (final s in task.stages) row(s)]),
+        if (libraryNote.details case final details?
+            when outcomes[GuidanceItem.library] != StageOutcome.skipped)
+          TechDetails(text: details),
         if (actions.onReindex != null && !task.firstInstall && libraryDone)
           TaskGuide(
             children: [
@@ -784,6 +788,20 @@ class UpdateHereTaskView extends StatelessWidget {
 final RegExp _rawError = RegExp(
   r'(Exception|Error)\b|errno|OS Error|Bad state|^\s*#\d',
 );
+
+/// הערה על שלב שהצליח: כל שורה מקומית נשארת גלויה, ורק שורות של טקסט חריג
+/// גולמי עוברות ל"פרטים טכניים".
+({String? body, String? details}) splitNoteAtRawError(String? note) {
+  final lines = note?.trim().split('\n') ?? const <String>[];
+  final raw = lines.where(_rawError.hasMatch).toList();
+  if (raw.isEmpty || raw.length == lines.length) {
+    return (body: note, details: null);
+  }
+  return (
+    body: lines.where((line) => !_rawError.hasMatch(line)).join('\n'),
+    details: raw.join('\n'),
+  );
+}
 
 /// מחלק הודעת כשל: שורה ראשונה מקומית לגוף, והשאר (או הכול, כשהשורה היא
 /// טקסט חריג שלא עבר לוקליזציה) ל"פרטים טכניים".
