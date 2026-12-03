@@ -1451,6 +1451,45 @@ void main() {
           expect(thrown, isA<PatchDownloadCancelled>(), reason: '$thrown');
         });
       });
+
+      for (final (userCancel, knownMessage) in [
+        (true, true),
+        (false, true),
+        (true, false),
+      ]) {
+        test('export StateError normalization: userCancel=$userCancel, '
+            'knownMessage=$knownMessage', () async {
+          await online(() async {
+            var cancelled = false;
+            var staged = false;
+            final error = StateError(
+              knownMessage
+                  ? AppL10n.strings.libraryDomain.exportCancelled
+                  : 'unrelated failure',
+            );
+            final manager = LibraryManager(dataDir: dataDir);
+            addTearDown(manager.dispose);
+            await expectLater(
+              manager.downloadToMirror(
+                // The first export stage runs before the parallel branch's I/O.
+                onStage: (_) {
+                  staged = true;
+                  cancelled = userCancel;
+                  throw error;
+                },
+                onCompanionStage: (_) {},
+                isCancelled: () => cancelled,
+              ),
+              throwsA(
+                userCancel && knownMessage
+                    ? isA<PatchDownloadCancelled>()
+                    : same(error),
+              ),
+            );
+            expect(staged, isTrue);
+          });
+        });
+      }
     });
 
     test('a disk-full write inside the real downloader crosses the boundary '

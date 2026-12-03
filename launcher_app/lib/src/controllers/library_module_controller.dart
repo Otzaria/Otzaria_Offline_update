@@ -1261,7 +1261,13 @@ class LibraryModuleController extends ChangeNotifier
 
   Future<String?> _otzariaFirstVersion(LibraryUpdateCheckResult check) async {
     final version = await _mirroredOtzariaUpdate?.call();
-    if (version == null || !check.needsNewerOtzaria) return null;
+    if (version == null) return null;
+    final reason = check.semanticIncompatibility?.reason;
+    if (reason == SemanticIncompatibilityReason.updateOtzaria ||
+        reason == SemanticIncompatibilityReason.otzariaUnproven) {
+      return version;
+    }
+    if (!check.needsNewerOtzaria) return null;
     final readable = OtzariaCapabilities.readableDbSchemaForAppVersion(version);
     final current = check.readableDbSchemaVersion;
     if (readable == null || current == null || readable <= current) {

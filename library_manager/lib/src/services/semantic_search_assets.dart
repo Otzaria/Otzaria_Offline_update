@@ -13,6 +13,7 @@ import 'atomic_file.dart' show writeStringAtomically;
 import 'download_connections.dart';
 import 'github_fetch.dart';
 import 'install_timing.dart';
+import 'semantic_catalog_handoff.dart';
 import 'semantic_catalog_store.dart';
 import 'semantic_model_catalog.dart';
 import 'semantic_status.dart';
@@ -263,6 +264,7 @@ class _Meta {
     required this.libraryVersion,
     required this.base,
     required this.identityDigest,
+    this.vectorsFolder = 'vectors',
   });
 
   /// The catalogue's vectors prefix this base was published under.
@@ -271,6 +273,7 @@ class _Meta {
   final int libraryVersion;
   final SemanticAsset base;
   final String identityDigest;
+  final String vectorsFolder;
 
   String get releaseTag => '$releasePrefix$libraryTag';
 
@@ -283,6 +286,7 @@ class _Meta {
     'libraryTag': libraryTag,
     'libraryVersion': libraryVersion,
     'identityDigest': identityDigest,
+    'vectorsFolder': vectorsFolder,
     'base': {'name': base.name, 'size': base.size, 'sha256': base.sha256},
   };
 }
@@ -635,10 +639,15 @@ class SemanticSearchAssets {
     return SemanticModelSpec.fromProfile(profile);
   }
 
-  Future<void> _commitCatalog(String mirrorDir) async {
-    final candidate = _candidate;
+  Future<void> _commitCatalog(String mirrorDir, {_Meta? meta}) async {
+    if (_mirrorReadOnly) return;
+    final candidate =
+        _candidate ?? (meta == null ? null : _catalogStore(mirrorDir).load());
     if (candidate == null) return;
-    await _catalogStore(mirrorDir).commit(candidate);
+    await _catalogStore(mirrorDir).commit(
+      candidate,
+      mirrorManifest: meta == null ? null : _mirrorJson(meta),
+    );
     _candidate = null;
   }
 
@@ -864,12 +873,29 @@ class SemanticSearchAssets {
       rethrow;
     }
     _cancel(isCancelled);
+    final previous = await _readDrive(mirrorDir);
+    final old = previous.meta;
+    final sameAssets =
+        old != null &&
+        old.libraryTag == libraryTag &&
+        old.releasePrefix == spec.releasePrefix &&
+        old.identityDigest == remote.identityDigest &&
+        old.base.sha256 == remote.manifestSha256;
+    final isolated =
+        previous.fileExists &&
+        !sameAssets &&
+        (old == null || old.libraryTag == libraryTag);
     final meta = _Meta(
       releasePrefix: spec.releasePrefix,
       libraryTag: libraryTag,
       libraryVersion: version,
       base: remote.manifest,
       identityDigest: remote.identityDigest,
+      vectorsFolder: sameAssets
+          ? old.vectorsFolder
+          : isolated
+          ? 'vectors-${Sha256Stream.ofBytes(utf8.encode('${spec.folder}|${remote.manifestSha256}'))}'
+          : 'vectors',
     );
     final generation = p.join(mirrorDir, libraryTag);
     final reused = <String, ({String source, int size})>{};
@@ -909,7 +935,7 @@ class SemanticSearchAssets {
         (
           file: file,
           url: remote.urls[file.name]!,
-          dest: p.join(generation, 'vectors', file.name),
+          dest: p.join(generation, meta.vectorsFolder, file.name),
         ),
     ]..sort((a, b) => b.file.size.compareTo(a.file.size));
     final slots = <ByteProgressSlot>[];
@@ -947,7 +973,9 @@ class SemanticSearchAssets {
       progress.announce();
       _cancel(isCancelled);
       await Directory(p.join(generation, spec.folder)).create(recursive: true);
-      await Directory(p.join(generation, 'vectors')).create(recursive: true);
+      await Directory(
+        p.join(generation, meta.vectorsFolder),
+      ).create(recursive: true);
       for (final entry in reused.entries) {
         final target = entry.key;
         if (p.equals(entry.value.source, target)) continue;
@@ -1027,19 +1055,41 @@ class SemanticSearchAssets {
       ]);
       _cancel(isCancelled);
       await File(
-        p.join(generation, 'vectors', remote.manifestName),
+        p.join(generation, meta.vectorsFolder, remote.manifestName),
       ).writeAsBytes(remote.manifestBytes, flush: true);
       _cancel(isCancelled);
-      await writeStringAtomically(
-        p.join(mirrorDir, manifestFileName),
-        jsonEncode(_mirrorJson(meta)),
-      );
-      await _commitCatalog(mirrorDir);
+      await _commitCatalog(mirrorDir, meta: meta);
+      // The cache publishes catalogue and plan together; this is a legacy index.
+      try {
+        await writeStringAtomically(
+          p.join(mirrorDir, manifestFileName),
+          jsonEncode(_mirrorJson(meta)),
+        );
+      } on FileSystemException {
+        // Current readers use the committed plan even if the index is locked.
+      }
       await pruneOldGenerations(mirrorDir, libraryTag);
-      await _pruneUnplanned(p.join(generation, 'vectors'), {
+      await _pruneUnplanned(p.join(generation, meta.vectorsFolder), {
         remote.manifestName,
         for (final file in remote.files) file.name,
       });
+      final modelFolders = SemanticCatalogStore(mirrorDir).modelFolders;
+      await for (final entry in Directory(
+        generation,
+      ).list(followLinks: false)) {
+        final name = p.basename(entry.path);
+        final oldVectors =
+            name != meta.vectorsFolder &&
+            RegExp(r'^vectors(-[0-9a-f]{64})?$').hasMatch(name);
+        final oldModel = name != spec.folder && modelFolders.contains(name);
+        if (entry is Directory && (oldVectors || oldModel)) {
+          try {
+            await _pruneGeneration(entry);
+          } on FileSystemException {
+            continue;
+          }
+        }
+      }
     } on FileSystemException catch (error, stack) {
       throwStorageAware(error, stack, mirrorDir);
     } finally {
@@ -1229,10 +1279,11 @@ class SemanticSearchAssets {
   /// [complete] false is a document this tool could not read, not "no file".
   Future<({_Meta? meta, bool fileExists, bool complete, bool foreign})>
   _readDrive(String mirrorDir, {bool requireRead = false}) async {
+    final published = SemanticCatalogStore(mirrorDir).mirrorManifest;
     final file = File(p.join(mirrorDir, manifestFileName));
     bool exists;
     try {
-      exists = await file.exists();
+      exists = published != null || await file.exists();
     } on FileSystemException {
       if (requireRead) rethrow;
       exists = true;
@@ -1247,7 +1298,7 @@ class SemanticSearchAssets {
       foreign: false,
     );
     try {
-      final value = jsonDecode(await file.readAsString());
+      final value = published ?? jsonDecode(await file.readAsString());
       if (value is! Map<String, dynamic> ||
           value['libraryVersion'] is! int ||
           _tagVersion(value['libraryTag']) != value['libraryVersion']) {
@@ -1282,6 +1333,7 @@ class SemanticSearchAssets {
     final prefix = value['releasePrefix'];
     final digest = value['identityDigest'];
     final rawBase = value['base'];
+    final vectorsFolder = value['vectorsFolder'] ?? 'vectors';
     final base = rawBase is Map
         ? _assetOf(rawBase['name'], rawBase['size'], rawBase['sha256'])
         : null;
@@ -1292,7 +1344,9 @@ class SemanticSearchAssets {
         !RegExp(r'^vectors-[a-z0-9][a-z0-9-]*-$').hasMatch(prefix) ||
         digest is! String ||
         !_sha(digest) ||
-        base == null) {
+        base == null ||
+        vectorsFolder is! String ||
+        !RegExp(r'^vectors(-[0-9a-f]{64})?$').hasMatch(vectorsFolder)) {
       return null;
     }
     return _Meta(
@@ -1301,6 +1355,7 @@ class SemanticSearchAssets {
       libraryVersion: value['libraryVersion'] as int,
       base: base,
       identityDigest: digest,
+      vectorsFolder: vectorsFolder,
     );
   }
 
@@ -1343,7 +1398,7 @@ class SemanticSearchAssets {
       for (final file in spec.files) {
         await _requireSize(p.join(dir, spec.folder, file.name), file);
       }
-      final path = p.join(dir, 'vectors', meta.base.name);
+      final path = p.join(dir, meta.vectorsFolder, meta.base.name);
       await _verify(path, meta.base);
       final text = await File(path).readAsString();
       final ({
@@ -1367,7 +1422,7 @@ class SemanticSearchAssets {
       }
       if (parsed.identityDigest != meta.identityDigest) return null;
       for (final file in parsed.files) {
-        await _requireSize(p.join(dir, 'vectors', file.name), file);
+        await _requireSize(p.join(dir, meta.vectorsFolder, file.name), file);
       }
       return (
         meta: meta,
@@ -1537,7 +1592,7 @@ class SemanticSearchAssets {
             (live.libraryVersion == meta.libraryVersion &&
                 live.libraryReleaseTag == meta.libraryTag));
     (vectorsCurrent ? present : missing).add(SmartSearchPart.vectors);
-    var modelOk = true;
+    var modelOk = SemanticCatalogHandoff(dbPath).isReady(catalog!);
     for (final file in spec.files) {
       if (!await _matches(p.join(modelDir, file.name), file)) {
         modelOk = false;
@@ -2142,7 +2197,7 @@ class SemanticSearchAssets {
           ),
         );
       }
-      final vectorsSourceDir = p.join(generationDir, 'vectors');
+      final vectorsSourceDir = p.join(generationDir, meta.vectorsFolder);
       await _verify(
         p.join(vectorsSourceDir, unit.manifest.name),
         unit.manifest,
@@ -2213,6 +2268,8 @@ class SemanticSearchAssets {
       ).readAsString();
       await beforeActivate?.call();
       _cancel(isCancelled);
+      final catalog = SemanticCatalogStore(mirrorDir).load()!;
+      await SemanticCatalogHandoff(dbPath).prepare(catalog);
       _ensureSpace(vectorsDir, unit.segmentSize);
       // Before the engine call: a crash after it must not leave an unmarked
       // windows set, which Otzaria would treat as the old family.

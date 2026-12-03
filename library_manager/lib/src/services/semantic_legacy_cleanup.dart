@@ -123,7 +123,16 @@ class _Cleaner {
         _say('kept $path: holds a link or a recent download file');
         return false;
       }
-      await entity.delete(recursive: recursive);
+      if (recursive && entity is Directory) {
+        await for (final child in entity.list(followLinks: false)) {
+          if (p.extension(child.path).toLowerCase() == '.lock') continue;
+          await _remove(root, child, recursive: child is Directory);
+        }
+        if (_stop() || !await entity.list(followLinks: false).isEmpty) {
+          return false;
+        }
+      }
+      await entity.delete();
       deleted++;
       _say('deleted $path');
       return true;

@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:collection/collection.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
@@ -33,6 +35,13 @@ class SemanticCatalogFetch {
   final SemanticModelCatalog? candidate;
 }
 
+typedef _CatalogCache = ({
+  SemanticModelCatalog catalog,
+  Map<String, Map<String, dynamic>> history,
+  int migrationRevision,
+  Map<String, dynamic>? mirrorManifest,
+});
+
 /// The catalogue as the drive holds it. A refresh replaces the stored file only
 /// with a valid catalogue of a higher revision; every other outcome keeps it.
 class SemanticCatalogStore {
@@ -45,6 +54,9 @@ class SemanticCatalogStore {
        url = url ?? Uri.parse(kSemanticCatalogUrl);
 
   static const fileName = 'semantic-model-catalog.json';
+  static const _cacheMaxBytes = 1048576;
+  static const _equality = DeepCollectionEquality();
+  static final _writers = <String, Future<void>>{};
 
   final String directory;
   final Uri url;
@@ -57,13 +69,94 @@ class SemanticCatalogStore {
   bool get exists => File(path).existsSync();
 
   /// `null` when there is no stored catalogue or it no longer parses.
-  SemanticModelCatalog? load() {
+  SemanticModelCatalog? load() => _loadCache()?.catalog;
+
+  Map<String, dynamic>? get mirrorManifest => _loadCache()?.mirrorManifest;
+
+  Set<String> get modelFolders => {
+    for (final id in _loadCache()?.history.keys ?? const <String>[])
+      'semantic-catalog-$id',
+  };
+
+  _CatalogCache? _loadCache() {
     try {
-      return SemanticModelCatalog.parse(File(path).readAsStringSync());
+      final file = File(path);
+      if (file.lengthSync() > _cacheMaxBytes) return null;
+      final raw = file.readAsStringSync();
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (!decoded.containsKey('catalogue')) {
+        final catalog = SemanticModelCatalog.parse(raw);
+        return (
+          catalog: catalog,
+          history: _mergeHistory(catalog, {}),
+          migrationRevision: 0,
+          mirrorManifest: null,
+        );
+      }
+      final history = <String, Map<String, dynamic>>{};
+      final entries = decoded['history'];
+      final migration = decoded['migrationRevision'];
+      if (decoded['catalogue'] is! String ||
+          entries is! List ||
+          entries.length > 64 ||
+          migration is! int ||
+          (decoded.containsKey('mirrorManifest') &&
+              decoded['mirrorManifest'] is! Map<String, dynamic>)) {
+        return null;
+      }
+      for (final entry in entries) {
+        if (entry is! Map<String, dynamic>) return null;
+        final profile = SemanticCatalogProfile.parse(entry);
+        if (history.containsKey(profile.id)) return null;
+        history[profile.id] = entry;
+      }
+      final catalog = SemanticModelCatalog.parse(
+        decoded['catalogue'] as String,
+      );
+      return (
+        catalog: catalog,
+        history: _mergeHistory(catalog, history),
+        migrationRevision: migration,
+        mirrorManifest: decoded['mirrorManifest'] is Map<String, dynamic>
+            ? decoded['mirrorManifest'] as Map<String, dynamic>
+            : null,
+      );
     } on Object {
       return null;
     }
   }
+
+  static Map<String, Map<String, dynamic>> _mergeHistory(
+    SemanticModelCatalog catalog,
+    Map<String, Map<String, dynamic>> previous,
+  ) {
+    final history = Map<String, Map<String, dynamic>>.of(previous);
+    for (final raw
+        in (jsonDecode(catalog.rawJson) as Map)['profiles'] as List) {
+      final entry = raw as Map<String, dynamic>;
+      final id = entry['id'] as String;
+      if (history[id] != null && !_equality.equals(history[id], entry)) {
+        throw const FormatException('A catalogue profile ID is immutable');
+      }
+      history[id] = entry;
+    }
+    if (history.length > 64) {
+      throw const FormatException('Catalogue history capacity exceeded');
+    }
+    final families = <String>{};
+    for (final raw in history.values) {
+      if (!families.add(SemanticCatalogProfile.parse(raw).familyId)) {
+        throw const FormatException(
+          'A model family needs one immutable profile',
+        );
+      }
+    }
+    return history;
+  }
+
+  static bool _sameCatalog(SemanticModelCatalog a, SemanticModelCatalog b) =>
+      _equality.equals(jsonDecode(a.rawJson), jsonDecode(b.rawJson));
 
   /// Asks the server and judges the answer against the stored catalogue,
   /// writing nothing.
@@ -89,18 +182,24 @@ class SemanticCatalogStore {
       } on Object {
         return const SemanticCatalogFetch(SemanticCatalogRefresh.invalid);
       }
-      final stored = load();
+      final cache = _loadCache();
+      final stored = cache?.catalog;
       if (stored != null) {
         if (fetched.revision < stored.revision) {
           return const SemanticCatalogFetch(SemanticCatalogRefresh.older);
         }
         if (fetched.revision == stored.revision) {
           return SemanticCatalogFetch(
-            fetched.rawJson == stored.rawJson
+            _sameCatalog(fetched, stored)
                 ? SemanticCatalogRefresh.unchanged
                 : SemanticCatalogRefresh.invalid,
           );
         }
+      }
+      try {
+        _mergeHistory(fetched, cache?.history ?? {});
+      } on FormatException {
+        return const SemanticCatalogFetch(SemanticCatalogRefresh.invalid);
       }
       return SemanticCatalogFetch(SemanticCatalogRefresh.updated, fetched);
     } finally {
@@ -127,9 +226,49 @@ class SemanticCatalogStore {
     return bytes;
   }
 
-  Future<void> commit(SemanticModelCatalog catalog) async {
-    await Directory(directory).create(recursive: true);
-    await writeStringAtomically(path, catalog.rawJson);
+  Future<void> commit(
+    SemanticModelCatalog catalog, {
+    Map<String, dynamic>? mirrorManifest,
+  }) {
+    final key = p.normalize(p.absolute(path));
+    final previous = _writers[key] ?? Future<void>.value();
+    final done = Completer<void>();
+    _writers[key] = done.future;
+    return previous
+        .then((_) async {
+          await Directory(directory).create(recursive: true);
+          final lock = await File('$path.lock').open(mode: FileMode.append);
+          try {
+            await lock.lock(FileLock.blockingExclusive);
+            final cache = _loadCache();
+            final stored = cache?.catalog;
+            if (stored != null &&
+                (catalog.revision < stored.revision ||
+                    (catalog.revision == stored.revision &&
+                        !_sameCatalog(catalog, stored)))) {
+              throw const FormatException(
+                'Catalogue revision rollback or reuse',
+              );
+            }
+            final history = _mergeHistory(catalog, cache?.history ?? {});
+            final encoded = jsonEncode({
+              'catalogue': catalog.rawJson,
+              'history': history.values.toList(),
+              'migrationRevision': cache?.migrationRevision ?? 0,
+              'mirrorManifest': ?(mirrorManifest ?? cache?.mirrorManifest),
+            });
+            if (utf8.encode(encoded).length > _cacheMaxBytes) {
+              throw const FormatException('Catalogue cache too large');
+            }
+            await writeStringAtomically(path, encoded);
+          } finally {
+            await lock.close();
+          }
+        })
+        .whenComplete(() {
+          done.complete();
+          if (identical(_writers[key], done.future)) _writers.remove(key);
+        });
   }
 
   Future<SemanticCatalogRefresh> refresh() async {

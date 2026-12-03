@@ -33,6 +33,7 @@ import 'services/readable_releases_client.dart';
 import 'services/readable_schema_limit.dart';
 import 'services/recent_library_releases_client.dart';
 import 'services/semantic_catalog_store.dart';
+import 'services/semantic_catalog_support.dart';
 import 'services/semantic_legacy_cleanup.dart';
 import 'services/semantic_search_assets.dart';
 import 'services/zstd_file_decompressor.dart';
@@ -166,6 +167,7 @@ class LibraryManager {
        _recovery = const OfflineLibraryDbRecoveryService(),
        _processGuard = processGuard,
        _otzariaAppVersion = otzariaAppVersion,
+       _operatingSystem = operatingSystem ?? Platform.operatingSystem,
        _mirroredReadableDbSchema = mirroredReadableDbSchema,
        _instanceLock = instanceLock,
        _removableProbe = removableProbe,
@@ -200,6 +202,7 @@ class LibraryManager {
   /// `mirror/` אינה כתיבה במחשב הזה: נכס שנכשל ב-sha256 אינו נמחק ואין
   /// נוגעים בסימון האימות שלו — ההודעה לבדה אומרת לאן להפנות.
   final bool mirrorReadOnly;
+  final String _operatingSystem;
   int _mirrorDownloadsActive = 0;
   bool _legacyCleanupRan = false;
 
@@ -491,6 +494,12 @@ class LibraryManager {
         onWarning: onWarning,
         isCancelled: isCancelled,
       );
+    } on StateError catch (error) {
+      if ((isCancelled?.call() ?? false) &&
+          error.message == AppL10n.strings.libraryDomain.exportCancelled) {
+        throw const PatchDownloadCancelled();
+      }
+      rethrow;
     } finally {
       _mirrorDownloadsActive--;
     }
@@ -1825,7 +1834,9 @@ class LibraryManager {
                 libraryVersion: semanticVersion,
               );
         }
-        if (semanticIncompatibility == null && semanticStatus.installable) {
+        if (semanticIncompatibility == null &&
+            (semanticStatus.installable ||
+                semanticStatus.state == SmartSearchState.installedVerified)) {
           final reads = await _semanticTargetReadsText4(locator);
           if (reads != true) {
             semanticIncompatibility = SemanticEngineIncompatibleException(
@@ -1837,10 +1848,12 @@ class LibraryManager {
             );
           }
         }
-        if (semanticIncompatibility != null && !semanticStatus.allClear) {
+        if (semanticIncompatibility != null) {
           semanticStatus = semanticStatus.copyWith(
             state: SmartSearchState.unsupported,
-            reason: semanticStatus.installable
+            reason:
+                semanticStatus.installable ||
+                    semanticStatus.state == SmartSearchState.installedVerified
                 ? SmartSearchReason.appCannotRead
                 : semanticStatus.reason,
             incompatibility: semanticIncompatibility,
@@ -1926,11 +1939,17 @@ class LibraryManager {
   Future<bool?> _semanticTargetReadsText4(LibraryDbLocator locator) async {
     final launch = await locator.otzariaLaunchPath?.call();
     final root = await locator.otzariaSettingsRoot(launch);
-    return OtzariaCapabilities.readsSemanticLineText4(
+    final readsText = OtzariaCapabilities.readsSemanticLineText4(
       capabilities: root == null ? null : await OtzariaCapabilities.read(root),
       launchPath: launch,
       installedVersion: await _otzariaAppVersion?.call(),
     );
+    final readsCatalog = await readsSemanticCatalog(
+      launch,
+      operatingSystem: _operatingSystem,
+    );
+    if (readsText == false || readsCatalog == false) return false;
+    return readsText == true && readsCatalog == true ? true : null;
   }
 
   /// Once per run, only when the drive already holds the catalogue's model

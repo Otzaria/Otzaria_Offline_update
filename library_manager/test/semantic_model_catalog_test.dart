@@ -10,6 +10,8 @@ import 'package:library_manager/src/services/semantic_model_catalog.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import 'support/semantic_fixtures.dart';
+
 final _fixture = File(
   'test/fixtures/semantic_catalog_r2.json',
 ).readAsStringSync();
@@ -210,6 +212,17 @@ void main() {
       expect(SemanticModelCatalog.parse(_encode(json)).preferred, isNotNull);
     });
 
+    for (final name in ['MODEL.JSON', 'TOKENIZER.JSON', 'MODEL.ONNX']) {
+      test('rejects the case-insensitive file collision "$name"', () {
+        final json = _json();
+        (_profile(json)['notice'] as Map)['name'] = name;
+        expect(
+          () => SemanticModelCatalog.parse(_encode(json)),
+          throwsFormatException,
+        );
+      });
+    }
+
     test('rejects a bundled model family', () {
       final json = _json();
       final profile = _profile(json);
@@ -259,6 +272,111 @@ void main() {
         SemanticCatalogRefresh.unchanged,
       );
     });
+
+    test('the same revision ignores JSON object key order', () async {
+      await store(() => _fixture).refresh();
+      final reversed = Map<String, dynamic>.fromEntries(
+        _json().entries.toList().reversed,
+      );
+      expect(
+        await store(() => _encode(reversed)).refresh(),
+        SemanticCatalogRefresh.unchanged,
+      );
+    });
+
+    test('a higher revision cannot change an existing profile ID', () async {
+      await store(() => fixtureModel.catalogJson()).refresh();
+      final changed = FixtureModel('b').profile()..['id'] = fixtureModel.id;
+      final raw = jsonEncode({
+        'schemaVersion': 1,
+        'revision': 2,
+        'recommended': fixtureModel.id,
+        'profiles': [changed],
+      });
+      expect(await store(() => raw).refresh(), SemanticCatalogRefresh.invalid);
+      expect(store(() => '').load()!.revision, 1);
+    });
+
+    for (final reuseFamily in [false, true]) {
+      test(
+        'removed profiles cannot ${reuseFamily ? 'reuse a family' : 'change their ID descriptor'}',
+        () async {
+          await store(() => fixtureModel.catalogJson()).refresh();
+          await store(
+            () => jsonEncode({
+              'schemaVersion': 1,
+              'revision': 2,
+              'recommended': null,
+              'profiles': [],
+            }),
+          ).refresh();
+          final changed = reuseFamily
+              ? (fixtureModel.profile()..['id'] = 'new-id')
+              : (FixtureModel('b').profile()..['id'] = fixtureModel.id);
+          final raw = jsonEncode({
+            'schemaVersion': 1,
+            'revision': 3,
+            'recommended': changed['id'],
+            'profiles': [changed],
+          });
+          expect(
+            await store(() => raw).refresh(),
+            SemanticCatalogRefresh.invalid,
+          );
+          expect(store(() => '').load()!.revision, 2);
+        },
+      );
+    }
+
+    test(
+      'commit rechecks a candidate against a newer stored revision',
+      () async {
+        final candidate = (await store(() => _fixture).fetch()).candidate!;
+        await store(newer).refresh();
+        await expectLater(
+          store(() => '').commit(candidate),
+          throwsFormatException,
+        );
+        expect(store(() => '').load()!.revision, 3);
+      },
+    );
+
+    test('history cannot grow beyond the app cache limit', () async {
+      for (var i = 0; i < 64; i++) {
+        expect(
+          await store(
+            () => FixtureModel('v$i').catalogJson(revision: i + 1),
+          ).refresh(),
+          SemanticCatalogRefresh.updated,
+        );
+      }
+      expect(
+        await store(
+          () => FixtureModel('v64').catalogJson(revision: 65),
+        ).refresh(),
+        SemanticCatalogRefresh.invalid,
+      );
+      expect(store(() => '').load()!.revision, 64);
+    });
+
+    test(
+      'cache uses the app schema and preserves its migration revision',
+      () async {
+        await store(() => _fixture).refresh();
+        final file = File(p.join(dir.path, SemanticCatalogStore.fileName));
+        final json = jsonDecode(file.readAsStringSync()) as Map;
+        expect(json['catalogue'], _fixture);
+        expect(json['history'], hasLength(1));
+        expect(json['migrationRevision'], 0);
+        json['migrationRevision'] = 2;
+        file.writeAsStringSync(jsonEncode(json));
+        await store(newer).refresh();
+        expect(
+          (jsonDecode(file.readAsStringSync()) as Map)['migrationRevision'],
+          2,
+        );
+      },
+    );
 
     test('a higher revision replaces the stored one', () async {
       await store(() => _fixture).refresh();

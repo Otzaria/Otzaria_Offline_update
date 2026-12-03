@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:library_manager/src/services/semantic_catalog_store.dart';
+import 'package:library_manager/src/services/semantic_model_catalog.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_search_engine/otzaria_search_engine.dart'
     show SemanticError, SemanticErrorKind, SemanticVectorsInstallInput;
@@ -131,6 +132,9 @@ Future<void> storeCatalog(
 /// The model files as Otzaria holds them, beside the library DB.
 Future<void> installModels(String dbDir, {FixtureModel? model}) async {
   final m = model ?? fixtureModel;
+  await SemanticCatalogStore(
+    dbDir,
+  ).commit(SemanticModelCatalog.parse(m.catalogJson()));
   final dir = p.join(dbDir, m.folder);
   await Directory(dir).create(recursive: true);
   await File(p.join(dir, '.otzaria-semantic')).writeAsString('');
@@ -434,8 +438,7 @@ class FakeVectorsEngine implements SemanticVectorsEngine {
   void dispose() => disposed = true;
 }
 
-/// Applies [edit] to every record of `semantic.json` that describes a plan:
-/// the top level, `windows` and each entry of `plans`.
+/// Edits the published plan and its compatibility index together.
 Future<void> editMirrorMeta(
   String mirrorDir,
   void Function(Map<String, dynamic> record) edit,
@@ -451,6 +454,11 @@ Future<void> editMirrorMeta(
     edit(record);
   }
   await file.writeAsString(jsonEncode(meta));
+  final cacheFile = File(SemanticCatalogStore(mirrorDir).path);
+  final cache =
+      jsonDecode(await cacheFile.readAsString()) as Map<String, dynamic>;
+  cache['mirrorManifest'] = meta;
+  await cacheFile.writeAsString(jsonEncode(cache));
 }
 
 /// A client for tests that script GitHub's API: the catalogue host is
