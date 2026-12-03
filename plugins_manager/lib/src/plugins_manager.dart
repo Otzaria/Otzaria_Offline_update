@@ -541,13 +541,20 @@ class PluginsManager {
         requiredExt: PluginMirrorStore.pluginFileExt,
         expectedSize: target.fileSize,
         expectedSha256: target.sha256,
-        rejection: (path) {
-          manifest = PluginManifestReader.read(path);
-          return PluginMirrorSync.buildRejection(
+        rejection: (path) async {
+          final read = await PluginManifestReader.readWithRetry(path);
+          manifest = read.manifest;
+          final rejected = PluginMirrorSync.buildRejection(
             manifest,
             target,
             plugin.manifestId,
           );
+          if (rejected != null && manifest == null) {
+            return AppL10n.strings.pluginsDomain.downloadedFileNotPluginDetail(
+              PluginManifestReader.describeFile(path, read.failure),
+            );
+          }
+          return rejected;
         },
       );
 
