@@ -15,7 +15,7 @@ void main() {
 
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('catalog-support-');
-    exe = p.join(temp.path, 'bundle', 'otzaria');
+    exe = p.posix.join(temp.path.replaceAll(r'\', '/'), 'bundle', 'otzaria');
     root = semanticCatalogAssetsRoot(exe, operatingSystem: 'linux')!;
     await Directory(p.join(root, 'assets', 'semantic')).create(recursive: true);
     await File(p.join(root, asset)).writeAsString(fixtureModel.catalogJson());
