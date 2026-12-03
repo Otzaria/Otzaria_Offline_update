@@ -790,9 +790,20 @@ class PluginMirrorSync {
           expectedSize: target.fileSize,
           expectedSha256: target.sha256,
           checkCancelled: () => _throwIfCancelled(cancelled),
-          rejection: (path) {
-            manifest = PluginManifestReader.read(path);
-            return buildRejection(manifest, target, manifestId);
+          rejection: (path) async {
+            final read = await PluginManifestReader.readWithRetry(
+              path,
+              checkCancelled: () => _throwIfCancelled(cancelled),
+            );
+            manifest = read.manifest;
+            final rejected = buildRejection(manifest, target, manifestId);
+            if (rejected != null && manifest == null) {
+              return AppL10n.strings.pluginsDomain
+                  .downloadedFileNotPluginDetail(
+                PluginManifestReader.describeFile(path, read.failure),
+              );
+            }
+            return rejected;
           },
         );
         files[target.version] = PluginLocalFile(

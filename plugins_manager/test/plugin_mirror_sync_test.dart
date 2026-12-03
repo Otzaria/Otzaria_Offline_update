@@ -1240,10 +1240,11 @@ void main() {
 
       expect(outcome.catalog.plugins.first.localFiles, isEmpty);
       expect(outcome.failed, ['אלף']);
-      expect(
-        warningsOf(events).single,
-        strings.syncPluginFileFailed('אלף', strings.downloadedFileNotPlugin),
-      );
+      final warning = warningsOf(events).single;
+      expect(warning, contains('אלף'));
+      expect(warning, contains(strings.downloadedFileNotPlugin));
+      expect(warning, contains('size=24'));
+      expect(warning, contains('head=3c68746d6c3e6d61'));
       final store = PluginMirrorStore(temp.path);
       expect(
         File(store.absolutePath('files/a/plugin-1.0.0.otzplugin')).existsSync(),

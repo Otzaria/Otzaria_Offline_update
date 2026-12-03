@@ -4078,6 +4078,9 @@ class _PluginsDomain extends PluginsDomainStrings {
   String get downloadedFileNotPlugin =>
       'the downloaded file is not a valid plugin';
   @override
+  String downloadedFileNotPluginDetail(String detail) =>
+      '$downloadedFileNotPlugin [$detail]';
+  @override
   String get downloadedFileNotImage =>
       'the downloaded file is not an image (it may be a filter block page)';
   @override
