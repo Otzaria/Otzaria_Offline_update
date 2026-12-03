@@ -1925,7 +1925,6 @@ abstract class LibraryDomainStrings {
   String get semanticInstalling;
   String get semanticConsentRequired;
   String get semanticFullDownloadNeeded;
-  String get semanticStatusAppUnproven;
   String get semanticStatusDriveNotMatching;
   String get semanticStatusDriveOtherVersion;
   String semanticNotPublishedYet(int version);

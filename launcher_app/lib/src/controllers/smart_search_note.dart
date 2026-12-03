@@ -16,9 +16,6 @@ String? smartSearchNote(SmartSearchStatus status) {
         SmartSearchReason.engineIncompatible
             when status.incompatibility != null =>
           '${status.incompatibility}',
-        SmartSearchReason.appUnproven ||
-        SmartSearchReason.appFamilyUnknown =>
-          t.semanticStatusAppUnproven,
         _ => t.semanticStatusAppCannotRead,
       },
     SmartSearchState.unverified =>

@@ -3797,9 +3797,6 @@ class _LibraryDomain extends LibraryDomainStrings {
   String get semanticConsentRequired =>
       'Smart search files are on the drive. Installing them requires consent to collect training data. You can agree here while Otzaria is closed, or enable consent in Otzaria settings and check again.';
   @override
-  String get semanticStatusAppUnproven =>
-      'It cannot be proven which smart search model the installed Otzaria reads, so nothing was installed or called up to date. Update this tool or start Otzaria once and check again.';
-  @override
   String get semanticStatusDriveOtherVersion =>
       'The smart search data on the drive belongs to a different version of the Otzaria library than the one this computer will have installed. Downloading to the drive on an online computer will bring the matching data.';
   @override
@@ -3807,7 +3804,7 @@ class _LibraryDomain extends LibraryDomainStrings {
       'Smart search matching the Otzaria library on the drive (version $version) has not been published yet. Once it is, downloading to the drive will bring it.';
   @override
   String get semanticStatusDriveNotMatching =>
-      'The smart search data on the drive does not match the installed Otzaria (another model generation or vector shape). Download smart search again to the drive on an online computer.';
+      'The smart search data on the drive does not match the installed Otzaria (another model from the one Otzaria reads). Download smart search again to the drive on an online computer.';
   @override
   String get semanticStatusVerificationFailed =>
       'Smart search was written, but the check afterwards did not confirm that the installed Otzaria can use it.';

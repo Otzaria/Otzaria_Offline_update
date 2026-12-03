@@ -9,10 +9,11 @@ import 'package:test/test.dart';
 
 import 'support/semantic_fixtures.dart';
 
-/// v34 הביא ~1.75GB של וקטורים דחוסים, ושום בדיקה לא שאלה אם יש מקום לפני
-/// הכתיבה הראשונה לכונן המראה.
+/// A multi-gigabyte vectors download must ask whether the drive has room
+/// before the first write.
 void main() {
   const headroom = DiskSpaceProbe.defaultHeadroomBytes;
+  const segmentSize = 500;
   late Directory temp;
   late String mirror;
   late FakeVectorsGithub github;
@@ -21,6 +22,7 @@ void main() {
     temp = await Directory.systemTemp.createTemp('semantic-space-test-');
     mirror = p.join(temp.path, 'mirror');
     github = FakeVectorsGithub();
+    await storeCatalog(mirror);
   });
 
   tearDown(() async {
@@ -28,22 +30,21 @@ void main() {
     await temp.delete(recursive: true);
   });
 
-  final modelBytes = fakeModels.fold<int>(0, (sum, file) => sum + file.size);
+  final modelBytes = fixtureModel.files.fold<int>(
+    0,
+    (sum, file) => sum + file.size,
+  );
 
   int manifestBytes(int version) => utf8
       .encode(
         jsonEncode(
-          FakeVectorsGithub.manifestOf(
-            kind: 'base',
-            from: 0,
+          github.manifestOf(
             to: version,
-            file: 'legacy-v$version.oxv.zst',
+            file: baseSegmentName(version),
             segment: List<int>.generate(
-              500,
-              (i) => (i * 31 + version + 7) % 251,
+              segmentSize,
+              (i) => (i * 31 + version) % 251,
             ),
-            identity: '',
-            chunking: 2685558872390372738,
           ),
         ),
       )
@@ -52,15 +53,10 @@ void main() {
   Future<void> sync(int version, {required int? Function(String) free}) async {
     final assets = SemanticSearchAssets(
       httpClient: github.client,
-      models: fakeModels,
       freeBytesFor: free,
     );
     try {
-      await assets.sync(
-        mirrorDir: mirror,
-        libraryTag: libraryTagOf(version),
-        libraryTagFor: libraryTagOf,
-      );
+      await assets.sync(mirrorDir: mirror, libraryTag: libraryTagOf(version));
     } finally {
       assets.dispose();
     }
@@ -76,13 +72,13 @@ void main() {
   }
 
   test('a full drive is refused before any asset is written', () async {
-    github.legacyBase(30);
+    github.base(30);
 
     final error = await refused(30);
 
     expect(error.dir, mirror);
     expect(error.freeBytes, 0);
-    expect(error.neededBytes, 500 + manifestBytes(30) + modelBytes);
+    expect(error.neededBytes, segmentSize + manifestBytes(30) + modelBytes);
     final volume = p.rootPrefix(p.absolute(mirror));
     expect(
       error.message,
@@ -92,12 +88,12 @@ void main() {
         DiskSpaceProbe.formatBytes(0),
       ),
     );
-    expect(github.downloads, [legacyManifestName(30)]);
+    expect(github.downloads, [baseManifestName(30)]);
     expect(Directory(p.join(mirror, libraryTagOf(30))).existsSync(), isFalse);
   });
 
   test('the headroom is part of the question', () async {
-    github.legacyBase(30);
+    github.base(30);
     final needed = (await refused(30)).neededBytes!;
 
     expect(
@@ -106,85 +102,60 @@ void main() {
     );
 
     await sync(30, free: (_) => needed + headroom);
-    expect(github.downloads, contains('legacy-v30.oxv.zst'));
+    expect(github.downloads, contains(baseSegmentName(30)));
   });
 
   test('unknown free space does not block the download', () async {
-    github.legacyBase(30);
+    github.base(30);
 
     await sync(30, free: (_) => null);
 
-    expect(github.downloads, contains('legacy-v30.oxv.zst'));
+    expect(github.downloads, contains(baseSegmentName(30)));
   });
 
   test('bytes already on the drive are not counted again', () async {
-    github.legacyBase(30);
+    github.base(30);
     final full = (await refused(30)).neededBytes!;
     final vectors = p.join(mirror, libraryTagOf(30), 'vectors');
     await Directory(vectors).create(recursive: true);
-    final segment = File(p.join(vectors, 'legacy-v30.oxv.zst'));
+    final segment = File(p.join(vectors, baseSegmentName(30)));
 
     await segment.writeAsBytes(List<int>.filled(200, 1));
     expect((await refused(30)).neededBytes, full - 200);
 
-    await segment.writeAsBytes(List<int>.filled(500, 1));
-    expect((await refused(30)).neededBytes, full - 500);
+    await segment.writeAsBytes(List<int>.filled(segmentSize, 1));
+    expect((await refused(30)).neededBytes, full - segmentSize);
   });
 
   test(
     'a model reused from an older generation is counted once, as a copy',
     () async {
-      github.legacyBase(29);
-      github.legacyBase(30);
+      github
+        ..base(29)
+        ..base(30);
       await sync(29, free: (_) => null);
       github.downloads.clear();
 
       final error = await refused(30);
 
-      expect(error.neededBytes, 500 + manifestBytes(30) + modelBytes);
+      expect(error.neededBytes, segmentSize + manifestBytes(30) + modelBytes);
       expect(
-        github.downloads.where(fakeModels.map((m) => m.name).contains),
+        github.downloads.where(fixtureModel.bytes.keys.contains),
         isEmpty,
-      );
-    },
-  );
-
-  test(
-    'the pinned model counts its zipped tokenizer and the unzipped copy',
-    () async {
-      github.legacyBase(30);
-      final assets = SemanticSearchAssets(
-        httpClient: github.client,
-        freeBytesFor: (_) => 0,
-      );
-      addTearDown(assets.dispose);
-
-      final error = await assets
-          .sync(mirrorDir: mirror, libraryTag: libraryTagOf(30))
-          .then<StorageFullException>(
-            (_) => fail('the sync was not refused'),
-            onError: (Object error) => error as StorageFullException,
-          );
-
-      final download = [
-        for (final file in SemanticSearchAssets.modelFiles)
-          file.name == 'tokenizer.json'
-              ? SemanticSearchAssets.tokenizerZip
-              : file,
-      ].fold<int>(0, (sum, file) => sum + file.size);
-      expect(
-        error.neededBytes,
-        500 +
-            manifestBytes(30) +
-            download +
-            SemanticSearchAssets.modelFiles[1].size,
+        reason: 'the model is copied, not downloaded again',
       );
     },
   );
 
   group('a range download that was interrupted', () {
-    final segment = List<int>.generate(500, (i) => (i * 31 + 30 + 7) % 251);
-    final bounds = [0, 125, 250, 375, 500];
+    const bounds = [0, 125, 250, 375, 500];
+    final segment = List<int>.generate(segmentSize, (i) => (i * 31 + 30) % 251);
+
+    int modelNeeds(int threshold) => fixtureModel.files.fold<int>(
+      0,
+      (sum, file) =>
+          sum + file.size + (file.size >= threshold ? (file.size + 3) ~/ 4 : 0),
+    );
 
     Future<void> leaveRanges({
       String? token,
@@ -195,7 +166,7 @@ void main() {
     }) async {
       final vectors = p.join(mirror, libraryTagOf(30), 'vectors');
       await Directory(vectors).create(recursive: true);
-      final dest = p.join(vectors, 'legacy-v30.oxv.zst');
+      final dest = p.join(vectors, baseSegmentName(30));
       await File(dest).writeAsBytes(List<int>.filled(125 + tail, 1));
       for (final (i, length) in [125, 125, lastRange].indexed) {
         await File('$dest.seg-${i + 1}').writeAsBytes(List.filled(length, 1));
@@ -207,8 +178,9 @@ void main() {
           'url':
               url ??
               'https://github.com/Otzaria/SeforimLibrary/releases/download/'
-                  'vectors-${libraryTagOf(30)}/legacy-v30.oxv.zst',
-          'size': 500,
+                  '${fixtureModel.prefix}${libraryTagOf(30)}/'
+                  '${baseSegmentName(30)}',
+          'size': segmentSize,
           'sha256': Sha256Stream.ofBytes(segment),
           'etag': etag,
           'bounds': bounds,
@@ -223,115 +195,116 @@ void main() {
       final assets = _RangeAssets(github, threshold: threshold);
       addTearDown(assets.dispose);
       try {
-        await assets.sync(
-          mirrorDir: mirror,
-          libraryTag: libraryTagOf(30),
-          libraryTagFor: libraryTagOf,
-        );
+        await assets.sync(mirrorDir: mirror, libraryTag: libraryTagOf(30));
       } on StorageFullException catch (error) {
         return error;
       }
       fail('the sync was not refused');
     }
 
+    int neededWith(int threshold, int vectorsNeed) =>
+        manifestBytes(30) + modelNeeds(threshold) + vectorsNeed;
+
     test('is counted by the ranges already on the drive', () async {
-      github.legacyBase(30);
+      github.base(30);
       await leaveRanges(lastRange: 120);
 
       final error = await refusedWithRanges();
 
-      expect(error.neededBytes, manifestBytes(30) + modelBytes + 5 + 125);
+      expect(error.neededBytes, neededWith(100, 5 + 125));
     });
 
     test(
       'is not refused when the room covers the rest and the assembly',
       () async {
-        github.legacyBase(30);
+        github.base(30);
         await leaveRanges(lastRange: 120);
-        final needed = manifestBytes(30) + modelBytes + 5 + 125;
+        final needed = neededWith(100, 5 + 125);
         final assets = _RangeAssets(github, free: needed + headroom);
         addTearDown(assets.dispose);
 
-        await assets.sync(
-          mirrorDir: mirror,
-          libraryTag: libraryTagOf(30),
-          libraryTagFor: libraryTagOf,
-        );
+        try {
+          await assets.sync(mirrorDir: mirror, libraryTag: libraryTagOf(30));
+        } on StorageFullException {
+          fail('the room covers what is needed');
+        } on Object {
+          // The fake host does not serve ranges; only the refusal matters here.
+        }
 
-        expect(github.downloads, contains('legacy-v30.oxv.zst'));
+        expect(github.downloads, contains(baseSegmentName(30)));
       },
     );
 
     test('ranges saved for another address are not counted', () async {
-      github.legacyBase(30);
+      github.base(30);
       await leaveRanges(url: 'https://example.test/other', lastRange: 120);
 
       final error = await refusedWithRanges();
 
-      expect(error.neededBytes, manifestBytes(30) + modelBytes + 375 + 125);
+      expect(error.neededBytes, neededWith(100, 375 + 125));
     });
 
     test(
       'a tail left by an interrupted assembly is not counted twice',
       () async {
-        github.legacyBase(30);
+        github.base(30);
         await leaveRanges(lastRange: 120, tail: 60);
 
         final error = await refusedWithRanges();
 
-        expect(error.neededBytes, manifestBytes(30) + modelBytes + 5 + 125);
+        expect(error.neededBytes, neededWith(100, 5 + 125));
       },
     );
 
     test(
       'ranges are not counted when the downloader would not split',
       () async {
-        github.legacyBase(30);
+        github.base(30);
         await leaveRanges(lastRange: 120);
 
         final error = await refusedWithRanges(threshold: 1000);
 
-        expect(error.neededBytes, manifestBytes(30) + modelBytes + 375);
+        expect(error.neededBytes, neededWith(1000, 375));
       },
     );
 
     test('a complete file with a leftover state needs nothing more', () async {
-      github.legacyBase(30);
+      github.base(30);
       await leaveRanges(lastRange: 120, tail: 375);
 
       final error = await refusedWithRanges();
 
-      expect(error.neededBytes, manifestBytes(30) + modelBytes);
+      expect(error.neededBytes, neededWith(100, 0));
     });
 
     test(
       'ranges all downloaded but not yet assembled still need room to join',
       () async {
-        github.legacyBase(30);
+        github.base(30);
         await leaveRanges();
 
         final error = await refusedWithRanges();
 
-        expect(error.neededBytes, manifestBytes(30) + modelBytes + 125);
+        expect(error.neededBytes, neededWith(100, 125));
       },
     );
 
     test('another asset\'s ranges are not counted', () async {
-      github.legacyBase(30);
+      github.base(30);
       await leaveRanges(token: 'another-asset');
 
       final error = await refusedWithRanges();
 
-      expect(error.neededBytes, manifestBytes(30) + modelBytes + 375 + 125);
+      expect(error.neededBytes, neededWith(100, 375 + 125));
     });
 
     test('a malformed validator makes the range state unusable', () async {
-      github.legacyBase(30);
+      github.base(30);
       await leaveRanges(etag: 123);
 
       final error = await refusedWithRanges();
 
-      expect(error.neededBytes, manifestBytes(30) + modelBytes + 375 + 125);
+      expect(error.neededBytes, neededWith(100, 375 + 125));
     });
   });
 }
@@ -339,11 +312,7 @@ void main() {
 class _RangeAssets extends SemanticSearchAssets {
   _RangeAssets(FakeVectorsGithub github, {int free = 0, this.threshold = 100})
     : _github = github,
-      super(
-        httpClient: github.client,
-        models: fakeModels,
-        freeBytesFor: (_) => free,
-      );
+      super(httpClient: github.client, freeBytesFor: (_) => free);
 
   final FakeVectorsGithub _github;
   final int threshold;

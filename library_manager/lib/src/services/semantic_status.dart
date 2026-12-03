@@ -1,7 +1,5 @@
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 
-import 'semantic_vectors_plan.dart';
-
 /// What the smart-search check can honestly say. Only [installedVerified]
 /// means "nothing to do"; every other state names who has to act.
 enum SmartSearchState {
@@ -34,12 +32,6 @@ enum SmartSearchState {
 enum SmartSearchReason {
   none,
 
-  /// Nothing proves which model generation the installed Otzaria reads.
-  appUnproven,
-
-  /// Otzaria declares vector families this tool does not know.
-  appFamilyUnknown,
-
   /// The drive has no smart-search data for this library version.
   driveEmpty,
 
@@ -52,14 +44,8 @@ enum SmartSearchReason {
   /// The drive's files are missing, damaged or not fully downloaded.
   driveIncomplete,
 
-  /// The drive holds another model generation than the installed Otzaria reads.
+  /// The drive holds another model than the catalogue recommends.
   driveOtherGeneration,
-
-  /// The drive holds only the other vector shape (anchor/windows).
-  driveOtherShape,
-
-  /// The installed set is windows-shaped and the drive offers only anchor.
-  keepsWindowsSet,
 
   /// The published vectors cannot be read by the bundled engine.
   engineIncompatible,
@@ -83,9 +69,6 @@ class SmartSearchStatus {
   const SmartSearchStatus({
     required this.state,
     this.reason = SmartSearchReason.none,
-    this.required,
-    this.driveGenerations = const {},
-    this.installedGeneration,
     this.missing = const {},
     this.present = const {},
     this.incompatibility,
@@ -95,15 +78,6 @@ class SmartSearchStatus {
 
   final SmartSearchState state;
   final SmartSearchReason reason;
-
-  /// The generation and shape the installed Otzaria reads; `null` = unproven.
-  final SemanticTarget? required;
-
-  /// Generations the drive's `semantic.json` holds.
-  final Set<SemanticModelGeneration> driveGenerations;
-
-  /// The generation of the live installed set, when its identity says.
-  final SemanticModelGeneration? installedGeneration;
 
   /// Parts that are not (correctly) installed.
   final Set<SmartSearchPart> missing;
@@ -140,9 +114,6 @@ class SmartSearchStatus {
   }) => SmartSearchStatus(
     state: state ?? this.state,
     reason: reason ?? this.reason,
-    required: required,
-    driveGenerations: driveGenerations,
-    installedGeneration: installedGeneration,
     missing: missing ?? this.missing,
     present: present ?? this.present,
     incompatibility: incompatibility ?? this.incompatibility,
@@ -155,11 +126,7 @@ class SmartSearchStatus {
   String? get message {
     final strings = AppL10n.strings.libraryDomain;
     return switch (reason) {
-      SmartSearchReason.appUnproven ||
-      SmartSearchReason.appFamilyUnknown => strings.semanticStatusAppUnproven,
       SmartSearchReason.driveOtherGeneration ||
-      SmartSearchReason.driveOtherShape ||
-      SmartSearchReason.keepsWindowsSet ||
       SmartSearchReason.driveIncomplete ||
       SmartSearchReason.driveEmpty => strings.semanticStatusDriveNotMatching,
       SmartSearchReason.driveOlderVersion =>
@@ -174,9 +141,7 @@ class SmartSearchStatus {
 
   @override
   String toString() =>
-      'SmartSearchStatus($state, $reason, required=${required?.generation.id}/${required?.family.id}, '
-      'drive=${driveGenerations.map((g) => g.id).join(',')}, '
-      'installed=${installedGeneration?.id}, missing=${missing.map((p) => p.name).join(',')})';
+      'SmartSearchStatus($state, $reason, missing=${missing.map((p) => p.name).join(',')})';
 }
 
 /// The result of installing: what was verified afterwards.

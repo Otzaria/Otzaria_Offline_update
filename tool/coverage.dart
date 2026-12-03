@@ -83,11 +83,16 @@ Future<void> collect(Directory directory, bool flutter) async {
   if (await inventory.exists()) {
     throw StateError('${inventory.path} already exists');
   }
-  final libraries = await Directory.fromUri(directory.uri.resolve('lib/'))
-      .list(recursive: true)
-      .where((entity) => entity is File && entity.path.endsWith('.dart'))
-      .cast<File>()
-      .toList();
+  final libraries = <File>[];
+  await for (final entity in Directory.fromUri(directory.uri.resolve('lib/'))
+      .list(recursive: true)) {
+    if (entity is! File || !entity.path.endsWith('.dart')) continue;
+    // A part file cannot be imported; its library covers it.
+    if ((await entity.readAsString()).trimLeft().startsWith('part of')) {
+      continue;
+    }
+    libraries.add(entity);
+  }
   libraries.sort((a, b) => a.path.compareTo(b.path));
   final pubspec =
       await File.fromUri(directory.uri.resolve('pubspec.yaml')).readAsString();
