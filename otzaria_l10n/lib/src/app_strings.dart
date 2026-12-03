@@ -883,6 +883,8 @@ abstract class LibraryScreenStrings {
   String get personalPendingNote;
   String get personalPendingRegisterNote;
   String get personalChipElsewhere;
+  String get verifyingAfterInterruptionTitle;
+  String get verifyingAfterInterruptionBody;
   String get personalChange;
 
   /// השורה בכרטיס של דף הספרייה, כשמורידים רק את מה שחסר.

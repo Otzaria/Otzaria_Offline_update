@@ -31,6 +31,7 @@ import 'services/otzaria_settings_writer.dart';
 import 'services/personal_releases_client.dart';
 import 'services/readable_releases_client.dart';
 import 'services/readable_schema_limit.dart';
+import 'services/post_crash_db_check.dart';
 import 'services/recent_library_releases_client.dart';
 import 'services/semantic_search_assets.dart';
 import 'services/zstd_file_decompressor.dart';
@@ -1670,6 +1671,19 @@ class LibraryManager {
     return LocalMirrorLibraryReleaseClient(mirrorDir: mirrorDir);
   }
 
+  /// נקרא עם `true` כשהבדיקה אחרי עדכון שנקטע מתחילה, ועם `false` כשהיא
+  /// נגמרת. המסך מסביר למשתמש מה קורה בזמן הזה.
+  void Function(bool verifying)? onPostCrashVerify;
+
+  Future<bool> _verifyAfterCrash(String dbPath) async {
+    onPostCrashVerify?.call(true);
+    try {
+      return await openableAfterCrash(dbPath);
+    } finally {
+      onPostCrashVerify?.call(false);
+    }
+  }
+
   Future<LibraryUpdateCheckResult> checkForUpdate() async {
     final locator = _snapshotLocator();
     var dbPath = await locator.resolveDbPath();
@@ -1702,8 +1716,7 @@ class LibraryManager {
           ? null
           : await _recovery.recoverIfNeeded(dbPath);
       final interrupted = recovery?.action == RecoveryAction.interrupted;
-      if (interrupted &&
-          !await _recovery.checkDbHealthAfterCrashAsync(dbPath)) {
+      if (interrupted && !await _verifyAfterCrash(dbPath)) {
         final strings = AppL10n.strings.libraryDomain;
         corruptAfterCrashReason = strings.interruptedUpdateCorruptDb(
           recovery!.detail ?? strings.interruptedUpdateDefaultDetail,
