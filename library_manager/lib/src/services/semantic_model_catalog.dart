@@ -135,13 +135,13 @@ class SemanticCatalogProfile {
       'otzaria-onnx-package-v1\n',
       for (final file in sorted) '${file.name}\t${file.size}\t${file.sha256}\n',
     ].join();
-    final names = {
+    final names = [
       graph.name,
       tokenizer.name,
       identity.name,
       license.name,
       ?notice?.name,
-    };
+    ].map((name) => name.toLowerCase()).toSet();
     if (!graph.name.endsWith('.onnx') ||
         sha256.convert(utf8.encode(packageManifest)).toString() !=
             model.int8Checksum ||

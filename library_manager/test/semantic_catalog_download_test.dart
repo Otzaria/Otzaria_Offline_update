@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:library_manager/src/services/atomic_file.dart' as atomic;
 import 'package:library_manager/src/services/semantic_catalog_store.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:path/path.dart' as p;
@@ -253,6 +254,16 @@ void main() {
 
     test('a successful sync stores it with the new set', () async {
       await sync();
+      final unknown = File(
+        p.join(
+          mirror,
+          libraryTagOf(version),
+          'semantic-catalog-user-data',
+          'important.txt',
+        ),
+      );
+      await unknown.create(recursive: true);
+      await unknown.writeAsString('keep');
       github
         ..model = other
         ..base(version)
@@ -262,6 +273,25 @@ void main() {
 
       expect(SemanticCatalogStore(mirror).load()!.revision, 2);
       expect(readSemanticJson()['releasePrefix'], other.prefix);
+      expect(await unknown.readAsString(), 'keep');
+      expect(
+        File(
+          p.join(
+            mirror,
+            libraryTagOf(version),
+            fixtureModel.folder,
+            'model.onnx',
+          ),
+        ).existsSync(),
+        isFalse,
+      );
+      expect(
+        Directory(mirror)
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((file) => file.path.endsWith('.oxv.zst')),
+        hasLength(1),
+      );
     });
 
     test('a catalogue recommending nothing is stored once seen', () async {
@@ -289,6 +319,117 @@ void main() {
 
       expect(SemanticCatalogStore(mirror).load()!.revision, 1);
     });
+
+    for (final failure in ['download', 'publication']) {
+      test(
+        'a failed $failure preserves the previous same-tag model and base',
+        () async {
+          await sync();
+          final previousPlan = semanticJson().readAsStringSync();
+          github
+            ..model = other
+            ..base(version, segmentSize: 501)
+            ..catalogBody = other.catalogJson(revision: 2);
+          final tempPath = atomic.atomicTempPathFor;
+          addTearDown(() => atomic.atomicTempPathFor = tempPath);
+          if (failure == 'download') {
+            github.corruptedModelFiles.add('model.onnx');
+          } else {
+            atomic.atomicTempPathFor = (path) =>
+                path == SemanticCatalogStore(mirror).path
+                ? p.join(temp.path, 'missing', 'catalog.tmp')
+                : tempPath(path);
+          }
+          await expectLater(sync(), throwsA(anything));
+          atomic.atomicTempPathFor = tempPath;
+          expect(SemanticCatalogStore(mirror).load()!.revision, 1);
+          expect(semanticJson().readAsStringSync(), previousPlan);
+          final offline = assets(engine: FakeVectorsEngine());
+          expect(
+            (await offline.assess(
+              mirrorDir: mirror,
+              dbPath: dbPath,
+              libraryVersion: version,
+            )).state,
+            SmartSearchState.readyOnDrive,
+          );
+          await offline.install(
+            mirrorDir: mirror,
+            dbPath: dbPath,
+            libraryVersion: version,
+          );
+        },
+      );
+    }
+
+    test(
+      'an interrupted compatibility index leaves the published model usable',
+      () async {
+        await sync();
+        final previousPlan = semanticJson().readAsStringSync();
+        github
+          ..model = other
+          ..base(version, segmentSize: 501)
+          ..catalogBody = other.catalogJson(revision: 2);
+        final tempPath = atomic.atomicTempPathFor;
+        addTearDown(() => atomic.atomicTempPathFor = tempPath);
+        atomic.atomicTempPathFor = (path) => path == semanticJson().path
+            ? p.join(temp.path, 'missing', 'index.tmp')
+            : tempPath(path);
+        await sync();
+        atomic.atomicTempPathFor = tempPath;
+        expect(semanticJson().readAsStringSync(), previousPlan);
+        expect(SemanticCatalogStore(mirror).load()!.revision, 2);
+        final engine = FakeVectorsEngine();
+        final offline = assets(engine: engine);
+        expect(
+          (await offline.assess(
+            mirrorDir: mirror,
+            dbPath: dbPath,
+            libraryVersion: version,
+          )).state,
+          SmartSearchState.readyOnDrive,
+        );
+        await offline.install(
+          mirrorDir: mirror,
+          dbPath: dbPath,
+          libraryVersion: version,
+        );
+        expect(engine.installs.single.modelIdentityJson, other.identityJson);
+      },
+    );
+
+    test(
+      'a republished base keeps the old same-family assets until commit',
+      () async {
+        await sync();
+        final previousPlan = semanticJson().readAsStringSync();
+        github.base(version, segmentSize: 501);
+        final tempPath = atomic.atomicTempPathFor;
+        addTearDown(() => atomic.atomicTempPathFor = tempPath);
+        atomic.atomicTempPathFor = (path) =>
+            path == SemanticCatalogStore(mirror).path
+            ? p.join(temp.path, 'missing', 'catalog.tmp')
+            : tempPath(path);
+        await expectLater(sync(), throwsA(isA<FileSystemException>()));
+        atomic.atomicTempPathFor = tempPath;
+        expect(semanticJson().readAsStringSync(), previousPlan);
+        final offline = assets(engine: FakeVectorsEngine());
+        expect(
+          (await offline.assess(
+            mirrorDir: mirror,
+            dbPath: dbPath,
+            libraryVersion: version,
+          )).state,
+          SmartSearchState.readyOnDrive,
+        );
+        await offline.install(
+          mirrorDir: mirror,
+          dbPath: dbPath,
+          libraryVersion: version,
+        );
+      },
+    );
   });
 
   group('the catalogue the checks could not use is said so', () {

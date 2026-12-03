@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:library_manager/library_manager.dart';
+import 'package:library_manager/src/services/semantic_catalog_support.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_manager/otzaria_manager.dart' show OtzariaCapabilities;
@@ -35,6 +36,31 @@ void main() {
     mirrorDir = p.join(dataDir, 'mirror', 'library');
     await Directory(dataDir).create(recursive: true);
   });
+
+  String catalogExecutable() => p.join(tempDir.path, 'app', 'otzaria');
+
+  Future<void> writeCatalogBundle({bool supported = true}) async {
+    final root = semanticCatalogAssetsRoot(
+      catalogExecutable(),
+      operatingSystem: 'linux',
+    )!;
+    final bytes = const StandardMessageCodec().encodeMessage({
+      if (supported)
+        'assets/semantic/catalog.json': [
+          {'asset': 'assets/semantic/catalog.json'},
+        ],
+    })!;
+    await Directory(root).create(recursive: true);
+    await File(p.join(root, 'AssetManifest.bin')).writeAsBytes(
+      bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+    );
+    await File(
+      p.join(root, 'assets', 'semantic', 'catalog.json'),
+    ).create(recursive: true);
+    await File(
+      p.join(root, 'assets', 'semantic', 'catalog.json'),
+    ).writeAsString(fixtureModel.catalogJson());
+  }
 
   tearDown(() async {
     AppL10n.use(AppLanguage.hebrew);
@@ -1600,8 +1626,58 @@ void main() {
   });
 
   group('smart-search on an unchanged local library', () {
+    test(
+      'a downgraded app cannot report a matching installed set as all clear',
+      () async {
+        await writeCatalogBundle(supported: false);
+        final db = await installExistingDb(30, appliedTag: 'v30');
+        await writeMirror(tag: 'v30', compressedDb: Uint8List.fromList([1]));
+        await installModels(p.dirname(db));
+        await writeInstalledSet(p.join(tempDir.path, 'vectors'), version: 30);
+        final github = FakeVectorsGithub()..base(30);
+        addTearDown(github.client.close);
+        final online = SemanticSearchAssets(httpClient: github.client);
+        addTearDown(online.dispose);
+        await online.sync(
+          mirrorDir: p.join(dataDir, 'mirror', 'semantic'),
+          libraryTag: libraryTagOf(30),
+        );
+        final manager = LibraryManager(
+          dataDir: dataDir,
+          operatingSystem: 'linux',
+          environment: hermeticEnvironment(),
+          processGuard: const _NeverRunningGuard(),
+          settingsReader: _CountingSettingsReader(
+            settings: const OtzariaSettings(
+              searchFeedbackConsent: 'granted',
+              searchFeedbackConsentVersion: 1,
+              semanticModelQuantization: 'int8',
+              semanticDataEnabled: true,
+            ),
+          ),
+          otzariaAppVersion: () async => '0.9.98.2',
+          otzariaLaunchPath: () async => catalogExecutable(),
+        );
+        addTearDown(manager.dispose);
+        await _withoutNetwork((_) async {
+          final check = await manager.checkForUpdate();
+          expect(check.semanticAllClear, isFalse);
+          expect(check.semanticStatus?.state, SmartSearchState.unsupported);
+          expect(
+            check.semanticStatus?.present,
+            containsAll(SmartSearchPart.values),
+          );
+          expect(
+            check.semanticIncompatibility?.reason,
+            SemanticIncompatibilityReason.updateOtzaria,
+          );
+        });
+      },
+    );
+
     for (final mirroredVersion in [0, 29, 30]) {
       test('uses local v30 with a v$mirroredVersion library mirror', () async {
+        await writeCatalogBundle();
         await installExistingDb(30, appliedTag: 'v30');
         await writeMirror(
           tag: 'v$mirroredVersion',
@@ -1629,6 +1705,7 @@ void main() {
               ),
             ),
             otzariaAppVersion: () async => '0.9.98.2',
+            otzariaLaunchPath: () async => catalogExecutable(),
             semanticAssetsFactory: (_) => SemanticSearchAssets(),
           );
           addTearDown(manager.dispose);
@@ -1654,6 +1731,7 @@ void main() {
       );
       await installExistingDb(30, appliedTag: 'v30');
       await writeMirror(tag: 'v30', compressedDb: Uint8List.fromList([1]));
+      await writeCatalogBundle();
     });
 
     LibraryManager newManager({bool readOnly = false}) {
@@ -1670,6 +1748,7 @@ void main() {
           ),
         ),
         otzariaAppVersion: () async => '0.9.98.2',
+        otzariaLaunchPath: () async => catalogExecutable(),
         semanticAssetsFactory: (_) => SemanticSearchAssets(),
       );
       addTearDown(manager.dispose);
@@ -1806,7 +1885,9 @@ void main() {
       String? installed,
       String? launchPath,
       String? capabilitiesJson,
+      bool catalogSupport = true,
     }) async {
+      await writeCatalogBundle(supported: catalogSupport);
       final dbPath = await installExistingDb(30, appliedTag: 'v30');
       final github = FakeVectorsGithub()..base(30);
       addTearDown(github.client.close);
@@ -1845,7 +1926,7 @@ void main() {
             ),
           ),
           otzariaAppVersion: () async => installed,
-          otzariaLaunchPath: launchPath == null ? null : () async => launchPath,
+          otzariaLaunchPath: () async => launchPath ?? catalogExecutable(),
           semanticAssetsFactory: (_) =>
               SemanticSearchAssets(engineFactory: (_) async => engine),
         );
@@ -1878,8 +1959,8 @@ void main() {
       expect(File(p.join(run.vectors, 'CURRENT')).existsSync(), isFalse);
     }
 
-    guardedTest('a recognised current version installs without a capabilities '
-        'file', () async {
+    guardedTest('a catalogue-capable bundle and current engine install without '
+        'a capabilities file', () async {
       final run = await applyWith(installed: '0.9.98.2');
       expect(run.engine.installs, hasLength(1));
       expect(
@@ -1887,6 +1968,17 @@ void main() {
         isEmpty,
       );
     });
+
+    guardedTest(
+      'text-4 alone cannot prove catalogue support after a downgrade',
+      () async {
+        final run = await applyWith(
+          installed: '0.9.98.2',
+          catalogSupport: false,
+        );
+        expectBlocked(run, SemanticIncompatibilityReason.updateOtzaria);
+      },
+    );
 
     guardedTest(
       'a recognised old version is blocked as updateOtzaria',
@@ -1930,7 +2022,7 @@ void main() {
       'a capabilities file of another executable proves nothing',
       () async {
         final run = await applyWith(
-          launchPath: '/opt/otzaria/otzaria',
+          launchPath: catalogExecutable(),
           capabilitiesJson:
               '{"appVersion":"0.9.99","exePath":"/elsewhere/otzaria"}',
         );
@@ -1940,9 +2032,11 @@ void main() {
     guardedTest('a capabilities file of the same executable proves the '
         'version when none is installed', () async {
       final run = await applyWith(
-        launchPath: '/opt/otzaria/otzaria',
-        capabilitiesJson:
-            '{"appVersion":"0.9.98.2","exePath":"/opt/otzaria/otzaria"}',
+        launchPath: catalogExecutable(),
+        capabilitiesJson: jsonEncode({
+          'appVersion': '0.9.98.2',
+          'exePath': catalogExecutable(),
+        }),
       );
       expect(run.engine.installs, hasLength(1));
     });

@@ -21,6 +21,8 @@ import 'package:launcher_app/src/shell/shell_tasks.dart';
 import 'package:library_manager/library_manager.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
+import 'package:seforim_library_updater/seforim_library_updater.dart'
+    show LibraryUpdatePlan;
 
 import 'test_harness.dart';
 import 'test_support.dart';
@@ -32,6 +34,7 @@ class _StatusManager extends LibraryManager {
 
   SmartSearchStatus? status;
   bool consent;
+  bool dbUpdate = false;
   Object? warning;
   SmartSearchStatus? afterApply;
   bool semanticPeek = false;
@@ -67,6 +70,12 @@ class _StatusManager extends LibraryManager {
       semanticPending: status?.installable ?? false,
       semanticConsentGranted: consent,
       semanticStatus: status,
+      semanticIncompatibility:
+          status?.incompatibility as SemanticEngineIncompatibleException?,
+      plan: dbUpdate
+          ? LibraryUpdatePlan.delta(
+              localVersion: 30, targetVersion: 31, steps: const [])
+          : null,
     );
   }
 
@@ -418,6 +427,43 @@ void main() {
       });
     }
 
+    for (final reason in [
+      SemanticIncompatibilityReason.updateOtzaria,
+      SemanticIncompatibilityReason.otzariaUnproven,
+    ]) {
+      test('catalogue support $reason requires app first and a fresh check',
+          () async {
+        await check(
+          SmartSearchStatus(
+            state: SmartSearchState.unsupported,
+            reason: SmartSearchReason.appCannotRead,
+            incompatibility: SemanticEngineIncompatibleException(
+                lineTextVersion: 4, keyVersion: 1, reason: reason),
+          ),
+          consent: true,
+          mirroredAppVersion: '0.10.4',
+        );
+        expect(controller.awaitsOtzariaUpdate, isTrue);
+        manager.status = _status(SmartSearchState.readyOnDrive);
+        await controller.checkForUpdate(fresh: true);
+        expect(controller.awaitsOtzariaUpdate, isFalse);
+      });
+    }
+
+    test('a newer tool requirement does not reorder the app update', () async {
+      await check(
+        const SmartSearchStatus(
+          state: SmartSearchState.unsupported,
+          incompatibility: SemanticEngineIncompatibleException(
+            lineTextVersion: 5,
+            keyVersion: 1,
+          ),
+        ),
+        mirroredAppVersion: '0.10.4',
+      );
+      expect(controller.awaitsOtzariaUpdate, isFalse);
+    });
+
     test('חיפוש חכם של גרסת ספרייה אחרת בכונן נאמר כגרסה, לא כדור מודל',
         () async {
       await check(_status(SmartSearchState.driveNotMatching,
@@ -765,6 +811,47 @@ void main() {
           AppL10n.strings.libraryDomain.semanticStatusDriveNotMatching);
     });
 
+    test('catalogue support is checked after the app before applying the DB',
+        () async {
+      final manager = _StatusManager(
+        temporary.path,
+        const SmartSearchStatus(
+          state: SmartSearchState.unsupported,
+          reason: SmartSearchReason.appCannotRead,
+          incompatibility: SemanticEngineIncompatibleException(
+            lineTextVersion: 4,
+            keyVersion: 1,
+            reason: SemanticIncompatibilityReason.updateOtzaria,
+          ),
+        ),
+        consent: true,
+      )..dbUpdate = true;
+      final library = LibraryModuleController(
+        dataDir: temporary.path,
+        manager: manager,
+        mirroredOtzariaUpdate: () async => '0.10.4',
+      );
+      addTearDown(library.dispose);
+      await library.checkForUpdate();
+      manager.afterApply = _status(SmartSearchState.installedVerified);
+      final app = _FlowApp(onInstall: () {
+        expect(manager.status?.state, SmartSearchState.unsupported);
+        manager.status = _status(SmartSearchState.readyOnDrive);
+      });
+      final host = _FlowHost();
+      addTearDown(host.tasks.dispose);
+      await UpdateHereFlow(
+        app: app,
+        library: LibraryModulePort(library),
+        plugins: _FlowPlugins(),
+        host: host,
+      ).run(const [GuidanceItem.app, GuidanceItem.library]);
+      expect(host.tasks.updateTask!.stages,
+          [GuidanceItem.app, GuidanceItem.library]);
+      expect(host.tasks.updateTask!.phase, UpdateHereTaskPhase.done);
+      expect(library.semanticAllClear, isTrue);
+    });
+
     test('החיפוש החכם סגור: דילוג בלי הערה, כבעבר', () async {
       final (task, _) = await run(_status(SmartSearchState.installedVerified));
       expect(task.outcomes[GuidanceItem.library], StageOutcome.skipped);
@@ -897,6 +984,9 @@ void main() {
 }
 
 class _FlowApp implements UpdateHereApp {
+  _FlowApp({this.onInstall});
+
+  final void Function()? onInstall;
   @override
   bool isInstalled = true;
   @override
@@ -916,6 +1006,7 @@ class _FlowApp implements UpdateHereApp {
 
   @override
   Future<AppInstallOutcome> installWithWizard() async {
+    onInstall?.call();
     hasUpdateAvailable = false;
     return AppInstallOutcome.installed;
   }

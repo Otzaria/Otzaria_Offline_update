@@ -179,6 +179,26 @@ void main() {
     expect(second.failed, 0);
   });
 
+  test(
+    'old model cleanup preserves lock inodes and their parent directories',
+    () async {
+      seedMirror();
+      final model = p.join(mirror, 'v1-a', 'meivin-round2-onnx');
+      final lock = write(
+        p.join(model, 'nested', 'model.onnx.LOCK'),
+        'lock inode',
+      );
+      write(p.join(model, 'nested', 'obsolete.bin'), 'old');
+      await cleanSemanticLegacyLeftovers(mirrorDir: mirror, readOnly: false);
+      expect(lock.readAsStringSync(), 'lock inode');
+      expect(File(p.join(model, 'model.json')).existsSync(), isFalse);
+      expect(
+        File(p.join(model, 'nested', 'obsolete.bin')).existsSync(),
+        isFalse,
+      );
+    },
+  );
+
   test('read-only touches nothing', () async {
     seedMirror();
     seedState();

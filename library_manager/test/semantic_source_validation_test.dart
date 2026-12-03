@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/testing.dart';
+import 'package:library_manager/src/services/semantic_catalog_store.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_search_engine/otzaria_search_engine.dart'
@@ -321,12 +322,28 @@ void main() {
 
   test('a missing mirror is reported as missing data on the drive', () async {
     await File(p.join(mirror, SemanticSearchAssets.manifestFileName)).delete();
+    final cache = File(SemanticCatalogStore(mirror).path);
+    final json = jsonDecode(await cache.readAsString()) as Map;
+    json.remove('mirrorManifest');
+    await cache.writeAsString(jsonEncode(json));
     await rejectsWithoutChanges(
       localFailure(
         AppL10n.strings.libraryDomain.semanticStatusNeedsDriveDownload,
       ),
     );
   });
+
+  test(
+    'a missing compatibility index keeps the committed mirror usable',
+    () async {
+      await File(
+        p.join(mirror, SemanticSearchAssets.manifestFileName),
+      ).delete();
+      await install();
+      expect(engine.installs, hasLength(1));
+      expect(requests, 0);
+    },
+  );
 
   test('the local check does not hash the vector archive', () async {
     final source = sources['vectors']!;
