@@ -3652,6 +3652,14 @@ class _LibraryDomain extends LibraryDomainStrings {
       'ספריית אוצריא עודכנה, אך התקנת הקבצים הנלווים ($names) נכשלה — ולכן ההצעה לעדכן '
       'את ספריית אוצריא תחזור.';
   @override
+  String get semanticSettingsWriteFailed =>
+      'לא ניתן היה להפעיל את החיפוש החכם בהגדרות של אוצריא. '
+      'יש לפתוח את אוצריא פעם אחת, לסגור אותה ולנסות שוב.';
+  @override
+  String semanticFolderNotOwned(String path) =>
+      'בתיקייה ${_ltr(path)} יש קבצים שאינם של החיפוש החכם, '
+      'ולכן היא לא נדרסה.';
+  @override
   String libraryLocationNeedsManualSetting(String dbPath) =>
       'ספריית אוצריא הותקנה ב-${_ltr(dbPath)}, אך לא ניתן היה לעדכן את ההגדרות של אוצריא. '
       'יש לפתוח את אוצריא ולהצביע על התיקייה הזו במסך שבו בוחרים את מיקום הספרייה באוצריא.';

@@ -2475,7 +2475,7 @@ class LibraryManager {
                 dataRootPath: root,
               )) {
             throw StateError(
-              AppL10n.strings.libraryDomain.companionsInstallFailed(name),
+              AppL10n.strings.libraryDomain.semanticSettingsWriteFailed,
             );
           }
           // A successful write is not proof: the same check as at the start,
