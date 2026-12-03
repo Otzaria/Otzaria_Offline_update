@@ -5,7 +5,11 @@ import 'dart:isolate';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart'
-    show DiskSpaceProbe, kDefaultMaxExtractedBytes, withFileOperationLock;
+    show
+        DiskSpaceProbe,
+        PatchDownloader,
+        kDefaultMaxExtractedBytes,
+        withFileOperationLock;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import 'companion_assets.dart';
@@ -75,12 +79,16 @@ class CompanionAssetsInstaller {
   const CompanionAssetsInstaller({
     this.freeBytesFor,
     this.maxOutputBytes = kDefaultMaxExtractedBytes,
+    this.mirrorReadOnly = false,
   }) : assert(maxOutputBytes > 0);
 
   /// Replaces the disk probe, for tests.
   final int? Function(String path)? freeBytesFor;
 
   final int maxOutputBytes;
+
+  /// Disables mirror writes even when the filesystem itself permits them.
+  final bool mirrorReadOnly;
 
   /// שם תיקיית ה-PDF של התלמוד בתוך תיקיית הספרייה
   /// (`DatabaseConstants.talmudBavliFolderName`).
@@ -603,34 +611,46 @@ class CompanionAssetsInstaller {
         final stage = strings.companionInstalling(strings.companionTalmudName);
         onStage?.call(stage);
         final tarPath = p.join(work.path, 'talmud.tar');
-        String? digest;
-        if (!await timedInstallStage(
-          'talmud.zstd',
-          () => ZstdFileDecompressor.decompressFileToFile(
-            source.path,
-            tarPath,
-            maxOutputBytes: maxOutputBytes,
-            isCancelled: isCancelled,
-            onOutputProgress: (written) =>
-                onProgress?.call(stage, written, null),
-            onSourceDigest: entry.sha256 == null ? null : (hex) => digest = hex,
-          ),
-        )) {
-          throw StateError(
-            strings.companionExtractionFailed(strings.companionTalmudName),
-          );
-        }
-        _verifyDigest(entry, digest, strings.companionTalmudName);
-        checkCompanionCancelled(isCancelled);
-        final expected = await timedInstallStage(
-          'talmud.readTar',
-          () => readCompanionTar(
-            tarPath,
-            rootName: talmudFolderName,
-            ignoredNames: {talmudVersionFileName, talmudContentsFileName},
-            maxOutputBytes: maxOutputBytes,
-            isCancelled: isCancelled,
-          ),
+        var verifiedSource = false;
+        final expected = await _guardDamagedSource(
+          mirrorDir,
+          source.path,
+          () async {
+            verifiedSource = false;
+            String? digest;
+            if (!await timedInstallStage(
+              'talmud.zstd',
+              () => ZstdFileDecompressor.decompressFileToFile(
+                source.path,
+                tarPath,
+                maxOutputBytes: maxOutputBytes,
+                isCancelled: isCancelled,
+                onOutputProgress: (written) =>
+                    onProgress?.call(stage, written, null),
+                onSourceDigest: entry.sha256 == null
+                    ? null
+                    : (hex) => digest = hex,
+              ),
+            )) {
+              throw StateError(
+                strings.companionExtractionFailed(strings.companionTalmudName),
+              );
+            }
+            _verifyDigest(entry, digest, source);
+            verifiedSource = entry.sha256 != null;
+            checkCompanionCancelled(isCancelled);
+            return timedInstallStage(
+              'talmud.readTar',
+              () => readCompanionTar(
+                tarPath,
+                rootName: talmudFolderName,
+                ignoredNames: {talmudVersionFileName, talmudContentsFileName},
+                maxOutputBytes: maxOutputBytes,
+                isCancelled: isCancelled,
+              ),
+            );
+          },
+          sourceVerified: () => verifiedSource,
         );
         final expectedBytes = expected.fold<int>(
           0,
@@ -818,54 +838,59 @@ class CompanionAssetsInstaller {
         final stage = strings.companionInstalling(strings.companionCatalogName);
         onStage?.call(stage);
         final staged = p.join(work.path, catalogDatabaseFileName);
-        if (entry.compressed) {
-          String? digest;
-          if (!await timedInstallStage(
-            'catalog.zstd',
-            () => ZstdFileDecompressor.decompressFileToFile(
-              source.path,
-              staged,
-              maxOutputBytes: maxOutputBytes,
-              isCancelled: isCancelled,
-              onOutputProgress: (written) =>
-                  onProgress?.call(stage, written, null),
-              onSourceDigest: entry.sha256 == null
-                  ? null
-                  : (hex) => digest = hex,
-            ),
-          )) {
-            throw StateError(
-              strings.companionExtractionFailed(strings.companionCatalogName),
+        var verifiedSource = false;
+        await _guardDamagedSource(mirrorDir, source.path, () async {
+          verifiedSource = false;
+          if (entry.compressed) {
+            String? digest;
+            if (!await timedInstallStage('catalog.zstd', () async {
+              final ok = await ZstdFileDecompressor.decompressFileToFile(
+                source.path,
+                staged,
+                maxOutputBytes: maxOutputBytes,
+                isCancelled: isCancelled,
+                onOutputProgress: (written) =>
+                    onProgress?.call(stage, written, null),
+                onSourceDigest: entry.sha256 == null
+                    ? null
+                    : (hex) => digest = hex,
+              );
+              if (ok) _verifyDigest(entry, digest, source);
+              return ok;
+            })) {
+              throw StateError(
+                strings.companionExtractionFailed(strings.companionCatalogName),
+              );
+            }
+          } else {
+            await timedInstallStage(
+              'catalog.copyHash',
+              () => _copyVerified(
+                mirrorDir,
+                source,
+                staged,
+                entry,
+                stage,
+                onProgress,
+                isCancelled,
+              ),
             );
           }
-          _verifyDigest(entry, digest, strings.companionCatalogName);
-        } else {
+          verifiedSource = entry.sha256 != null;
+          checkCompanionCancelled(isCancelled);
+          // Validate before stamping can turn empty output into a
+          // metadata-only database that passes quick_check.
+          await _verifyCatalogHeader(staged);
+          checkCompanionCancelled(isCancelled);
           await timedInstallStage(
-            'catalog.copyHash',
-            () => _copyVerified(
-              source,
+            'catalog.verifyStamp',
+            () => _verifyAndStampCatalogOffUi(
               staged,
-              entry,
-              stage,
-              onProgress,
-              isCancelled,
+              entry.version,
+              AppL10n.language,
             ),
           );
-        }
-        checkCompanionCancelled(isCancelled);
-        // Opening an empty output in write mode would create a fresh database
-        // with only db_meta, which quick_check would then accept. Validate the
-        // original SQLite header before version stamping can modify it.
-        await _verifyCatalogHeader(staged);
-        checkCompanionCancelled(isCancelled);
-        await timedInstallStage(
-          'catalog.verifyStamp',
-          () => _verifyAndStampCatalogOffUi(
-            staged,
-            entry.version,
-            AppL10n.language,
-          ),
-        );
+        }, sourceVerified: () => verifiedSource);
         for (final path in paths) {
           final type = FileSystemEntity.typeSync(path, followLinks: false);
           if (type != FileSystemEntityType.notFound &&
@@ -897,7 +922,7 @@ class CompanionAssetsInstaller {
       final header = await file.read(16);
       if (await file.length() < 100 ||
           latin1.decode(header) != 'SQLite format 3\u0000') {
-        throw FormatException(
+        throw CompanionContentException(
           AppL10n.strings.libraryDomain.companionExtractionFailed(
             AppL10n.strings.libraryDomain.companionCatalogName,
           ),
@@ -969,6 +994,7 @@ class CompanionAssetsInstaller {
         await timedInstallStage(
           'dictionary.copyHash',
           () => _copyVerified(
+            mirrorDir,
             source,
             staged,
             entry,
@@ -1052,6 +1078,70 @@ class CompanionAssetsInstaller {
     });
   }
 
+  // A second read avoids discarding a good asset after a transient USB read.
+  Future<T> _guardDamagedSource<T>(
+    String mirrorDir,
+    String sourcePath,
+    Future<T> Function() body, {
+    bool Function()? sourceVerified,
+  }) async {
+    for (var attempt = 0; ; attempt++) {
+      try {
+        return await body();
+      } catch (error) {
+        final corrupt =
+            error is CompanionContentException ||
+            error is CompanionChecksumMismatch ||
+            (error is ZstdStreamException &&
+                error is! ZstdOutputLimitExceeded &&
+                error is! ZstdResourceException &&
+                error is! ZstdCancelledException);
+        if (!corrupt) rethrow;
+        if (attempt == 0) continue;
+        if (error is CompanionContentException &&
+            (sourceVerified?.call() ?? false)) {
+          rethrow;
+        }
+        throw await _damagedDriveFile(mirrorDir, sourcePath);
+      }
+    }
+  }
+
+  Future<FormatException> _damagedDriveFile(
+    String mirrorDir,
+    String sourcePath,
+  ) async {
+    // The online peek checks size only: a missing source schedules a repair.
+    final mirrorPath = p.normalize(p.absolute(mirrorDir));
+    if (!mirrorReadOnly &&
+        p.isWithin(mirrorPath, p.normalize(p.absolute(sourcePath)))) {
+      try {
+        final root = await Directory(mirrorDir).resolveSymbolicLinks();
+        if (p.isWithin(root, await File(sourcePath).resolveSymbolicLinks())) {
+          for (final path in [
+            sourcePath,
+            PatchDownloader.resumeSidecarPath(sourcePath),
+          ]) {
+            try {
+              final file = File(path);
+              if (p.isWithin(mirrorPath, p.normalize(p.absolute(path))) &&
+                  p.isWithin(root, await file.resolveSymbolicLinks())) {
+                await file.delete();
+              }
+            } on FileSystemException {
+              // A locked file must not hide the original content failure.
+            }
+          }
+        }
+      } on FileSystemException {
+        // The drive may already have been removed.
+      }
+    }
+    return FormatException(
+      AppL10n.strings.libraryDomain.localFileHashMismatch(sourcePath),
+    );
+  }
+
   File _readyMirrorFile(String mirrorDir, CompanionMirrorEntry entry) {
     if (!_mirrorFileReady(mirrorDir, entry)) {
       throw StateError(AppL10n.strings.libraryDomain.companionsMirrorMissing);
@@ -1060,6 +1150,7 @@ class CompanionAssetsInstaller {
   }
 
   Future<void> _copyVerified(
+    String mirrorDir,
     File source,
     String destination,
     CompanionMirrorEntry entry,
@@ -1068,27 +1159,27 @@ class CompanionAssetsInstaller {
     bool Function()? isCancelled,
   ) async {
     final expectedSize = entry.size > 0 ? entry.size : await source.length();
-    await copyCompanionFile(
-      source: source,
-      destination: destination,
-      maxOutputBytes: maxOutputBytes,
-      expectedSize: expectedSize,
-      expectedSha256: entry.sha256,
-      isCancelled: isCancelled,
-      onProgress: (written) => onProgress?.call(stage, written, expectedSize),
+    await _guardDamagedSource(
+      mirrorDir,
+      source.path,
+      () => copyCompanionFile(
+        source: source,
+        destination: destination,
+        maxOutputBytes: maxOutputBytes,
+        expectedSize: expectedSize,
+        expectedSha256: entry.sha256,
+        isCancelled: isCancelled,
+        onProgress: (written) => onProgress?.call(stage, written, expectedSize),
+      ),
     );
   }
 
-  void _verifyDigest(CompanionMirrorEntry entry, String? actual, String name) {
+  void _verifyDigest(CompanionMirrorEntry entry, String? actual, File source) {
     final expected = entry.sha256;
     if (expected == null) return;
     if (actual == null || actual.toLowerCase() != expected.toLowerCase()) {
-      throw StateError(
-        AppL10n.strings.libraryDomain.checksumMismatchDetailed(
-          name,
-          expected,
-          actual ?? '',
-        ),
+      throw CompanionChecksumMismatch(
+        AppL10n.strings.libraryDomain.localFileHashMismatch(source.path),
       );
     }
   }
@@ -1111,13 +1202,17 @@ Future<void> _verifyAndStampCatalogOffUi(
 
 void _verifyAndStampCatalog(String path, int? version, AppLanguage language) {
   AppL10n.use(language);
-  final db = sqlite3.sqlite3.open(
-    path,
-    mode: version == null
-        ? sqlite3.OpenMode.readOnly
-        : sqlite3.OpenMode.readWrite,
+  sqlite3.Database? db;
+  final failure = AppL10n.strings.libraryDomain.companionExtractionFailed(
+    AppL10n.strings.libraryDomain.companionCatalogName,
   );
   try {
+    db = sqlite3.sqlite3.open(
+      path,
+      mode: version == null
+          ? sqlite3.OpenMode.readOnly
+          : sqlite3.OpenMode.readWrite,
+    );
     if (version != null) {
       db.execute('PRAGMA journal_mode = DELETE');
       db.execute(
@@ -1131,14 +1226,16 @@ void _verifyAndStampCatalog(String path, int? version, AppLanguage language) {
     }
     final result = db.select('PRAGMA quick_check');
     if (result.length != 1 || result.first.values.single != 'ok') {
-      throw StateError(
-        AppL10n.strings.libraryDomain.companionExtractionFailed(
-          AppL10n.strings.libraryDomain.companionCatalogName,
-        ),
-      );
+      throw CompanionContentException(failure);
     }
+  } on sqlite3.SqliteException catch (error) {
+    if (error.resultCode == sqlite3.SqlError.SQLITE_CORRUPT ||
+        error.resultCode == sqlite3.SqlError.SQLITE_NOTADB) {
+      throw CompanionContentException(failure);
+    }
+    rethrow;
   } finally {
-    db.close();
+    db?.close();
   }
 }
 

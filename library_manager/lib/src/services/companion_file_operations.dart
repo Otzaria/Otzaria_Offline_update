@@ -14,6 +14,16 @@ import 'storage_guard.dart';
 
 typedef CompanionTarEntry = ({String path, int offset, int size});
 
+/// A decoded archive or database failed its content validation.
+class CompanionContentException extends FormatException {
+  const CompanionContentException(super.message);
+}
+
+/// The bytes read from the source do not hash to the expected sha256.
+class CompanionChecksumMismatch extends FormatException {
+  const CompanionChecksumMismatch(super.message);
+}
+
 void checkCompanionCancelled(bool Function()? isCancelled) {
   if (isCancelled?.call() == true) throw const PatchDownloadCancelled();
 }
@@ -127,7 +137,7 @@ Future<int> copyCompanionFile({
     final digest = hasher?.close();
     if (expectedSha256 != null &&
         digest?.toLowerCase() != expectedSha256.toLowerCase()) {
-      throw FormatException(
+      throw CompanionChecksumMismatch(
         AppL10n.strings.libraryDomain.checksumMismatchDetailed(
           p.basename(source.path),
           expectedSha256,
@@ -370,8 +380,22 @@ List<CompanionTarEntry> _readTar(
         ));
       },
     );
-    if (entries.isEmpty || input.position > input.fileLength) invalid();
+    if (entries.isEmpty || input.position > input.fileLength) {
+      throw CompanionContentException(
+        AppL10n.strings.libraryDomain.companionExtractionFailed(rootName),
+      );
+    }
     return entries;
+  } on ArchiveException catch (error) {
+    if (error.message == 'Invalid tar header' ||
+        error.message == 'Invalid tar header checksum' ||
+        error.message.startsWith('Invalid tar file size:') ||
+        error.message.startsWith('Tar header field is out of range')) {
+      throw CompanionContentException(
+        AppL10n.strings.libraryDomain.companionExtractionFailed(rootName),
+      );
+    }
+    rethrow;
   } finally {
     input.closeSync();
   }
@@ -393,7 +417,7 @@ class _CancellableTarInput extends InputFileStream {
   InputStream readBytes(int count) {
     checkCancelled();
     if (count < 0 || count > length) {
-      throw FormatException(
+      throw CompanionContentException(
         AppL10n.strings.libraryDomain.localFileSizeMismatch(
           count,
           length,
