@@ -1972,6 +1972,8 @@ abstract class LibraryDomainStrings {
   String get companionsMirrorMissing;
   String companionStillPendingAfterInstall(String name);
   String companionsInstallFailed(String names);
+  String get semanticSettingsWriteFailed;
+  String semanticFolderNotOwned(String path);
 
   /// אחרי התקנה טרייה שלא הצלחנו לכוון אליה את ההגדרה של אוצריא. אוצריא
   /// אינה סורקת את ברירת המחדל שלה, ולכן בלי ההוראה הזו היא נפתחת על
