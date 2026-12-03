@@ -246,6 +246,54 @@ void main() {
       );
     });
 
+    test('מוחק נעילות patch שאינן בתוכנית ומשאיר את שלה', () async {
+      final tmp = Directory(
+        const OfflineLibraryDbRecoveryService().patchTmpDirFor(dbPath),
+      )..createSync(recursive: true);
+      const stale = [
+        'patch-v35-v37.db.lock',
+        'patch-v37-v38.db.lock',
+        'patch-v37-v38.db.zst.lock',
+      ];
+      const kept = [
+        'patch-v4-v5.db.lock',
+        'patch-v4-v5.db.zst.lock',
+        'verify_total_bytes.txt',
+        'verify_table_bytes.json',
+      ];
+      for (final name in [...stale, ...kept]) {
+        File(p.join(tmp.path, name)).writeAsStringSync('');
+      }
+      final edge = PatchEdge(
+        manifest: _manifest(),
+        patchFileUrls: const {},
+        manifestUrl: 'manifest.json',
+      );
+
+      await expectLater(
+        applier.applyDelta(
+          plan: LibraryUpdatePlan.delta(
+            localVersion: 4,
+            targetVersion: 5,
+            steps: [edge],
+          ),
+          dbPath: dbPath,
+        ),
+        throwsA(isA<LibraryApplyException>()),
+      );
+
+      for (final name in stale) {
+        expect(
+          File(p.join(tmp.path, name)).existsSync(),
+          isFalse,
+          reason: name,
+        );
+      }
+      for (final name in kept) {
+        expect(File(p.join(tmp.path, name)).existsSync(), isTrue, reason: name);
+      }
+    });
+
     test('ביטול נבדק לפני כל שלב, עם ההודעה מ-otzaria_l10n', () async {
       await expectLater(
         applier.applyDelta(

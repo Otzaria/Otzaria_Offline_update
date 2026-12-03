@@ -229,6 +229,7 @@ class LibraryUpdateApplier {
     final tmpDir = Directory(_recovery.patchTmpDirFor(dbPath));
     await _deleteStaleExtracting(tmpDir);
     final steps = plan.deltaSteps;
+    await _deleteStalePatchLocks(tmpDir, steps);
 
     final hintFile = File(p.join(tmpDir.path, _verifyHintFileName));
     var verifyTotalHint = _readIntQuietly(hintFile);
@@ -1472,6 +1473,33 @@ class LibraryUpdateApplier {
       if (!dir.existsSync()) return;
       await for (final e in dir.list(followLinks: false)) {
         if (e is File && e.path.endsWith('.extracting')) {
+          await _deleteQuietly(e.path);
+        }
+      }
+    } catch (_) {}
+  }
+
+  /// כל נעילת patch נלקחת רק תחת נעילת המסד שמוחזקת כאן, ולכן לאף אחד אין
+  /// נעילה פתוחה על sidecar של patch שאינו בתוכנית.
+  Future<void> _deleteStalePatchLocks(
+    Directory dir,
+    List<PatchEdge> steps,
+  ) async {
+    final keep = {
+      for (final step in steps)
+        for (final f in step.manifest.patchFiles) ...[
+          '${f.file}.lock',
+          '${extractedPatchFileName(f.file)}.lock',
+        ],
+    };
+    try {
+      if (!dir.existsSync()) return;
+      await for (final e in dir.list(followLinks: false)) {
+        final name = p.basename(e.path);
+        if (e is File &&
+            name.startsWith('patch-') &&
+            name.endsWith('.lock') &&
+            !keep.contains(name)) {
           await _deleteQuietly(e.path);
         }
       }
