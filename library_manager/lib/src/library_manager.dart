@@ -41,6 +41,7 @@ export 'services/library_update_applier.dart'
         LibraryApplyStage,
         LibraryApplyProgress,
         LibraryApplyException,
+        FileTooLargeForVolumeException,
         ExtractedDbVerifier;
 
 /// נזרק כשאין עדיין מראה מקומית להיבדק מולה — כלומר עוד לא בוצעה הורדה

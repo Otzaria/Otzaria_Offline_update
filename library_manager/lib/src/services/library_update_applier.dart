@@ -81,6 +81,17 @@ class LibraryApplyException implements Exception {
   String toString() => message;
 }
 
+/// הקובץ גדול ממה שמערכת הקבצים של [dir] מכילה (FAT32: מתחת ל-4GiB). סוג ולא
+/// טקסט, כדי שהמסך יציע פתרון ולא ינחש לפי ההודעה.
+class FileTooLargeForVolumeException extends LibraryApplyException {
+  FileTooLargeForVolumeException(String dir)
+    : this.at(dir, AppL10n.strings.libraryDomain.fileTooLargeForVolume(dir));
+
+  const FileTooLargeForVolumeException.at(this.dir, super.message);
+
+  final String dir;
+}
+
 /// Preserves the applier's message contract and the downloader's cancellation tag.
 class LibraryApplyCancelledException extends LibraryApplyException
     implements PatchDownloadCancelled {
@@ -1059,9 +1070,7 @@ class LibraryUpdateApplier {
       _throwIfCancelled(isCancelled);
       if (_isCorruptSource(e)) await deleteStaged();
       if (_isFileTooLargeError(e)) {
-        throw LibraryApplyException(
-          AppL10n.strings.libraryDomain.fileTooLargeForVolume(dir.path),
-        );
+        throw FileTooLargeForVolumeException(dir.path);
       }
       // קובץ שנפגם בכונן נופל בחילוץ, לפני השוואת ה-sha256.
       if (isLocalSource && _isCorruptSource(e)) {
@@ -1391,9 +1400,7 @@ class LibraryUpdateApplier {
   void _ensureFileFitsVolume(String dir, int fileSize) {
     if (fileSize <= DiskSpaceProbe.fatMaxFileBytes) return;
     if (!_isFatVolume(dir)) return;
-    throw LibraryApplyException(
-      AppL10n.strings.libraryDomain.fileTooLargeForVolume(dir),
-    );
+    throw FileTooLargeForVolumeException(dir);
   }
 
   static bool _isFileTooLargeError(Object error) =>

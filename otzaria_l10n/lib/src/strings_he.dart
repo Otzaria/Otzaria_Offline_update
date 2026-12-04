@@ -414,6 +414,40 @@ class _Task extends TaskStrings {
   String spaceBody(String needed, String free) =>
       'נדרשים \u2066$needed\u2069 ופנויים \u2066$free\u2069. פנה מקום בכונן ולחץ "נסה שוב" — מה שכבר ירד נשמר.';
   @override
+  String get fatTitle => 'הכונן אינו מסוגל להכיל את הספרייה';
+  @override
+  String fatBody(String dir) =>
+      'הכונן שבו נמצא ${_ltr(dir)} מפורמט ב-FAT32, ומערכת הקבצים הזו אינה יכולה '
+      'לשמור קובץ גדול מ-\u20664 GB\u2069. מסד הספרייה של אוצריא גדול מזה, ולכן '
+      'הכתיבה נעצרה באמצע, אף שיש בכונן מקום פנוי. זו מגבלה של פורמט הכונן, '
+      'לא מחסור במקום.';
+  @override
+  String get fatManualHint =>
+      'אפשר גם לבחור כונן אחר שמפורמט ב-NTFS או ב-exFAT. פירמוט הכונן מוחק '
+      'את כל מה שעליו.';
+  @override
+  String fatConvertButton(String drive) => 'המר את הכונן $drive ל-NTFS';
+  @override
+  String get fatConfirmTitle => 'להמיר את הכונן ל-NTFS?';
+  @override
+  String fatConfirmBody(String drive) =>
+      'ההמרה משנה את מערכת הקבצים של הכונן \u2066$drive\u2069 מ-FAT32 ל-NTFS, '
+      'בלי למחוק קבצים. היא אינה הפיכה: אי אפשר לחזור ל-FAT32 בלי פירמוט. '
+      'התקנים ישנים, כמו טלוויזיות וחלק מהנגנים, אינם קוראים NTFS, ו-Mac '
+      'קורא אותו בקריאה בלבד.\n\n'
+      'מומלץ מאוד לגבות לפני כן את כל מה שיש בכונן (להעתיק אותו למקום אחר). '
+      'ההמרה לא אמורה למחוק דבר, אבל תקלה באמצע, כמו ניתוק הכונן או הפסקת '
+      'חשמל, עלולה לפגוע בקבצים.\n\n'
+      'ההמרה עלולה להימשך דקות. אל תנתק את הכונן ואל תכבה את המחשב עד '
+      'שהחלון השחור ייסגר. יופיע אישור של מערכת ההפעלה.';
+  @override
+  String get fatConfirmAction => 'המר';
+  @override
+  String get fatConvertedSnack => 'הכונן הומר ל-NTFS. ממשיכים בהורדה.';
+  @override
+  String fatConvertFailedSnack(String detail) =>
+      'ההמרה לא הושלמה ($detail). סגור תוכנות שפתוחות מהכונן ונסה שוב.';
+  @override
   String get driveDamagedTitle => 'הכונן או קובץ בו פגומים';
   @override
   String driveDamagedBodyFor(DriveCheckTool tool, int? errno) =>

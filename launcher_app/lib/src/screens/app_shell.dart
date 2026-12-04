@@ -24,6 +24,7 @@ import '../services/after_launcher_update_store.dart';
 import '../services/app_paths.dart';
 import '../services/dialog_queue.dart';
 import '../services/drive_mode.dart';
+import '../services/fat_drive_converter.dart';
 import '../services/file_reveal.dart';
 import '../services/notices_seen_store.dart';
 import '../services/sleep_inhibitor.dart';
@@ -1083,6 +1084,44 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
 
   void _dismissTask() => _session.tasks.dismiss();
 
+  bool _convertingFat = false;
+
+  /// המרת כונן FAT32 ל-NTFS רק אחרי אישור מפורש, ובלי להמשיך אם נכשלה.
+  Future<void> _convertFatDrive(String dir) async {
+    if (_convertingFat) return;
+    const converter = FatDriveConverter();
+    final drive = converter.convertibleDrive(dir);
+    if (drive == null) return;
+    final t = context.strings.task;
+    _convertingFat = true;
+    try {
+      final approved = await showWarningDialog(
+        context: context,
+        title: t.fatConfirmTitle,
+        content: t.fatConfirmBody('$drive:'),
+        confirmText: t.fatConfirmAction,
+      );
+      if (!approved || !mounted) return;
+      final result = await converter.convert(dir);
+      if (!mounted) return;
+      switch (result.outcome) {
+        case FatConvertOutcome.converted:
+          UiSnack.showSuccess(t.fatConvertedSnack);
+          final task = _session.tasks.downloadTask;
+          if (task is DownloadTask &&
+              task.failure?.kind == DownloadFailureKind.fatVolume) {
+            unawaited(_session.downloadAll());
+          }
+        case FatConvertOutcome.cancelled:
+          break;
+        case FatConvertOutcome.failed:
+          UiSnack.showError(t.fatConvertFailedSnack(result.detail ?? ''));
+      }
+    } finally {
+      _convertingFat = false;
+    }
+  }
+
   void _leaveTaskTo(ShellSection section) {
     _session.tasks.leaveTask();
     unawaited(_goTo(section));
@@ -1121,6 +1160,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
             onHere: _updateHere,
             onCancelPreparing: s.abandonPreparingDownload,
             onHide: s.tasks.hideDownload,
+            onConvertFat: (dir) => unawaited(_convertFatDrive(dir)),
           ),
         );
       case UpdateHereTask():

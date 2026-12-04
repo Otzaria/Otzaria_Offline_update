@@ -266,6 +266,15 @@ abstract class TaskStrings {
   String get shabbatBody;
   String get spaceTitle;
   String spaceBody(String needed, String free);
+  String get fatTitle;
+  String fatBody(String dir);
+  String get fatManualHint;
+  String fatConvertButton(String drive);
+  String get fatConfirmTitle;
+  String fatConfirmBody(String drive);
+  String get fatConfirmAction;
+  String get fatConvertedSnack;
+  String fatConvertFailedSnack(String detail);
   String get driveDamagedTitle;
   String driveDamagedBodyFor(DriveCheckTool tool, int? errno);
   String get snapshotTitle;
