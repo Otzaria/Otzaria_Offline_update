@@ -1,3 +1,5 @@
+import 'package:library_manager/library_manager.dart'
+    show FileTooLargeForVolumeException;
 import 'package:otzaria_downloads/otzaria_downloads.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:seforim_library_updater/seforim_library_updater.dart';
@@ -15,17 +17,32 @@ final RegExp _network = RegExp(
 
 /// התעודה נדחתה — בנטפרי וכדומה בלי תעודת המסנן. "נסה שוב" לבדו לא יעזור.
 /// ניתוק אחר בלחיצת היד הוא רשת רגילה.
-final RegExp _blocked =
-    RegExp(r'CERTIFICATE_VERIFY_FAILED|CertificateException');
+final RegExp _blocked = RegExp(
+  r'CERTIFICATE_VERIFY_FAILED|CertificateException',
+);
 
 /// מסווג את סוף ההורדה למסך הכשל: [causes] (החריג) קודם ל-[errors] (טקסט),
-/// ו-[shabbat] — האתר דחה את התוספים.
+/// ו-[shabbat] — האתר דחה את התוספים. [isFatVolume] להזרקה בבדיקות.
 DownloadFailure classifyDownloadFailure({
   required List<MirrorComponent> failed,
   required Map<MirrorComponent, String?> errors,
   Map<MirrorComponent, Object?> causes = const {},
   required bool shabbat,
+  bool Function(String dir)? isFatVolume,
+  int? Function(String dir)? freeBytesFor,
 }) {
+  for (final component in failed) {
+    final tooLarge = causes[component];
+    if (tooLarge is FileTooLargeForVolumeException &&
+        (isFatVolume ?? DiskSpaceProbe.isKnownFat)(tooLarge.dir)) {
+      return DownloadFailure(
+        DownloadFailureKind.fatVolume,
+        components: failed,
+        dir: tooLarge.dir,
+        details: errors[component]?.trim(),
+      );
+    }
+  }
   final messages = [
     for (final component in failed)
       if (errors[component] case final error? when error.trim().isNotEmpty)
@@ -43,6 +60,21 @@ DownloadFailure classifyDownloadFailure({
             ? null
             : storageFullFromUpstream(error));
     if (full == null) continue;
+    // Unknown free space is not proof of FAT's per-file limit.
+    final fullDir = full.dir;
+    if (fullDir != null &&
+        full.neededBytes == null &&
+        (isFatVolume ?? DiskSpaceProbe.isKnownFat)(fullDir)) {
+      final freeNow = (freeBytesFor ?? DiskSpaceProbe.freeBytesFor)(fullDir);
+      if (freeNow != null && !DiskSpaceProbe.lacksSpace(freeNow, 0)) {
+        return DownloadFailure(
+          DownloadFailureKind.fatVolume,
+          components: failed,
+          dir: fullDir,
+          details: details,
+        );
+      }
+    }
     final needed = full.neededBytes;
     final free = full.freeBytes;
     final text = full.message ?? error;
@@ -80,16 +112,16 @@ DownloadFailure classifyDownloadFailure({
     for (final m in messages)
       if (!(shabbat && m.component == MirrorComponent.plugins)) m,
   ];
-  if (failed
-          .where((c) => !(shabbat && c == MirrorComponent.plugins))
-          .any((c) => switch (causes[c]) {
-                NetworkBlockedException() ||
-                NetworkCertificateException() =>
-                  true,
-                LibraryHttpException(:final isBlockedByFilter) =>
-                  isBlockedByFilter,
-                _ => false,
-              }) ||
+  if (failed.where((c) => !(shabbat && c == MirrorComponent.plugins)).any(
+            (c) => switch (causes[c]) {
+              NetworkBlockedException() ||
+              NetworkCertificateException() =>
+                true,
+              LibraryHttpException(:final isBlockedByFilter) =>
+                isBlockedByFilter,
+              _ => false,
+            },
+          ) ||
       withoutShabbat.any((m) => _blocked.hasMatch(m.error))) {
     return DownloadFailure(
       DownloadFailureKind.blocked,

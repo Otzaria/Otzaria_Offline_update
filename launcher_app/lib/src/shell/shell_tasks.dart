@@ -25,6 +25,9 @@ enum DownloadFailureKind {
   blocked,
   shabbat,
   diskSpace,
+
+  /// הכונן מפורמט ב-FAT32 והקובץ גדול מ-4GiB: לא חסר מקום, חסרה יכולת.
+  fatVolume,
   driveDamaged,
   snapshot,
   libraryInstaller,

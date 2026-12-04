@@ -422,6 +422,19 @@ class _Task extends TaskStrings {
   String spaceBody(String needed, String free) =>
       '$needed are needed and $free are free. Free up space on the drive and click "Try again" — what was already downloaded is saved.';
   @override
+  String get fatTitle => 'File size limit on the drive';
+  @override
+  String fatBody(String dir) =>
+      'The drive holding $dir uses a FAT file system, such as FAT32, '
+      'which cannot store a file of 4 GB or larger. The file cannot be saved '
+      'there even when enough space is free.';
+  @override
+  String get fatManualHint =>
+      'Copy this tool and its adjacent OtzariaData folder to another drive '
+      'with enough free space, already formatted as NTFS or exFAT, then run it '
+      'from there. This tool does not change the drive file system. Formatting '
+      'a drive erases everything on it.';
+  @override
   String get driveDamagedTitle => 'The drive or a file on it is damaged';
   @override
   String driveDamagedBodyFor(DriveCheckTool tool, int? errno) =>

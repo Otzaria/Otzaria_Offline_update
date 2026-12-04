@@ -414,6 +414,19 @@ class _Task extends TaskStrings {
   String spaceBody(String needed, String free) =>
       'נדרשים \u2066$needed\u2069 ופנויים \u2066$free\u2069. פנה מקום בכונן ולחץ "נסה שוב" — מה שכבר ירד נשמר.';
   @override
+  String get fatTitle => 'מגבלת גודל קובץ בכונן';
+  @override
+  String fatBody(String dir) =>
+      'מערכת הקבצים בכונן שבו נמצא ${_ltr(dir)} היא FAT, למשל FAT32, '
+      'שאינה יכולה לשמור קובץ בגודל של \u20664 GB\u2069 ומעלה. '
+      'לכן אי אפשר לשמור בו את הקובץ, גם כשיש מספיק מקום פנוי.';
+  @override
+  String get fatManualHint =>
+      'העתק את התוכנה ואת תיקיית ${_ltr('OtzariaData')} שלצידה לכונן אחר שיש בו '
+      'מספיק מקום פנוי ושכבר מפורמט ב-NTFS או ב-exFAT, והפעל אותה משם. '
+      'התוכנה אינה משנה את מערכת הקבצים של הכונן. פירמוט הכונן מוחק את כל '
+      'מה שעליו.';
+  @override
   String get driveDamagedTitle => 'הכונן או קובץ בו פגומים';
   @override
   String driveDamagedBodyFor(DriveCheckTool tool, int? errno) =>
