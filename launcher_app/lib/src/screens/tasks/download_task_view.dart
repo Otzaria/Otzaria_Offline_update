@@ -7,6 +7,7 @@ import 'package:otzaria_l10n/otzaria_l10n.dart' show DriveCheckTool;
 import '../../controllers/download_plan.dart'
     show LibrarySizeProbe, MirrorComponent, SemanticSearchAnswer;
 import '../../services/byte_size.dart';
+import '../../services/fat_drive_converter.dart';
 import '../../shell/shell_keys.dart';
 import '../../shell/shell_tasks.dart';
 import '../../theme/theme_exports.dart';
@@ -77,7 +78,11 @@ class DownloadTaskActions {
     required this.onHere,
     this.onCancelPreparing,
     this.onHide,
+    this.onConvertFat,
   });
+
+  /// "המר ל-NTFS" במסך כונן FAT32; מקבל את תיקיית הכונן. `null` — אין הצעה.
+  final ValueChanged<String>? onConvertFat;
 
   /// התשובה לשאלת החיפוש החכם; `null` = חזרה.
   final ValueChanged<SemanticSearchAnswer?> onAnswer;
@@ -269,6 +274,7 @@ class DownloadTaskView extends StatelessWidget {
           },
           actions: [retry, home],
         ),
+      DownloadFailureKind.fatVolume => _fatResult(context, failure, tech, home),
       DownloadFailureKind.driveDamaged => TaskResult(
           badge: const ResultBadge(
             kind: ResultBadgeKind.error,
@@ -303,6 +309,39 @@ class DownloadTaskView extends StatelessWidget {
           actions: [retry, home],
         ),
     };
+  }
+
+  Widget _fatResult(
+    BuildContext context,
+    DownloadFailure failure,
+    List<Widget> tech,
+    Widget home,
+  ) {
+    final t = context.strings.task;
+    final dir = failure.dir ?? '';
+    final drive = const FatDriveConverter().convertibleDrive(dir);
+    final onConvert = actions.onConvertFat;
+    return TaskResult(
+      badge: const ResultBadge(
+        kind: ResultBadgeKind.error,
+        icon: FluentIcons.storage_24_regular,
+      ),
+      title: t.fatTitle,
+      body: '${t.fatBody(dir)}\n\n${t.fatManualHint}',
+      extra: tech,
+      actions: [
+        if (drive != null && onConvert != null)
+          ActionButton.recommended(
+            key: ShellKeys.taskPrimary,
+            text: t.fatConvertButton('$drive:'),
+            icon: FluentIcons.storage_24_regular,
+            size: ActionButtonSize.lg,
+            expand: true,
+            onPressed: () => onConvert(dir),
+          ),
+        home,
+      ],
+    );
   }
 
   Widget _done(BuildContext context) {

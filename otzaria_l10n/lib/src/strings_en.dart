@@ -422,6 +422,43 @@ class _Task extends TaskStrings {
   String spaceBody(String needed, String free) =>
       '$needed are needed and $free are free. Free up space on the drive and click "Try again" — what was already downloaded is saved.';
   @override
+  String get fatTitle => 'The drive cannot hold the library';
+  @override
+  String fatBody(String dir) =>
+      'The drive holding $dir is formatted as FAT32, which cannot store a file '
+      'larger than 4 GB. The Otzaria library database is larger than that, so '
+      'writing stopped midway even though the drive has free space. This is a '
+      'limit of the drive format, not a lack of space.';
+  @override
+  String get fatManualHint =>
+      'You can also choose another drive formatted as NTFS or exFAT. '
+      'Formatting a drive erases everything on it.';
+  @override
+  String fatConvertButton(String drive) => 'Convert drive $drive to NTFS';
+  @override
+  String get fatConfirmTitle => 'Convert the drive to NTFS?';
+  @override
+  String fatConfirmBody(String drive) =>
+      'This changes the file system of drive $drive from FAT32 to NTFS '
+      'without deleting files. It cannot be undone: going back to FAT32 '
+      'requires formatting. Older devices such as TVs and some players cannot '
+      'read NTFS, and a Mac reads it as read-only.\n\n'
+      'We strongly recommend backing up everything on the drive first (copy '
+      'it somewhere else). The conversion is not supposed to delete anything, '
+      'but a failure midway, such as unplugging the drive or a power cut, can '
+      'damage files.\n\n'
+      'The conversion can take several minutes. Do not unplug the drive or '
+      'turn off the computer until the black window closes. The operating '
+      'system will ask for approval.';
+  @override
+  String get fatConfirmAction => 'Convert';
+  @override
+  String get fatConvertedSnack =>
+      'The drive was converted to NTFS. Continuing the download.';
+  @override
+  String fatConvertFailedSnack(String detail) =>
+      'The conversion did not finish ($detail). Close programs using the drive and try again.';
+  @override
   String get driveDamagedTitle => 'The drive or a file on it is damaged';
   @override
   String driveDamagedBodyFor(DriveCheckTool tool, int? errno) =>
