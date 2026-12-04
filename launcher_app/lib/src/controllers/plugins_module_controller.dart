@@ -13,6 +13,7 @@ import 'package:plugins_manager/plugins_manager.dart';
 import '../services/app_logger.dart';
 import '../services/byte_size.dart';
 import '../services/coalescing_loader.dart';
+import '../services/failure_text.dart';
 import '../services/known_plugins_store.dart';
 import '../services/storage_failure.dart';
 import '../services/store_app_destination_store.dart';
@@ -409,7 +410,7 @@ class PluginsModuleController extends ChangeNotifier
       status = PluginsModuleStatus.ready;
     } catch (e, st) {
       status = PluginsModuleStatus.error;
-      errorMessage = e.toString();
+      errorMessage = describeFailure(e);
       AppLogger.instance.error('טעינת קטלוג התוספים נכשלה', e, st);
     }
     notifyListeners();
@@ -845,7 +846,7 @@ class PluginsModuleController extends ChangeNotifier
       await load();
     } catch (e, st) {
       status = PluginsModuleStatus.error;
-      errorMessage = e.toString();
+      errorMessage = describeFailure(e);
       syncCause = e;
       if (!hasCatalogOnlineUpdate) {
         onlineStatus = null;
