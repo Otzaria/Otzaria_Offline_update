@@ -298,7 +298,7 @@ class DownloadTaskView extends StatelessWidget {
             icon: FluentIcons.important_24_filled,
           ),
           title: t.otherTitle(name),
-          body: t.otherBody,
+          body: failure.message ?? t.otherBody,
           extra: tech,
           actions: [retry, home],
         ),

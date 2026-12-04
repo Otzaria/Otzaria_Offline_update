@@ -10,6 +10,7 @@ import '../self_update/launcher_self_updater.dart';
 import '../self_update/launcher_version.dart';
 import '../services/app_logger.dart';
 import '../services/elevation.dart';
+import '../services/failure_text.dart';
 import 'dispose_guard.dart';
 import 'progress_notifier.dart';
 
@@ -184,7 +185,7 @@ class LauncherUpdateController extends ChangeNotifier
       errorMessage = null;
     } catch (e, st) {
       status = LauncherUpdateStatus.error;
-      errorMessage = e.toString();
+      errorMessage = describeFailure(e);
       failure = LauncherUpdateFailure.check;
       AppLogger.instance
           .error('LauncherUpdateController.checkForUpdate נכשל', e, st);
@@ -235,7 +236,7 @@ class LauncherUpdateController extends ChangeNotifier
       AppLogger.instance.error("הורדת גרסת הלאנצ'ר נכשלה", e, st);
       await _loadLocal();
       if (!hasUpdateReady) status = LauncherUpdateStatus.error;
-      errorMessage = e.toString();
+      errorMessage = describeFailure(e);
       failure = LauncherUpdateFailure.download;
       notifyListeners();
       return false;
@@ -265,7 +266,7 @@ class LauncherUpdateController extends ChangeNotifier
       AppLogger.instance.error("החלפת קובץ ההרצה של הלאנצ'ר נכשלה", e, st);
       await _loadLocal(cleanupLeftovers: false);
       if (!hasUpdateReady) status = LauncherUpdateStatus.error;
-      errorMessage = e.toString();
+      errorMessage = describeFailure(e);
       failure = LauncherUpdateFailure.install;
       needsElevation = Elevation.isAccessDenied(e);
       notifyListeners();

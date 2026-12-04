@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import '../../controllers/custom_apps_controller.dart';
 import '../../services/exe_icon_extractor.dart';
+import '../../services/failure_text.dart';
 import '../../services/native_file_dialogs.dart';
 import '../../theme/theme_exports.dart';
 import '../../widgets/widgets_exports.dart';
@@ -231,7 +232,7 @@ class _CustomAppFormDialogState extends State<CustomAppFormDialog> {
       if (stale()) return;
       setState(() {
         _isFetching = false;
-        _githubError = '$e';
+        _githubError = describeFailure(e);
       });
     }
   }

@@ -11,6 +11,7 @@ import '../services/app_logger.dart';
 import '../services/coalescing_loader.dart';
 import '../services/custom_app_detection_snapshot.dart';
 import '../services/exe_icon_extractor.dart';
+import '../services/failure_text.dart';
 import '../services/serial_queue.dart';
 import 'dispose_guard.dart';
 import 'progress_notifier.dart';
@@ -1150,7 +1151,7 @@ class CustomAppsController extends ChangeNotifier
       return null;
     } catch (e) {
       AppLogger.instance.warn('פעולה על תוכנה מותאמת נכשלה: $e');
-      errorMessage = '$e';
+      errorMessage = describeFailure(e);
       return null;
     } finally {
       _busyCount--;

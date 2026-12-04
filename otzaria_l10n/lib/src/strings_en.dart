@@ -150,6 +150,40 @@ class _Common extends CommonStrings {
       'A file on the drive is corrupted and unreadable${_enCode(errno)} — a '
       'drive or file system fault, not the network. ${_enCheck(tool)}, and if the error returns, '
       'replace the drive; what already arrived intact is kept.';
+  @override
+  String get failureNetwork =>
+      'The network connection dropped or is unstable. Check the connection '
+      'and try again — what already arrived is kept.';
+  @override
+  String failureFileInUse(String path) =>
+      'The file $path is in use by another program, so it cannot be written. '
+      'Close programs that have it open (including File Explorer) and try '
+      'again. If it keeps happening, antivirus may be scanning it; wait a '
+      'moment and retry.';
+  @override
+  String failureWriteProtected(String path) =>
+      'Writing to $path is blocked: the drive is write-protected or '
+      'read-only. Check for a lock switch on the drive, or remove the '
+      'protection in system settings, then try again.';
+  @override
+  String failurePathTooLong(String path) =>
+      'The path $path is too long for the system. Move the program to a '
+      'folder closer to the drive root and try again.';
+  @override
+  String failureDriveGone(String path) =>
+      'The drive of $path was disconnected or is not responding. Reconnect '
+      'it, wait for it to appear on the computer and try again — what '
+      'already arrived is kept.';
+  @override
+  String failureFileMissing(String path) =>
+      'The file $path was not found — deleted, moved, the drive was '
+      'disconnected, or antivirus quarantined it. Make sure the drive is '
+      'connected, check the antivirus quarantine, add the program folder to '
+      'its exclusions and try again.';
+  @override
+  String failureUnknown(String detail) =>
+      'An unexpected problem occurred. Try again; if it keeps happening, send '
+      'an error report from the program and keep these details: $detail';
 }
 
 class _Shell extends ShellStrings {
