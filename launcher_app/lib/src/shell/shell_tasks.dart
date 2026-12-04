@@ -41,9 +41,13 @@ class DownloadFailure {
     this.dir,
     this.errno,
     this.tool,
+    this.message,
   });
 
   final DownloadFailureKind kind;
+
+  /// ב-[DownloadFailureKind.other]: הסיבה כשהיא מוכרת, במקום הטקסט הכללי.
+  final String? message;
 
   /// הרכיבים שלא ירדו. מה שירד לפניהם נשאר בכונן.
   final List<MirrorComponent> components;

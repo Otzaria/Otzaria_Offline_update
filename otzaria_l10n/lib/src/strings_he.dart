@@ -150,6 +150,36 @@ class _Common extends CommonStrings {
   String storageDamagedUnknownDir(DriveCheckTool tool, int? errno) =>
       'קובץ בכונן פגום ואינו קריא${_heCode(errno)} — כשל בכונן או במערכת '
       'הקבצים, לא ברשת. ${_heCheck(tool)}, ואם השגיאה חוזרת — החלף כונן; מה שכבר ירד תקין נשמר.';
+  @override
+  String get failureNetwork =>
+      'החיבור לרשת נותק או שאינו יציב. בדוק את החיבור ונסה שוב — מה שכבר ירד '
+      'נשמר.';
+  @override
+  String failureFileInUse(String path) =>
+      'הקובץ ${_ltr(path)} בשימוש בתוכנה אחרת, ולכן אי אפשר לכתוב אליו. סגור '
+      'תוכנות שפתוחות עליו (גם סייר הקבצים) ונסה שוב. אם זה חוזר — ייתכן '
+      'שהאנטי-וירוס סורק אותו; המתן רגע ונסה שוב.';
+  @override
+  String failureWriteProtected(String path) =>
+      'הכתיבה אל ${_ltr(path)} חסומה: הכונן מוגן מפני כתיבה או שהוא במצב קריאה '
+      'בלבד. בדוק מתג נעילה בכונן, או הסר את ההגנה בהגדרות המערכת, ונסה שוב.';
+  @override
+  String failurePathTooLong(String path) =>
+      'הנתיב ${_ltr(path)} ארוך מדי למערכת. העבר את התוכנה לתיקייה קרובה יותר '
+      'לשורש הכונן ונסה שוב.';
+  @override
+  String failureDriveGone(String path) =>
+      'הכונן של ${_ltr(path)} נותק או שאינו מגיב. חבר אותו מחדש, המתן שיופיע '
+      'במחשב ונסה שוב — מה שכבר ירד נשמר.';
+  @override
+  String failureFileMissing(String path) =>
+      'הקובץ ${_ltr(path)} לא נמצא — נמחק, הועבר, הכונן נותק או שהאנטי-וירוס '
+      'בודד אותו. ודא שהכונן מחובר, בדוק את ההסגר של האנטי-וירוס, הוסף את '
+      'תיקיית התוכנה לחריגים ונסה שוב.';
+  @override
+  String failureUnknown(String detail) =>
+      'אירעה תקלה שהתוכנה אינה מכירה. נסה שוב; אם היא חוזרת, שלח דיווח שגיאה '
+      'מהתוכנה ושמור את הפרטים: ${_ltr(detail)}';
 }
 
 class _Shell extends ShellStrings {

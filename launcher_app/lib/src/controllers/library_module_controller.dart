@@ -8,6 +8,7 @@ import 'package:seforim_library_updater/seforim_library_updater.dart';
 
 import '../services/app_logger.dart';
 import '../services/elevation.dart';
+import '../services/failure_text.dart';
 import '../services/storage_failure.dart';
 import '../settings/app_settings.dart' show SemanticDownloadPreference;
 import 'dispose_guard.dart';
@@ -1170,7 +1171,7 @@ class LibraryModuleController extends ChangeNotifier
       targetVersion = null;
     } catch (e, st) {
       status = LibraryModuleStatus.error;
-      errorMessage = e.toString();
+      errorMessage = describeFailure(e);
       _lastCheck = null;
       mirrorSemanticIncompatibility = null;
       localDbUnreadable = e is LocalDbUnreadableException;
@@ -1451,7 +1452,7 @@ class LibraryModuleController extends ChangeNotifier
       status = LibraryModuleStatus.error;
       // מסד שיושב בתיקייה מוגנת (Program Files) נכשל כאן, וההודעה של מערכת
       // ההפעלה לבדה אינה אומרת למשתמש מה לעשות.
-      errorMessage = Elevation.describe(e);
+      errorMessage = describeFailure(e);
       needsElevation = Elevation.isAccessDenied(e);
       canRetryWithFullDownload =
           !useFullDownloadFallback && check.canFallBackToFullDownload;
