@@ -786,7 +786,7 @@ class UpdateHereTaskView extends StatelessWidget {
 }
 
 final RegExp _rawError = RegExp(
-  r'(Exception|Error)\b|errno|OS Error|Bad state|^\s*#\d',
+  r'(Exception|Error)\b(?=\s*[:(])|errno|OS Error|Bad state|^\s*#\d',
 );
 
 /// הערה על שלב שהצליח: כל שורה מקומית נשארת גלויה, ורק שורות של טקסט חריג
@@ -794,11 +794,10 @@ final RegExp _rawError = RegExp(
 ({String? body, String? details}) splitNoteAtRawError(String? note) {
   final lines = note?.trim().split('\n') ?? const <String>[];
   final raw = lines.where(_rawError.hasMatch).toList();
-  if (raw.isEmpty || raw.length == lines.length) {
-    return (body: note, details: null);
-  }
+  if (raw.isEmpty) return (body: note, details: null);
+  final body = lines.where((line) => !_rawError.hasMatch(line)).join('\n');
   return (
-    body: lines.where((line) => !_rawError.hasMatch(line)).join('\n'),
+    body: body.isEmpty ? null : body,
     details: raw.join('\n'),
   );
 }

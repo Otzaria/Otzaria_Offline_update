@@ -365,6 +365,19 @@ void main() {
       );
     });
 
+    test('שם תיקייה אינו הופך סיבה מתורגמת לשגיאה גולמית', () {
+      final reason = stringsOf().libraryDomain.semanticFolderNotOwned(
+            r'C:\Error\vectors',
+          );
+      final note = 'התקנת החיפוש החכם נכשלה.\n$reason';
+      expect(splitNoteAtRawError(note), (body: note, details: null));
+    });
+
+    test('הערה גולמית כולה עוברת לפרטים הטכניים', () {
+      const note = 'FileSystemException: denied\nOS Error: 5';
+      expect(splitNoteAtRawError(note), (body: null, details: note));
+    });
+
     testWidgets('ספרייה שדולגה עם הערה — לא "מעודכנת" בוי ירוק',
         (tester) async {
       await show(tester, 'librarySkippedNote');
