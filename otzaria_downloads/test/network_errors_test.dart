@@ -102,6 +102,15 @@ void main() {
     );
   });
 
+  test('UTF-8 פגום שמתחיל בתג אינו הוכחה לחסימת סינון', () {
+    expect(
+      () => decodeGithubJson(
+        http.Response.bytes([...utf8.encode('<html>'), 0xff], 200),
+      ),
+      throwsFormatException,
+    );
+  });
+
   test('כשל אישור TLS מקבל הודעה ייעודית', () async {
     final client = MockClient(
       (_) async => throw const HandshakeException('CERTIFICATE_VERIFY_FAILED'),

@@ -293,11 +293,11 @@ Future<Object?> githubGetJson(
 }
 
 Object? decodeGithubJson(http.Response response) {
+  final text = utf8.decode(response.bodyBytes);
   try {
-    return jsonDecode(utf8.decode(response.bodyBytes));
+    return jsonDecode(text);
   } on FormatException {
     // מסנן רשת עונה 200 עם עמוד HTML במקום ה-JSON.
-    final text = utf8.decode(response.bodyBytes, allowMalformed: true);
     if (text.trimLeft().startsWith('<')) {
       throw NetworkBlockedException(
         uri: response.request?.url ?? Uri.https(githubApiHost),
