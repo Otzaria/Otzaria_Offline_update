@@ -243,15 +243,17 @@ void main() {
 
     test('כשל בהשלמת הקובץ החסר מוחזר ככשל ולא כחריג', () async {
       final reported = <StorePlugin>[];
+      final entry = plugin(downloadUrl: '/api/plugins/a/download');
       final result = await manager(
         client: MockClient((_) async => http.Response('nope', 500)),
       ).directInstall(
-        plugin(downloadUrl: '/api/plugins/a/download'),
+        entry,
         onPluginUpdated: reported.add,
       );
 
       expect(result.success, isFalse);
-      expect(result.error, strings.pluginFileNotAvailable);
+      expect(result.error,
+          strings.httpStatusFor(500, entry.installTarget(null)!.downloadUrl));
       expect(reported, isEmpty);
     });
 
@@ -264,7 +266,12 @@ void main() {
       ).directInstall(entry);
 
       expect(result.success, isFalse);
-      expect(result.error, strings.pluginFileNotAvailable);
+      expect(
+        result.error,
+        strings.downloadedFileNotPluginDetail(
+          'reason=notZip:empty, size=13, head=3c68746d6c3e3c2f',
+        ),
+      );
       expect((await store.load()).plugins.single.localFiles, isEmpty);
       expect(
         Directory(store.pluginDir('a'))
@@ -272,6 +279,21 @@ void main() {
             .where((e) => p.basename(e.path).startsWith('plugin-1.0.0')),
         isEmpty,
       );
+    });
+
+    test('הורדה ידנית מחזירה את אבחון הקובץ שנדחה', () async {
+      final entry = plugin(downloadUrl: '/api/plugins/a/download');
+      await store.save(PluginCatalog(plugins: [entry]));
+      final result = await manager(
+        client: MockClient((_) async => http.Response('<html></html>', 200)),
+      ).directInstall(entry);
+      expect(result.success, isFalse);
+      expect(result.error, contains(strings.downloadedFileNotPlugin));
+      expect(result.error, contains('reason=notZip'));
+      expect(result.error, contains('size=13'));
+      expect(result.error, contains('head=3c68746d6c3e3c2f'));
+      expect(result.error, isNot(contains(temp.path)));
+      expect((await store.load()).plugins.single.localFiles, isEmpty);
     });
 
     test('קובץ חסר מושלם ונרשם בקטלוג לפני ההתקנה', () async {

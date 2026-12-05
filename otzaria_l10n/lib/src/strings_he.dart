@@ -3941,6 +3941,9 @@ class _PluginsDomain extends PluginsDomainStrings {
   @override
   String get downloadedFileNotPlugin => 'הקובץ שירד אינו קובץ תוסף תקין';
   @override
+  String downloadedFileNotPluginDetail(String detail) =>
+      '$downloadedFileNotPlugin [$detail]';
+  @override
   String get downloadedFileNotImage =>
       'הקובץ שירד אינו תמונה (ייתכן שזה דף חסימה של סינון)';
   @override
