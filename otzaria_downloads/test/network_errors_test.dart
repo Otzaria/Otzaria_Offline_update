@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
@@ -41,6 +42,72 @@ void main() {
               ),
             ),
       ),
+    );
+  });
+
+  test('עמוד HTML בסטטוס 200 מגיטהאב הוא חסימת סינון', () async {
+    final client = MockClient(
+      (request) async =>
+          http.Response('<html>blocked</html>', 200, request: request),
+    );
+
+    await expectLater(
+      githubGetJson(
+        client,
+        api,
+        timeout: const Duration(seconds: 5),
+        statusError: (status) => StateError('HTTP $status'),
+      ),
+      throwsA(
+        isA<NetworkBlockedException>()
+            .having((e) => e.uri.host, 'host', 'api.github.com'),
+      ),
+    );
+  });
+
+  test('HTML עם רווח ו-BOM מובילים, בלי request, הוא חסימה בסטטוס 200', () {
+    final body = [
+      0xEF, 0xBB, 0xBF, // BOM
+      ...utf8.encode(' \n<!DOCTYPE html><html></html>'),
+    ];
+
+    expect(
+      () => decodeGithubJson(http.Response.bytes(body, 200)),
+      throwsA(
+        isA<NetworkBlockedException>()
+            .having((e) => e.uri.host, 'host', 'api.github.com')
+            .having((e) => e.statusCode, 'statusCode', 200),
+      ),
+    );
+  });
+
+  test('גוף ריק ו-UTF-8 פגום נשארים FormatException', () {
+    expect(
+      () => decodeGithubJson(http.Response('', 200)),
+      throwsFormatException,
+    );
+    expect(
+      () => decodeGithubJson(
+        http.Response.bytes(
+            [...utf8.encode('{"name":"'), 0xff, 0x22, 0x7d], 200),
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('JSON פגום שאינו HTML נשאר FormatException', () {
+    expect(
+      () => decodeGithubJson(http.Response('{oops', 200)),
+      throwsFormatException,
+    );
+  });
+
+  test('UTF-8 פגום שמתחיל בתג אינו הוכחה לחסימת סינון', () {
+    expect(
+      () => decodeGithubJson(
+        http.Response.bytes([...utf8.encode('<html>'), 0xff], 200),
+      ),
+      throwsFormatException,
     );
   });
 
