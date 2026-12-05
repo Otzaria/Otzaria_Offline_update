@@ -28,8 +28,6 @@ abstract final class PluginManifestReader {
   static Map<String, dynamic>? read(String pluginFilePath) =>
       readDetailed(pluginFilePath).manifest;
 
-  /// \u05DB\u05DE\u05D5 [read], \u05D0\u05D1\u05DC \u05DE\u05D7\u05D6\u05D9\u05E8 \u05D2\u05DD \u05D0\u05EA \u05E1\u05D9\u05D1\u05EA \u05D4\u05DB\u05E9\u05DC, \u05DB\u05D3\u05D9 \u05E9\u05D4\u05D9\u05D5\u05DE\u05DF \u05D9\u05D1\u05D3\u05D9\u05DC \u05E7\u05D5\u05D1\u05E5 \u05E9\u05D0\u05D9\u05E0\u05D5 ZIP
-  /// \u05DE\u05E9\u05D2\u05D9\u05D0\u05EA \u05E7\u05E8\u05D9\u05D0\u05D4 \u05DE\u05D4\u05D3\u05D9\u05E1\u05E7.
   static ManifestRead readDetailed(String pluginFilePath) {
     InputFileStream? input;
     try {
@@ -69,8 +67,6 @@ abstract final class PluginManifestReader {
     }
   }
 
-  /// \u05E2\u05D3 \u05E9\u05DC\u05D5\u05E9\u05D4 \u05E0\u05D9\u05E1\u05D9\u05D5\u05E0\u05D5\u05EA: \u05E0\u05E2\u05D9\u05DC\u05D4 \u05E8\u05D2\u05E2\u05D9\u05EA \u05E9\u05DC \u05D0\u05E0\u05D8\u05D9-\u05D5\u05D9\u05E8\u05D5\u05E1 \u05D0\u05D5 \u05E9\u05DC \u05DB\u05D5\u05E0\u05DF \u05E0\u05D9\u05D9\u05D3 \u05E0\u05E8\u05D0\u05D9\u05EA
-  /// \u05DB\u05E7\u05D5\u05D1\u05E5 \u05E9\u05D0\u05D9\u05E0\u05D5 \u05EA\u05D5\u05E1\u05E3, \u05D5\u05D1\u05D3\u05E8\u05DA \u05DB\u05DC\u05DC \u05D7\u05D5\u05DC\u05E4\u05EA \u05EA\u05D5\u05DA \u05E9\u05D1\u05E8\u05D9\u05E8\u05D9 \u05E9\u05E0\u05D9\u05D9\u05D4.
   static Future<ManifestRead> readWithRetry(
     String path, {
     int attempts = 3,
@@ -91,11 +87,9 @@ abstract final class PluginManifestReader {
     final failure = read.failure;
     return read.manifest == null &&
         failure != null &&
-        (failure.startsWith('io:') ||
-            (failure.startsWith('notZip') && failure != 'notZip:empty'));
+        (failure.startsWith('io:') || failure.startsWith('notZip'));
   }
 
-  /// \u05E9\u05D5\u05E8\u05EA \u05D0\u05D1\u05D7\u05D5\u05DF \u05E2\u05DC \u05E7\u05D5\u05D1\u05E5 \u05E9\u05E0\u05D3\u05D7\u05D4: \u05E1\u05D9\u05D1\u05D4, \u05D2\u05D5\u05D3\u05DC \u05D5\u05E9\u05DE\u05D5\u05E0\u05D4 \u05D1\u05D9\u05D9\u05D8\u05D9\u05DD \u05E8\u05D0\u05E9\u05D5\u05E0\u05D9\u05DD. ASCII \u05D1\u05DC\u05D1\u05D3.
   static String describeFile(String path, String? failure) {
     try {
       final file = io.File(path);
@@ -118,7 +112,9 @@ abstract final class PluginManifestReader {
   static Uint8List? boundedBytes(ArchiveFile file, int limit) {
     final raw = file.rawContent;
     if (raw == null) return Uint8List(0);
-    final stored = raw.getStream(decompress: false).toUint8List();
+    final stream = raw.getStream(decompress: false);
+    if (stream.length > limit) return null;
+    final stored = stream.toUint8List();
     if (stored.length > limit) return null;
     if (!raw.isCompressed) return stored;
     if (file.compression != CompressionType.deflate) return null;

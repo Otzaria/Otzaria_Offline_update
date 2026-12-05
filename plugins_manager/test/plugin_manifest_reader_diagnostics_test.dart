@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
@@ -19,6 +21,13 @@ void main() {
       );
     return ZipEncoder().encode(archive);
   }
+
+  test('manifest דחוס גדול נדחה לפני קריאת התוכן לזיכרון', () {
+    final stream = _OversizedManifestStream();
+    final manifest = ArchiveFile.stream('manifest.json', stream)..size = 100;
+    expect(PluginManifestReader.boundedBytes(manifest, 1 << 20), isNull);
+    expect(stream.materialized, isFalse);
+  });
 
   test('קובץ תקין נקרא בלי כשל', () {
     final path = p.join(temp.path, 'ok.otzplugin');
@@ -69,6 +78,40 @@ void main() {
     expect(read.manifest?['id'], 'late');
   });
 
+  test('קובץ ריק שנעשה קריא בזמן ההשהיה נקרא שוב', () async {
+    final path = p.join(temp.path, 'empty-late.otzplugin');
+    File(path).writeAsBytesSync([]);
+    final read = await PluginManifestReader.readWithRetry(
+      path,
+      delay: const Duration(milliseconds: 5),
+      checkCancelled: () {
+        File(path).writeAsBytesSync(zipWithManifest('{"id":"ready"}'));
+      },
+    );
+    expect(read.manifest?['id'], 'ready');
+  });
+
+  test('ביטול שנשלח בזמן ההשהיה עוצר את הניסיון הבא', () async {
+    final path = p.join(temp.path, 'cancel-during-wait.otzplugin');
+    var cancelled = false;
+    final timer =
+        Timer(const Duration(milliseconds: 10), () => cancelled = true);
+    try {
+      await expectLater(
+        PluginManifestReader.readWithRetry(
+          path,
+          delay: const Duration(milliseconds: 50),
+          checkCancelled: () {
+            if (cancelled) throw StateError('cancelled');
+          },
+        ),
+        throwsStateError,
+      );
+    } finally {
+      timer.cancel();
+    }
+  });
+
   test('כשל דטרמיניסטי אינו מנסה שוב', () async {
     final path = p.join(temp.path, 'nomanifest2.otzplugin');
     final archive = Archive()..addFile(ArchiveFile('a.txt', 1, [65]));
@@ -104,4 +147,19 @@ void main() {
     );
     expect(read.manifest, isNull);
   });
+}
+
+class _OversizedManifestStream extends InputMemoryStream {
+  _OversizedManifestStream() : super(Uint8List(0));
+
+  bool materialized = false;
+
+  @override
+  int get length => 2 << 20;
+
+  @override
+  Uint8List toUint8List() {
+    materialized = true;
+    return Uint8List(length);
+  }
 }
