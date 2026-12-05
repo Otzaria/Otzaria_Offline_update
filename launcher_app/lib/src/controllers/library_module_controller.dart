@@ -96,7 +96,9 @@ class LibraryModuleController extends ChangeNotifier
               mirroredReadableDbSchema: mirroredReadableDbSchema,
               instanceLock: instanceLock,
               mirrorReadOnly: mirrorReadOnly,
-            );
+            ) {
+    _manager.onPostCrashVerify = _setVerifyingAfterInterruption;
+  }
 
   final Future<String?> Function()? _mirroredOtzariaUpdate;
 
@@ -223,6 +225,20 @@ class LibraryModuleController extends ChangeNotifier
 
   /// כשל בקריאת המסד המקומי מובחן מכשל במראה כדי להציג את המקור הנכון.
   bool localDbUnreadable = false;
+
+  /// בדיקת התקינות אחרי עדכון שנקטע רצה עכשיו; המסך מסביר את ההמתנה.
+  bool verifyingAfterInterruption = false;
+
+  void _setVerifyingAfterInterruption(bool verifying) {
+    if (isDisposed || verifyingAfterInterruption == verifying) return;
+    verifyingAfterInterruption = verifying;
+    AppLogger.maybeInstance?.info(
+      verifying
+          ? 'post-interruption db check: started'
+          : 'post-interruption db check: finished',
+    );
+    notifyListeners();
+  }
 
   /// `true` אם checkForUpdate האחרון זיהה שאין DB בכלל עדיין (התקנה
   /// טרייה) — ה-UI יכול להציג "מוריד ספרייה בפעם הראשונה" במקום "מעדכן".
@@ -1601,6 +1617,7 @@ class LibraryModuleController extends ChangeNotifier
   @override
   void dispose() {
     _stopStageClock();
+    _manager.onPostCrashVerify = null;
     _manager.dispose();
     super.dispose();
   }
