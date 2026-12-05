@@ -1824,6 +1824,25 @@ void main() {
 
   // ── מסך הספרייה: שגיאה והתקדמות ───────────────────────────────────────────
 
+  testWidgets('בדיקת תקינות אחרי קטיעה מציגה הסבר רק בזמן הבדיקה', (
+    tester,
+  ) async {
+    final t = stringsOf().libraryScreen;
+    library.status = LibraryModuleStatus.checking;
+    await pumpScreen(tester, libraryPage());
+    expect(find.text(t.verifyingAfterInterruptionTitle), findsNothing);
+
+    library.verifyingAfterInterruption = true;
+    await pumpScreen(tester, libraryPage());
+    expect(find.text(t.verifyingAfterInterruptionTitle), findsOneWidget);
+    expect(find.text(t.verifyingAfterInterruptionBody), findsOneWidget);
+
+    library.verifyingAfterInterruption = false;
+    await pumpScreen(tester, libraryPage());
+    expect(find.text(t.verifyingAfterInterruptionTitle), findsNothing);
+    expect(find.text(t.verifyingAfterInterruptionBody), findsNothing);
+  });
+
   testWidgets('מסך הספרייה מציג שגיאה עם ניסיון חוזר', (tester) async {
     library.status = LibraryModuleStatus.error;
     library.errorMessage = 'המראה המקומית פגומה';

@@ -31,7 +31,6 @@ import 'services/otzaria_settings_writer.dart';
 import 'services/personal_releases_client.dart';
 import 'services/readable_releases_client.dart';
 import 'services/readable_schema_limit.dart';
-import 'services/post_crash_db_check.dart';
 import 'services/recent_library_releases_client.dart';
 import 'services/semantic_catalog_store.dart';
 import 'services/semantic_catalog_support.dart';
@@ -1704,7 +1703,7 @@ class LibraryManager {
   Future<bool> _verifyAfterCrash(String dbPath) async {
     onPostCrashVerify?.call(true);
     try {
-      return await openableAfterCrash(dbPath);
+      return await _recovery.checkDbHealthAfterCrashAsync(dbPath);
     } finally {
       onPostCrashVerify?.call(false);
     }

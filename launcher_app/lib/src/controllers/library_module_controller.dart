@@ -225,8 +225,7 @@ class LibraryModuleController extends ChangeNotifier
   /// כשל בקריאת המסד המקומי מובחן מכשל במראה כדי להציג את המקור הנכון.
   bool localDbUnreadable = false;
 
-  /// בדיקת תקינות המסד אחרי עדכון שנקטע רצה עכשיו (דקות). סגירה באמצע
-  /// מתחילה אותה מחדש, ולכן המסך מסביר.
+  /// בדיקת התקינות אחרי עדכון שנקטע רצה עכשיו; המסך מסביר את ההמתנה.
   bool verifyingAfterInterruption = false;
 
   void _setVerifyingAfterInterruption(bool verifying) {
