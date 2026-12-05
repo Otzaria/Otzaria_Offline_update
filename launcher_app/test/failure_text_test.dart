@@ -2,10 +2,14 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:launcher_app/src/controllers/download_plan.dart';
 import 'package:launcher_app/src/services/failure_text.dart';
+import 'package:launcher_app/src/shell/download_failure.dart';
+import 'package:launcher_app/src/shell/shell_tasks.dart';
 import 'package:otzaria_downloads/otzaria_downloads.dart'
     show GithubRateLimitException;
 import 'package:otzaria_l10n/otzaria_l10n.dart';
+import 'package:otzaria_manager/otzaria_manager.dart' show OtzariaUserError;
 
 FileSystemException _fs(int code) =>
     FileSystemException('x', r'D:\Otzaria\a.db', OSError('x', code));
@@ -54,6 +58,51 @@ void main() {
   });
 
   group('describeFailure — POSIX ועטיפות', () {
+    test('record של futures שומר את סיבת הכשל', () async {
+      try {
+        await (Future<void>.error(_fs(32)), Future<void>.value()).wait;
+        fail('expected a parallel error');
+      } catch (error) {
+        expect(
+          describeFailure(error, windows: true),
+          c.failureFileInUse(r'D:\Otzaria\a.db'),
+        );
+      }
+    });
+
+    test('AsyncError מקונן אינו מסתיר את סוג החריג הפנימי', () {
+      final error = AsyncError(
+        AsyncError(
+          AsyncError(StateError('deep'), StackTrace.empty),
+          StackTrace.empty,
+        ),
+        StackTrace.empty,
+      );
+      expect(
+        describeFailure(error),
+        c.failureUnknown('StateError: Bad state: deep'),
+      );
+    });
+
+    test('קוד EINPROGRESS של macOS אינו נתיב ארוך', () {
+      expect(
+        knownFailureText(_fs(36), windows: false, macos: true),
+        isNull,
+      );
+      expect(
+        knownFailureText(_fs(63), windows: false, macos: true),
+        c.failurePathTooLong(r'D:\Otzaria\a.db'),
+      );
+      expect(
+        knownFailureText(_fs(36), windows: false, macos: false),
+        c.failurePathTooLong(r'D:\Otzaria\a.db'),
+      );
+      expect(
+        knownFailureText(_fs(63), windows: false, macos: false),
+        isNull,
+      );
+    });
+
     test('קובץ תפוס ב-POSIX', () {
       expect(
         describeFailure(_fs(26), windows: false),
@@ -135,6 +184,17 @@ void main() {
   });
 
   group('describeFailure — כללי', () {
+    test('סיווג הורדה שומר על כשל רשת אחרי תרגום הודעת הבקר', () {
+      const error = SocketException('reset');
+      final failure = classifyDownloadFailure(
+        failed: const [MirrorComponent.app],
+        errors: {MirrorComponent.app: describeFailure(error)},
+        causes: const {MirrorComponent.app: error},
+        shabbat: false,
+      );
+      expect(failure.kind, DownloadFailureKind.network);
+    });
+
     test('נתק רשת', () {
       expect(
         describeFailure(const SocketException('reset')),
@@ -162,6 +222,8 @@ void main() {
     test('חריג של התוכנה שכבר מתורגם נשאר כמו שהוא', () {
       final error = Exception('כבר מנוסח');
       expect(describeFailure(error), error.toString());
+      final userError = OtzariaUserError('כבר מנוסח');
+      expect(describeFailure(userError), 'כבר מנוסח');
     });
 
     test('פרטים ארוכים נחתכים', () {

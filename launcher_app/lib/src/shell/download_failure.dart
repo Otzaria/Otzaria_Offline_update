@@ -99,7 +99,9 @@ DownloadFailure classifyDownloadFailure({
     );
   }
   if (withoutShabbat.isNotEmpty &&
-      withoutShabbat.every((m) => _network.hasMatch(m.error))) {
+      withoutShabbat.every((m) =>
+          _network.hasMatch(m.error) ||
+          _network.hasMatch('${causes[m.component]}'))) {
     return DownloadFailure(
       DownloadFailureKind.network,
       components: failed,
