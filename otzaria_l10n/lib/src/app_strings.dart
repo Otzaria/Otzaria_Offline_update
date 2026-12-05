@@ -91,6 +91,17 @@ abstract class CommonStrings {
   /// קובץ פגום ואינו קריא (1392 ב-Windows): כשל כונן, לא מחסור במקום ולא רשת.
   String storageDamagedNoDetails(String dir, DriveCheckTool tool, int? errno);
   String storageDamagedUnknownDir(DriveCheckTool tool, int? errno);
+
+  /// כשלי רשת וקבצים שאינם מחסור במקום או כונן פגום: סיבה ופעולה, לא חריגה.
+  String get failureNetwork;
+  String failureFileInUse(String path);
+  String failureWriteProtected(String path);
+  String failurePathTooLong(String path);
+  String failureDriveGone(String path);
+  String failureFileMissing(String path);
+
+  /// חריג שהתוכנה אינה מכירה: תמיד סיבה לפי הידוע, מה לעשות ופרטים לדיווח.
+  String failureUnknown(String detail);
 }
 
 // ── מסגרת האפליקציה ───────────────────────────────────────────────────────────

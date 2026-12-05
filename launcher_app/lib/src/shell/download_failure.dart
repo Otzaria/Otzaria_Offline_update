@@ -6,6 +6,7 @@ import 'package:seforim_library_updater/seforim_library_updater.dart';
 
 import '../controllers/download_plan.dart' show MirrorComponent;
 import '../services/byte_size.dart';
+import '../services/failure_text.dart';
 import '../services/storage_failure.dart';
 import 'shell_tasks.dart';
 
@@ -130,7 +131,9 @@ DownloadFailure classifyDownloadFailure({
     );
   }
   if (withoutShabbat.isNotEmpty &&
-      withoutShabbat.every((m) => _network.hasMatch(m.error))) {
+      withoutShabbat.every((m) =>
+          _network.hasMatch(m.error) ||
+          _network.hasMatch('${causes[m.component]}'))) {
     return DownloadFailure(
       DownloadFailureKind.network,
       components: failed,
@@ -144,5 +147,18 @@ DownloadFailure classifyDownloadFailure({
     DownloadFailureKind.other,
     components: failed,
     details: details,
+    message: _knownMessage(failed, causes),
   );
+}
+
+String? _knownMessage(
+  List<MirrorComponent> failed,
+  Map<MirrorComponent, Object?> causes,
+) {
+  for (final component in failed) {
+    final cause = causes[component];
+    if (cause == null) continue;
+    if (knownFailureText(cause) case final text?) return text;
+  }
+  return null;
 }

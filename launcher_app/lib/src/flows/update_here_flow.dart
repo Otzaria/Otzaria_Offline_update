@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 
 import '../services/app_logger.dart';
+import '../services/failure_text.dart';
 import '../shell/home_guidance.dart' show GuidanceItem;
 import '../shell/shell_tasks.dart';
 
@@ -442,7 +443,7 @@ class UpdateHereFlow {
     if (task.isFinished) return;
     _tasks.updateFailed(UpdateFailure(
       task.currentStage ?? task.stages.first,
-      message: '$error',
+      message: describeFailure(error),
     ));
   }
 
