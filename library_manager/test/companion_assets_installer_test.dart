@@ -6,7 +6,11 @@ import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:library_manager/library_manager.dart';
+import 'package:library_manager/src/services/zstd_file_decompressor.dart';
+import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
+import 'package:seforim_library_updater/seforim_library_updater.dart'
+    show PatchDownloader;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import 'support/zstd_fixtures.dart';
@@ -489,6 +493,85 @@ void main() {
         expect(lines.where((l) => l == 'talmud.$stage'), hasLength(1));
       }
     });
+
+    test('ארכיון פגום בכונן מדווח כקובץ פגום שיש להוריד שוב (#368)', () async {
+      if (bindings == null) {
+        markTestSkipped('אין ספריית zstd לטעינה בסביבה הזו');
+        return;
+      }
+      const name = 'talmud_bavli_latest.tar.zst';
+      File(p.join(mirrorDir, name)).writeAsBytesSync([
+        0x28, 0xB5, 0x2F, 0xFD, //
+        ...List<int>.generate(4096, (i) => (i * 37 + 11) & 0xFF),
+      ]);
+      final sidecar = File(
+        PatchDownloader.resumeSidecarPath(p.join(mirrorDir, name)),
+      )..writeAsStringSync('{}');
+      await writeManifest({
+        'talmud': {
+          'fileName': name,
+          'size': mirrorSize(name),
+          'tag': 'v1',
+          'compressed': true,
+        },
+      });
+      final report = await installer.install(
+        mirrorDir: mirrorDir,
+        dbPath: dbPath,
+      );
+      expect(
+        report.outcomes[CompanionAsset.talmud],
+        CompanionInstallOutcome.failed,
+      );
+      final error = report.errors[CompanionAsset.talmud];
+      expect(error, isA<FormatException>());
+      expect(
+        (error as FormatException).message,
+        AppL10n.strings.libraryDomain.localFileHashMismatch(
+          p.join(mirrorDir, name),
+        ),
+      );
+      expect(sidecar.existsSync(), isFalse);
+      expect(File(p.join(mirrorDir, name)).existsSync(), isFalse);
+    });
+
+    test(
+      'קטלוג דחוס פגום בכונן מדווח כקובץ פגום שיש להוריד שוב (#368)',
+      () async {
+        if (bindings == null) {
+          markTestSkipped('אין ספריית zstd לטעינה בסביבה הזו');
+          return;
+        }
+        const name = 'otzar-HB_catalog.db.zst';
+        File(p.join(mirrorDir, name)).writeAsBytesSync([
+          0x28, 0xB5, 0x2F, 0xFD, //
+          ...List<int>.generate(4096, (i) => (i * 37 + 11) & 0xFF),
+        ]);
+        await writeManifest({
+          'catalog': {
+            'fileName': name,
+            'size': mirrorSize(name),
+            'version': 42,
+            'compressed': true,
+          },
+        });
+        final report = await installer.install(
+          mirrorDir: mirrorDir,
+          dbPath: dbPath,
+        );
+        expect(
+          report.outcomes[CompanionAsset.catalog],
+          CompanionInstallOutcome.failed,
+        );
+        expect(
+          (report.errors[CompanionAsset.catalog]! as FormatException).message,
+          AppL10n.strings.libraryDomain.localFileHashMismatch(
+            p.join(mirrorDir, name),
+          ),
+        );
+        expect(File(p.join(mirrorDir, name)).existsSync(), isFalse);
+      },
+    );
 
     test('לפני ההחלפה כל הקבצים כבר מלאים בתיקיית הביניים', () async {
       if (bindings == null) {
@@ -1279,6 +1362,149 @@ void main() {
     expect(File(p.join(libraryDir, 'lexical.db')).existsSync(), isTrue);
   });
 
+  for (final verified in [false, true]) {
+    test('zstd תקין עם TAR פגום: אימות המקור הוא $verified', () async {
+      if (bindings == null) {
+        markTestSkipped('libzstd unavailable');
+        return;
+      }
+      final source = File(p.join(mirrorDir, 'talmud.tar.zst'));
+      final malformedTar = Uint8List(512)..[0] = 1;
+      await source.writeAsBytes(compressWithZstd(bindings, malformedTar));
+      await writeManifest({
+        'talmud': {
+          'fileName': 'talmud.tar.zst',
+          'size': source.lengthSync(),
+          'tag': 'new',
+          'compressed': true,
+          if (verified) 'sha256': mirrorSha256('talmud.tar.zst'),
+        },
+      });
+      final report = await installer.install(
+        mirrorDir: mirrorDir,
+        dbPath: dbPath,
+      );
+      expect(
+        report.outcomes[CompanionAsset.talmud],
+        CompanionInstallOutcome.failed,
+      );
+      final error = report.errors[CompanionAsset.talmud]! as FormatException;
+      expect(
+        error.message,
+        verified
+            ? AppL10n.strings.libraryDomain.companionExtractionFailed(
+                CompanionAssetsInstaller.talmudFolderName,
+              )
+            : AppL10n.strings.libraryDomain.localFileHashMismatch(source.path),
+      );
+      expect(source.existsSync(), verified);
+    });
+
+    test('קטלוג לא תקין ב-zstd תקין: אימות המקור הוא $verified', () async {
+      if (bindings == null) {
+        markTestSkipped('libzstd unavailable');
+        return;
+      }
+      final source = File(p.join(mirrorDir, 'catalog.db.zst'));
+      await source.writeAsBytes(compressWithZstd(bindings, Uint8List(128)));
+      await writeManifest({
+        'catalog': {
+          'fileName': 'catalog.db.zst',
+          'size': source.lengthSync(),
+          'version': 2,
+          'compressed': true,
+          if (verified) 'sha256': mirrorSha256('catalog.db.zst'),
+        },
+      });
+      final report = await installer.install(
+        mirrorDir: mirrorDir,
+        dbPath: dbPath,
+      );
+      expect(
+        report.outcomes[CompanionAsset.catalog],
+        CompanionInstallOutcome.failed,
+      );
+      expect(
+        (report.errors[CompanionAsset.catalog]! as FormatException).message,
+        verified
+            ? AppL10n.strings.libraryDomain.companionExtractionFailed(
+                AppL10n.strings.libraryDomain.companionCatalogName,
+              )
+            : AppL10n.strings.libraryDomain.localFileHashMismatch(source.path),
+      );
+      expect(source.existsSync(), verified);
+    });
+  }
+
+  test('קטלוג עם כותרת SQLite תקינה ודף פגום נשלח לתיקון', () async {
+    if (bindings == null) {
+      markTestSkipped('libzstd unavailable');
+      return;
+    }
+    final raw = File(p.join(tempDir.path, 'catalog-input.db'));
+    final db = sqlite3.sqlite3.open(raw.path);
+    db.execute('CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT)');
+    db.execute("INSERT INTO books VALUES (1, 'book')");
+    db.close();
+    final bytes = await raw.readAsBytes();
+    bytes[100] = 0xFF;
+    final source = File(p.join(mirrorDir, 'catalog.db.zst'));
+    await source.writeAsBytes(compressWithZstd(bindings, bytes));
+    await writeManifest({
+      'catalog': {
+        'fileName': 'catalog.db.zst',
+        'size': source.lengthSync(),
+        'version': 2,
+        'compressed': true,
+      },
+    });
+    final report = await installer.install(
+      mirrorDir: mirrorDir,
+      dbPath: dbPath,
+    );
+    expect(
+      report.outcomes[CompanionAsset.catalog],
+      CompanionInstallOutcome.failed,
+    );
+    expect(
+      (report.errors[CompanionAsset.catalog]! as FormatException).message,
+      AppL10n.strings.libraryDomain.localFileHashMismatch(source.path),
+    );
+    expect(source.existsSync(), isFalse);
+    expect(
+      File(p.join(libraryDir, 'otzar-HB_catalog.db')).existsSync(),
+      isFalse,
+    );
+  });
+
+  test('קישור חיצוני שמצביע לתוך המראה אינו מתיר מחיקה מחוץ לה', () async {
+    final source = File(p.join(mirrorDir, 'lexical.db'));
+    await source.writeAsString('BAD');
+    final link = Link(p.join(tempDir.path, 'external-link.db'));
+    await link.create(source.path);
+    final sidecar = File(PatchDownloader.resumeSidecarPath(link.path));
+    await sidecar.writeAsString('outside');
+    await writeManifest({
+      'dictionary': {
+        'fileName': link.path,
+        'size': 3,
+        'tag': 'new',
+        'sha256': sha256.convert(utf8.encode('NEW')).toString(),
+      },
+    });
+    final report = await installer.install(
+      mirrorDir: mirrorDir,
+      dbPath: dbPath,
+    );
+    expect(
+      report.outcomes[CompanionAsset.dictionary],
+      CompanionInstallOutcome.failed,
+    );
+    expect(link.existsSync(), isTrue);
+    expect(await sidecar.readAsString(), 'outside');
+    expect(await source.readAsString(), 'BAD');
+  }, testOn: '!windows');
+
   group('אימות הקובץ שבמראה לפני ההתקנה', () {
     late File target;
     late File marker;
@@ -1315,7 +1541,180 @@ void main() {
       expect(await target.readAsString(), 'OLD');
       expect(await marker.readAsString(), 'v1');
       expect(File('${target.path}.new').existsSync(), isFalse);
+      expect(
+        (report.errors[CompanionAsset.dictionary]! as FormatException).message,
+        AppL10n.strings.libraryDomain.localFileHashMismatch(
+          p.join(mirrorDir, 'lexical.db'),
+        ),
+      );
     });
+
+    for (final readOnly in [true, false]) {
+      test(
+        'עותק פגום וסימון האימות נשמרים רק במראה לקריאה בלבד: $readOnly',
+        () async {
+          final source = File(p.join(mirrorDir, 'lexical.db'));
+          await source.writeAsString('BAD');
+          final sidecar = File(PatchDownloader.resumeSidecarPath(source.path));
+          await sidecar.writeAsString('verified');
+          await writeManifest({
+            'dictionary': {
+              'fileName': 'lexical.db',
+              'size': 3,
+              'tag': 'v2',
+              'sha256': sha256.convert(utf8.encode('NEW')).toString(),
+            },
+          });
+          final report = await CompanionAssetsInstaller(
+            mirrorReadOnly: readOnly,
+          ).install(mirrorDir: mirrorDir, dbPath: dbPath);
+          expect(
+            report.outcomes[CompanionAsset.dictionary],
+            CompanionInstallOutcome.failed,
+          );
+          expect(await target.readAsString(), 'OLD');
+          expect(await marker.readAsString(), 'v1');
+          expect(source.existsSync(), readOnly);
+          expect(sidecar.existsSync(), readOnly);
+          if (readOnly) {
+            expect(await source.readAsString(), 'BAD');
+            expect(await sidecar.readAsString(), 'verified');
+          }
+        },
+      );
+    }
+
+    test(
+      'מניפסט שמצביע מחוץ למראה אינו מתיר למחוק את המקור או ה-sidecar',
+      () async {
+        final source = File(p.join(p.dirname(mirrorDir), 'outside.db'));
+        await source.writeAsString('BAD');
+        final sidecar = File(PatchDownloader.resumeSidecarPath(source.path));
+        await sidecar.writeAsString('outside verification');
+        await writeManifest({
+          'dictionary': {
+            'fileName': '../outside.db',
+            'size': 3,
+            'tag': 'v2',
+            'sha256': sha256.convert(utf8.encode('NEW')).toString(),
+          },
+        });
+        final report = await installer.install(
+          mirrorDir: mirrorDir,
+          dbPath: dbPath,
+        );
+        expect(
+          report.outcomes[CompanionAsset.dictionary],
+          CompanionInstallOutcome.failed,
+        );
+        expect(source.existsSync(), isTrue);
+        expect(sidecar.existsSync(), isTrue);
+        expect(await source.readAsString(), 'BAD');
+        expect(await sidecar.readAsString(), 'outside verification');
+      },
+    );
+
+    test(
+      'קישור במראה אינו מתיר למחוק מקור חיצוני או את סימון האימות',
+      () async {
+        final source = File(p.join(tempDir.path, 'outside.db'));
+        await source.writeAsString('BAD');
+        final link = Link(p.join(mirrorDir, 'linked.db'));
+        await link.create(source.path);
+        final sidecar = File(PatchDownloader.resumeSidecarPath(link.path));
+        await sidecar.writeAsString('verified');
+        await writeManifest({
+          'dictionary': {
+            'fileName': 'linked.db',
+            'size': 3,
+            'tag': 'v2',
+            'sha256': sha256.convert(utf8.encode('NEW')).toString(),
+          },
+        });
+        final report = await installer.install(
+          mirrorDir: mirrorDir,
+          dbPath: dbPath,
+        );
+        expect(
+          report.outcomes[CompanionAsset.dictionary],
+          CompanionInstallOutcome.failed,
+        );
+        expect(await source.readAsString(), 'BAD');
+        expect(link.existsSync(), isTrue);
+        expect(await sidecar.readAsString(), 'verified');
+      },
+      testOn: '!windows',
+    );
+
+    test(
+      'קריאה שנייה מצליחה אחרי כשל תוכן זמני אינה מוחקת קובץ תקין',
+      () async {
+        final source = File(p.join(mirrorDir, 'lexical.db'));
+        await source.writeAsString('BAD');
+        await writeManifest({
+          'dictionary': {
+            'fileName': 'lexical.db',
+            'size': 3,
+            'tag': 'v2',
+            'sha256': sha256.convert(utf8.encode('NEW')).toString(),
+          },
+        });
+        var repaired = false;
+        final report = await installer.install(
+          mirrorDir: mirrorDir,
+          dbPath: dbPath,
+          onProgress: (_, done, total) {
+            if (!repaired && done == total && done > 0) {
+              repaired = true;
+              source.writeAsStringSync('NEW');
+            }
+          },
+        );
+        expect(
+          report.outcomes[CompanionAsset.dictionary],
+          CompanionInstallOutcome.installed,
+        );
+        expect(await source.readAsString(), 'NEW');
+        expect(await target.readAsString(), 'NEW');
+      },
+    );
+
+    for (final error in [
+      const ZstdCancelledException('cancelled'),
+      const ZstdOutputLimitExceeded(1, 'output limit'),
+      const ZstdResourceException('resources'),
+      const FileSystemException('output unavailable'),
+      StateError('progress callback'),
+    ]) {
+      test(
+        'כשל שאינו פגם בתוכן נשמר בלי מחיקה או ניסיון חוזר: ${error.runtimeType}',
+        () async {
+          final source = File(p.join(mirrorDir, 'lexical.db'));
+          await source.writeAsString('NEW');
+          final sidecar = File(PatchDownloader.resumeSidecarPath(source.path));
+          await sidecar.writeAsString('verified');
+          await writeManifest({
+            'dictionary': {'fileName': 'lexical.db', 'size': 3, 'tag': 'v2'},
+          });
+          var callbacks = 0;
+          final report = await installer.install(
+            mirrorDir: mirrorDir,
+            dbPath: dbPath,
+            onProgress: (_, done, __) {
+              if (done > 0) {
+                callbacks++;
+                throw error;
+              }
+            },
+          );
+          expect(report.errors[CompanionAsset.dictionary], same(error));
+          expect(callbacks, 1);
+          expect(await source.readAsString(), 'NEW');
+          expect(await sidecar.readAsString(), 'verified');
+          expect(await target.readAsString(), 'OLD');
+        },
+      );
+    }
 
     test('קובץ קטוע במראה אינו מחליף את המילון', () async {
       await File(p.join(mirrorDir, 'lexical.db')).writeAsString('LEX');
