@@ -121,7 +121,6 @@ class AppSession extends ChangeNotifier {
       otzariaLaunchPath: () async => _otzaria.launchPath,
       otzariaAppVersion: () async => _otzaria.currentVersion,
       mirroredReadableDbSchema: () => _otzaria.mirroredReadableDbSchema(),
-      mirroredOtzariaVersions: () => _otzaria.mirroredInstallerVersions(),
       mirroredOtzariaUpdate: () async =>
           _otzaria.status == OtzariaModuleStatus.updateAvailable
               ? _otzaria.latestVersion

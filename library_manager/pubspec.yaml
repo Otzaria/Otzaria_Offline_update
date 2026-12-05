@@ -44,6 +44,7 @@ dependencies:
   # חבילה שאוצריא משתמשת בה ב-`extractTarZstToDir`.
   archive: ^4.5.1
   crypto: ^3.0.6
+  collection: ^1.19.1
 
 dev_dependencies:
   flutter_test:

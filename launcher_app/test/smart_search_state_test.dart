@@ -21,6 +21,8 @@ import 'package:launcher_app/src/shell/shell_tasks.dart';
 import 'package:library_manager/library_manager.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
+import 'package:seforim_library_updater/seforim_library_updater.dart'
+    show LibraryUpdatePlan;
 
 import 'test_harness.dart';
 import 'test_support.dart';
@@ -32,6 +34,7 @@ class _StatusManager extends LibraryManager {
 
   SmartSearchStatus? status;
   bool consent;
+  bool dbUpdate = false;
   Object? warning;
   SmartSearchStatus? afterApply;
   bool semanticPeek = false;
@@ -67,6 +70,12 @@ class _StatusManager extends LibraryManager {
       semanticPending: status?.installable ?? false,
       semanticConsentGranted: consent,
       semanticStatus: status,
+      semanticIncompatibility:
+          status?.incompatibility as SemanticEngineIncompatibleException?,
+      plan: dbUpdate
+          ? LibraryUpdatePlan.delta(
+              localVersion: 30, targetVersion: 31, steps: const [])
+          : null,
     );
   }
 
@@ -312,12 +321,6 @@ void main() {
         SmartSearchFact.unsupported
       ),
       (
-        'app unproven',
-        _status(SmartSearchState.unsupported,
-            reason: SmartSearchReason.appUnproven),
-        SmartSearchFact.unsupported
-      ),
-      (
         'check failed',
         _status(SmartSearchState.unverified,
             reason: SmartSearchReason.checkFailed),
@@ -410,50 +413,56 @@ void main() {
           isNot(GuidancePrimary.upToDate));
     });
 
-    for (final language in AppLanguage.values) {
-      for (final target in ['0.9.98.3+809', '0.9.99']) {
-        test('עדכון אוצריא מהכונן קודם לדרישת הורדה ($language, $target)',
-            () async {
-          AppL10n.use(language);
-          await check(
-            const SmartSearchStatus(
-              state: SmartSearchState.driveNotMatching,
-              reason: SmartSearchReason.driveOtherGeneration,
-              required: (
-                generation: SemanticModelGeneration.round2,
-                family: SemanticVectorsFamily.legacy,
-              ),
-              driveGenerations: {SemanticModelGeneration.qa491},
-            ),
-            preference: SemanticDownloadPreference.always,
-            mirroredAppVersion: target,
-          );
-          await controller.checkOnline();
-          controller.downloadStatus = MirrorDownloadStatus.done;
-
-          expect(controller.awaitsOtzariaUpdate, isTrue);
-          expect(controller.semanticAllClear, isFalse);
-          expect(controller.semanticState, SmartSearchState.driveNotMatching);
-          expect(controller.semanticPending, isFalse);
-          expect(
-              controller.semanticNote,
-              AppL10n.strings.libraryDomain
-                  .libraryNeedsOtzariaUpdateFromDrive(target));
-          expect(controller.libraryDownloadPending, isFalse);
-          expect(controller.hasOnlineUpdate, isFalse);
-          expect(controller.downloadNotes, isEmpty);
-          expect(controller.shouldOfferSemanticDownload, isFalse);
-
-          controller.semanticPreference = SemanticDownloadPreference.ask;
-          expect(controller.onlineSemanticOffer, isFalse);
-
-          manager.semanticPeek = true;
-          await controller.checkOnline();
-          expect(controller.onlineSemanticOffer, isTrue,
-              reason: 'צורך אמיתי של צי המחשבים עדיין מצדיק הורדה');
-        });
-      }
+    for (final target in ['0.9.98.3+809', '0.9.99']) {
+      test('גרסת אוצריא בכונן אינה קובעת את סדר החלת החיפוש החכם ($target)',
+          () async {
+        await check(
+          const SmartSearchStatus(
+            state: SmartSearchState.readyOnDrive,
+          ),
+          consent: true,
+          mirroredAppVersion: target,
+        );
+        expect(controller.awaitsOtzariaUpdate, isFalse);
+      });
     }
+
+    for (final reason in [
+      SemanticIncompatibilityReason.updateOtzaria,
+      SemanticIncompatibilityReason.otzariaUnproven,
+    ]) {
+      test('catalogue support $reason requires app first and a fresh check',
+          () async {
+        await check(
+          SmartSearchStatus(
+            state: SmartSearchState.unsupported,
+            reason: SmartSearchReason.appCannotRead,
+            incompatibility: SemanticEngineIncompatibleException(
+                lineTextVersion: 4, keyVersion: 1, reason: reason),
+          ),
+          consent: true,
+          mirroredAppVersion: '0.10.4',
+        );
+        expect(controller.awaitsOtzariaUpdate, isTrue);
+        manager.status = _status(SmartSearchState.readyOnDrive);
+        await controller.checkForUpdate(fresh: true);
+        expect(controller.awaitsOtzariaUpdate, isFalse);
+      });
+    }
+
+    test('a newer tool requirement does not reorder the app update', () async {
+      await check(
+        const SmartSearchStatus(
+          state: SmartSearchState.unsupported,
+          incompatibility: SemanticEngineIncompatibleException(
+            lineTextVersion: 5,
+            keyVersion: 1,
+          ),
+        ),
+        mirroredAppVersion: '0.10.4',
+      );
+      expect(controller.awaitsOtzariaUpdate, isFalse);
+    });
 
     test('חיפוש חכם של גרסת ספרייה אחרת בכונן נאמר כגרסה, לא כדור מודל',
         () async {
@@ -469,11 +478,6 @@ void main() {
         const SmartSearchStatus(
           state: SmartSearchState.driveNotMatching,
           reason: SmartSearchReason.driveOtherGeneration,
-          required: (
-            generation: SemanticModelGeneration.round2,
-            family: SemanticVectorsFamily.legacy,
-          ),
-          driveGenerations: {SemanticModelGeneration.qa491},
         ),
         mirroredAppVersion: '0.9.98.2',
       );
@@ -484,57 +488,6 @@ void main() {
       expect(controller.semanticNote,
           AppL10n.strings.libraryDomain.semanticStatusDriveNotMatching);
     });
-
-    for (final ready in [false, true]) {
-      test('אחרי התקנת אוצריא נבדק מחדש מה יש בכונן (ready=$ready)', () async {
-        String? appUpdate = '0.9.98.3';
-        manager = _StatusManager(
-          temporary.path,
-          const SmartSearchStatus(
-            state: SmartSearchState.driveNotMatching,
-            reason: SmartSearchReason.driveOtherGeneration,
-            required: (
-              generation: SemanticModelGeneration.round2,
-              family: SemanticVectorsFamily.legacy,
-            ),
-          ),
-          consent: true,
-        );
-        controller = LibraryModuleController(
-          dataDir: temporary.path,
-          manager: manager,
-          mirroredOtzariaUpdate: () async => appUpdate,
-        );
-        await controller.checkForUpdate();
-        expect(controller.awaitsOtzariaUpdate, isTrue);
-
-        appUpdate = null;
-        manager.status = SmartSearchStatus(
-          state: ready
-              ? SmartSearchState.readyOnDrive
-              : SmartSearchState.driveNotMatching,
-          reason: ready
-              ? SmartSearchReason.partsMissing
-              : SmartSearchReason.driveOtherGeneration,
-          required: (
-            generation: SemanticModelGeneration.qa491,
-            family: SemanticVectorsFamily.legacy,
-          ),
-          proofKey: 'after-app-update',
-        );
-        await controller.checkForUpdate(fresh: true);
-        expect(controller.awaitsOtzariaUpdate, isFalse);
-        expect(controller.semanticAllClear, isFalse);
-        expect(controller.semanticPending, ready);
-        expect(controller.libraryDownloadPending, !ready);
-        expect(
-          controller.semanticNote,
-          ready
-              ? AppL10n.strings.libraryDomain.semanticStatusReadyOnDrive
-              : AppL10n.strings.libraryDomain.semanticStatusDriveNotMatching,
-        );
-      });
-    }
 
     test('שדרוג אוצריא עם ספרייה 36: הוכחה ישנה אינה נשארת', () async {
       await check(_status(SmartSearchState.installedVerified, proofKey: 'old'));
@@ -548,56 +501,14 @@ void main() {
           AppL10n.strings.libraryDomain.semanticStatusNeedsDriveDownload);
     });
 
-    test('שדרוג דור החיפוש החכם מקדים את הספרייה גם בלי שינוי סכמה', () async {
-      await check(
-        const SmartSearchStatus(
-          state: SmartSearchState.readyOnDrive,
-          required: (
-            generation: SemanticModelGeneration.round2,
-            family: SemanticVectorsFamily.windows,
-          ),
-        ),
-        consent: true,
-        mirroredAppVersion: '0.9.98.3+809',
-      );
-      expect(controller.awaitsOtzariaUpdate, isTrue);
-    });
-
-    test('דור שכבר הותקן נבדק שוב אחרי שדרוג אוצריא', () async {
-      await check(
-        const SmartSearchStatus(
-          state: SmartSearchState.installedVerified,
-          required: (
-            generation: SemanticModelGeneration.round2,
-            family: SemanticVectorsFamily.windows,
-          ),
-        ),
-        mirroredAppVersion: '0.9.98.3+809',
-      );
-      expect(controller.awaitsOtzariaUpdate, isTrue);
-    });
-
     test('שדרוג בתוך אותו דור אינו משנה את סדר ההחלה', () async {
       await check(
         const SmartSearchStatus(
           state: SmartSearchState.readyOnDrive,
-          required: (
-            generation: SemanticModelGeneration.round2,
-            family: SemanticVectorsFamily.windows,
-          ),
         ),
         mirroredAppVersion: '0.9.98.2+807',
       );
       expect(controller.awaitsOtzariaUpdate, isFalse);
-    });
-
-    test('דור מותקן שלא זוהה נבדק אחרי התקנת אוצריא עם דור מוכר', () async {
-      await check(
-        _status(SmartSearchState.unverified,
-            reason: SmartSearchReason.appUnproven),
-        mirroredAppVersion: '0.9.98.3+809',
-      );
-      expect(controller.awaitsOtzariaUpdate, isTrue);
     });
 
     test('במחשב לא מחובר: "להוריד לכונן במחשב מחובר", בלי נפילה לרשת',
@@ -900,6 +811,47 @@ void main() {
           AppL10n.strings.libraryDomain.semanticStatusDriveNotMatching);
     });
 
+    test('catalogue support is checked after the app before applying the DB',
+        () async {
+      final manager = _StatusManager(
+        temporary.path,
+        const SmartSearchStatus(
+          state: SmartSearchState.unsupported,
+          reason: SmartSearchReason.appCannotRead,
+          incompatibility: SemanticEngineIncompatibleException(
+            lineTextVersion: 4,
+            keyVersion: 1,
+            reason: SemanticIncompatibilityReason.updateOtzaria,
+          ),
+        ),
+        consent: true,
+      )..dbUpdate = true;
+      final library = LibraryModuleController(
+        dataDir: temporary.path,
+        manager: manager,
+        mirroredOtzariaUpdate: () async => '0.10.4',
+      );
+      addTearDown(library.dispose);
+      await library.checkForUpdate();
+      manager.afterApply = _status(SmartSearchState.installedVerified);
+      final app = _FlowApp(onInstall: () {
+        expect(manager.status?.state, SmartSearchState.unsupported);
+        manager.status = _status(SmartSearchState.readyOnDrive);
+      });
+      final host = _FlowHost();
+      addTearDown(host.tasks.dispose);
+      await UpdateHereFlow(
+        app: app,
+        library: LibraryModulePort(library),
+        plugins: _FlowPlugins(),
+        host: host,
+      ).run(const [GuidanceItem.app, GuidanceItem.library]);
+      expect(host.tasks.updateTask!.stages,
+          [GuidanceItem.app, GuidanceItem.library]);
+      expect(host.tasks.updateTask!.phase, UpdateHereTaskPhase.done);
+      expect(library.semanticAllClear, isTrue);
+    });
+
     test('החיפוש החכם סגור: דילוג בלי הערה, כבעבר', () async {
       final (task, _) = await run(_status(SmartSearchState.installedVerified));
       expect(task.outcomes[GuidanceItem.library], StageOutcome.skipped);
@@ -1028,132 +980,13 @@ void main() {
       expect(find.text(he.pages.chipUpToDate), findsOneWidget);
       expect(find.byKey(ShellKeys.librarySemanticNote), findsNothing);
     });
-
-    testWidgets('דף הספרייה: אוצריא קודמת נאמרת כמידע, לא כשגיאת חיפוש חכם',
-        (tester) async {
-      final temporary = (await tester.runAsync(
-        () => Directory.systemTemp.createTemp('smart-search-first-'),
-      ))!;
-      addTearDown(() {
-        try {
-          temporary.deleteSync(recursive: true);
-        } on FileSystemException {
-          // best effort
-        }
-      });
-      final library = LibraryModuleController(
-        dataDir: temporary.path,
-        manager: _StatusManager(
-          temporary.path,
-          const SmartSearchStatus(
-            state: SmartSearchState.driveNotMatching,
-            reason: SmartSearchReason.driveOtherGeneration,
-            required: (
-              generation: SemanticModelGeneration.round2,
-              family: SemanticVectorsFamily.legacy,
-            ),
-            driveGenerations: {SemanticModelGeneration.qa491},
-          ),
-        ),
-        mirroredOtzariaUpdate: () async => '0.9.98.3+809',
-      );
-      addTearDown(library.dispose);
-      await tester.runAsync(() async {
-        AppLogger.resetForTest();
-        await AppLogger.init(temporary.path);
-        await library.checkForUpdate();
-      });
-      addTearDown(AppLogger.resetForTest);
-      await pumpScreen(
-        tester,
-        LibraryScreen(
-          library: library,
-          otzariaIsRunning: false,
-          isDownloading: false,
-          onProcessStateChanged: () async => false,
-          onCloseOtzaria: () async => true,
-          onRequestReindex: () async {},
-          onGoToSettings: () {},
-          onGrantSemanticConsent: () async {},
-        ),
-      );
-      expect(library.awaitsOtzariaUpdate, isTrue);
-      final sentence =
-          he.libraryDomain.libraryNeedsOtzariaUpdateFromDrive('0.9.98.3+809');
-      expect(find.text(sentence), findsOneWidget);
-      expect(find.byKey(ShellKeys.libraryOtzariaFirstNote), findsOneWidget);
-      expect(find.byKey(ShellKeys.librarySemanticNote), findsNothing);
-      expect(find.text(he.pages.libSemanticSection), findsNothing);
-    });
-
-    testWidgets(
-        'דף הספרייה: אוצריא קודמת וגם אי תאימות — באנר אחד, והרגוע מנצח',
-        (tester) async {
-      final temporary = (await tester.runAsync(
-        () => Directory.systemTemp.createTemp('smart-search-first-'),
-      ))!;
-      addTearDown(() {
-        try {
-          temporary.deleteSync(recursive: true);
-        } on FileSystemException {
-          // best effort
-        }
-      });
-      final library = LibraryModuleController(
-        dataDir: temporary.path,
-        manager: _StatusManager(
-          temporary.path,
-          const SmartSearchStatus(
-            state: SmartSearchState.driveNotMatching,
-            reason: SmartSearchReason.driveOtherGeneration,
-            required: (
-              generation: SemanticModelGeneration.round2,
-              family: SemanticVectorsFamily.legacy,
-            ),
-            driveGenerations: {SemanticModelGeneration.qa491},
-          ),
-        ),
-        mirroredOtzariaUpdate: () async => '0.9.98.3+809',
-      );
-      addTearDown(library.dispose);
-      await tester.runAsync(() async {
-        AppLogger.resetForTest();
-        await AppLogger.init(temporary.path);
-        await library.checkForUpdate();
-      });
-      addTearDown(AppLogger.resetForTest);
-      library.onlineSemanticIncompatibility =
-          const SemanticEngineIncompatibleException(
-        lineTextVersion: 1,
-        keyVersion: 1,
-        reason: SemanticIncompatibilityReason.updateTool,
-      );
-      await pumpScreen(
-        tester,
-        LibraryScreen(
-          library: library,
-          otzariaIsRunning: false,
-          isDownloading: false,
-          onProcessStateChanged: () async => false,
-          onCloseOtzaria: () async => true,
-          onRequestReindex: () async {},
-          onGoToSettings: () {},
-          onGrantSemanticConsent: () async {},
-        ),
-      );
-      expect(library.semanticIncompatibility, isNotNull);
-      expect(library.awaitsOtzariaUpdate, isTrue);
-      final sentence =
-          he.libraryDomain.libraryNeedsOtzariaUpdateFromDrive('0.9.98.3+809');
-      expect(find.text(sentence), findsOneWidget);
-      expect(find.byKey(ShellKeys.libraryOtzariaFirstNote), findsOneWidget);
-      expect(find.byKey(ShellKeys.librarySemanticNote), findsNothing);
-      expect(find.text(he.pages.libSemanticSection), findsNothing);
-    });
   });
 }
 
 class _FlowApp implements UpdateHereApp {
+  _FlowApp({this.onInstall});
+
+  final void Function()? onInstall;
   @override
   bool isInstalled = true;
   @override
@@ -1173,6 +1006,7 @@ class _FlowApp implements UpdateHereApp {
 
   @override
   Future<AppInstallOutcome> installWithWizard() async {
+    onInstall?.call();
     hasUpdateAvailable = false;
     return AppInstallOutcome.installed;
   }
