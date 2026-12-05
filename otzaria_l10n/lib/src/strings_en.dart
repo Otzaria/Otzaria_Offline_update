@@ -3866,6 +3866,14 @@ class _LibraryDomain extends LibraryDomainStrings {
       'The database was updated, but installing the companion files ($names) '
       'failed — so the Otzaria library update will keep being offered.';
   @override
+  String get semanticSettingsWriteFailed =>
+      'Smart search could not be turned on in the Otzaria settings. '
+      'Open Otzaria once, close it and try again.';
+  @override
+  String semanticFolderNotOwned(String path) =>
+      'The folder $path contains files that are not smart search files, '
+      'so it was not overwritten.';
+  @override
   String libraryLocationNeedsManualSetting(String dbPath) =>
       'The Otzaria library was installed in $dbPath, but Otzaria\'s settings could '
       'not be updated. Open Otzaria and point it at this folder in the '
