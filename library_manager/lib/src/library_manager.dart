@@ -564,7 +564,11 @@ class LibraryManager {
     Future<bool> runExport(int? from) async {
       final exporter = LibraryMirrorExporter(
         supportedDbSchemaVersion: kSupportedDbSchemaVersion,
-        client: _exportClient(readable ?? _cloudClient, from),
+        client: _exportClient(
+          readable ?? _cloudClient,
+          from,
+          dropJumps: readable == null,
+        ),
         scheduler: _scheduler,
         segmentThresholdBytes: _segmentThresholdBytes,
         connectionsForAsset: (destPath, size, sha256, resumeToken) =>
@@ -859,12 +863,16 @@ class LibraryManager {
 
   ({void Function() stop, Future<void> done})? _sizeProbe;
 
-  static GithubLibraryReleaseClient _exportClient(
+  GithubLibraryReleaseClient _exportClient(
     GithubLibraryReleaseClient source,
-    int? fromVersion,
-  ) => fromVersion == null
-      ? source
-      : PersonalReleasesClient(source, fromVersion: fromVersion);
+    int? fromVersion, {
+    bool dropJumps = true,
+  }) => MirrorReleasesClient(
+    source,
+    fromVersion: fromVersion,
+    allowPrerelease: allowPrerelease,
+    dropJumps: dropJumps,
+  );
 
   /// כמה [downloadToMirror] יביא בפועל, בלי להוריד דבר: מריץ את התכנון של המנוע
   /// (קובצי התיאור בלבד) ועוצר כשהוא מכריז על היעד. null בכשל או אחרי [timeout].
@@ -1544,9 +1552,11 @@ class LibraryManager {
     final fromVersion = personalUpdateMode
         ? await recordedPersonalDbVersion()
         : null;
-    final releases = fromVersion == null
-        ? peeked
-        : withoutPatchesBelow(peeked, fromVersion);
+    final releases = mirrorReleases(
+      peeked,
+      fromVersion: fromVersion,
+      allowPrerelease: allowPrerelease,
+    );
     final exporter = LibraryMirrorExporter(
       supportedDbSchemaVersion: kSupportedDbSchemaVersion,
       client: _cloudClient,

@@ -844,12 +844,32 @@ full DB included.
   The pre-click bound must include the unpruned fallback: local manifests cannot
   guarantee that the later online fetch succeeds (`mirrorDownloadBytesBound`).
   Personal and readable-schema downloads never prune.
+- **A drive carries single steps, not jump edges** (issue #386). Each release
+  ships `patch-vA-vB` from several older versions plus the step from the one
+  before; keeping all of them made v41→v42 download ~1.4GB while the step alone
+  was 252MB, and the engine's per-run pick churned old edges back in.
+  `withoutJumpPatches` (in `MirrorReleasesClient`, every export and the pre-click
+  bound) drops a jump only when every step A..B is in the exporter's history
+  window as one patch file of at least 64KB, **and** every other edge in the
+  window is a certain `fullRebase` marker (under 1KB): a split, missing or
+  middling-size edge is invisible to the check, so nothing is filtered. It also
+  needs `OfflineLibraryUpdatePlanner.plan`, run on what the
+  exporter's `_dropSlowPatches`/`_dropUselessPatches` would leave, to give the
+  same kind and target for every local version against every full DB in the
+  window. A marker is not an edge to the planner, but its two versions still
+  count as local versions in that check — a cheap jump whose chain would lose to the
+  full DB stays. Personal
+  mode and readable-schema exports keep their jumps: personal mode's
+  `_fullDbBeatsPatches` decides with a download credit the planner does not
+  model, and an unparsed readable manifest still carries a step's name. An
+  older machine applies the chain; the full DB stays the fallback.
+  Done here, not in the engine, which this repo does not change.
 
 **"Personal update" is the one setting that changes what a download brings.**
 `AppSettings.personalUpdateMode` → `LibraryManager.personalUpdateMode` →
 `LibraryMirrorExporter.export(fromVersion:)`: only the patches from the user's own
 DB version upwards, and **no full DB** (`personalReleases`). Patch arcs that start
-below that version are filtered here, in `PersonalReleasesClient`, since the engine
+below that version are filtered here, in `MirrorReleasesClient`, since the engine
 is not changed from this repo (#327). Personal mode exists because
 carrying ~1.5GB to update a machine already at v20 is what users objected to (forum
 post 33695). Four things hold it together:

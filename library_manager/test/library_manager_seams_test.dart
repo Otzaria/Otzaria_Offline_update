@@ -6,9 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:library_manager/library_manager.dart';
+import 'package:library_manager/src/services/personal_releases_client.dart';
 import 'package:library_manager/src/services/recent_library_releases_client.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
+import 'package:seforim_library_updater/seforim_library_updater.dart';
 
 import 'support/biographies_fixture.dart';
 
@@ -907,10 +909,24 @@ void main() {
         );
 
         expect(bound, greaterThanOrEqualTo(realLibrary));
-        expect(
-          bound,
-          fullDb + sizesOf((n) => n.startsWith('patch-')) - v27Patches,
+        final kept = withoutJumpPatches([
+          for (final MapEntry(key: tag, value: assets) in history.entries)
+            LibraryRelease(
+              tag: tag,
+              isPrerelease: false,
+              isDraft: false,
+              publishedAt: null,
+              assets: [
+                for (final e in assets.entries)
+                  ReleaseAsset(name: e.key, downloadUrl: 'x', size: e.value),
+              ],
+            ),
+        ], allowPrerelease: false).expand((r) => r.assets).map((a) => a.name);
+        final keptPatches = sizesOf(
+          (n) => n.startsWith('patch-') && kept.contains(n),
         );
+        expect(kept, contains('patch-v31-v32.db.zst'));
+        expect(bound, fullDb + keptPatches - v27Patches);
         expect(bound, lessThan(3000 * 1000 * 1000));
       });
 
