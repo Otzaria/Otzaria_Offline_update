@@ -257,8 +257,9 @@ Future<DateTime> _mapTime(File file, String marker, String digest) async {
   final stamp = (await _readMarker(marker))?.split('|');
   if (stamp != null && stamp.length == 2 && stamp[1] == digest) {
     final version = int.tryParse(stamp.first);
-    if (version != null)
+    if (version != null) {
       return DateTime.fromMillisecondsSinceEpoch(version * 1000, isUtc: true);
+    }
   }
   return file.lastModified();
 }
