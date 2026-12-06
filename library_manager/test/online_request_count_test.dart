@@ -25,12 +25,15 @@ import 'package:seforim_library_updater/seforim_library_updater.dart'
         PatchDownloadCancelled,
         PatchDownloadException;
 
+import 'support/biographies_fixture.dart';
 import 'support/failing_writes.dart';
 import 'support/semantic_fixtures.dart';
 
 const _libraryReleasesPath = '/repos/Otzaria/SeforimLibrary/releases';
 const _talmudPath = '/repos/Otzaria/otzaria-library/releases/latest';
 const _catalogPath = '/repos/Otzaria/otzar-HB_catalog/releases/latest';
+const _biographiesPath =
+    '/repos/Otzaria/toldot-gedolei-yisrael/releases/latest';
 const _dictionaryPath = '/repos/Otzaria/SeforimMagicIndexer/releases/latest';
 
 class _FullDirectory implements Directory {
@@ -54,6 +57,7 @@ class _FullDirectory implements Directory {
 
 class _FakeGithub {
   final requests = <Uri>[];
+  final links = const BiographyMapFixture();
   int libraryTo = 2;
 
   /// קובצי עדכון מדלגים בגרסה האחרונה: `patch-v<from>-v<libraryTo>`.
@@ -71,7 +75,12 @@ class _FakeGithub {
       .length;
 
   int get companionApiCalls =>
-      count(_talmudPath) + count(_catalogPath) + count(_dictionaryPath);
+      count(_talmudPath) +
+      count(_catalogPath) +
+      count(_dictionaryPath) +
+      count(_biographiesPath) +
+      count(BiographyMapFixture.commitsPath) +
+      count(links.treePath);
 
   int get catalogVersionFetches =>
       requests.where((u) => u.path.endsWith('/version.txt')).length;
@@ -102,6 +111,7 @@ class _FakeGithub {
         ],
       });
     }
+    if (name == 'biographies-app.json.gz') return biographyBundle('v0.5.0');
     if (name == 'version.txt') return Uint8List.fromList(utf8.encode('55'));
     return Uint8List.fromList(utf8.encode('payload:$name'));
   }
@@ -154,6 +164,15 @@ class _FakeGithub {
   ];
 
   late final MockClient client = MockClient.streaming((request, _) async {
+    final mapData = links.response(request.url);
+    if (mapData != null) {
+      requests.add(request.url);
+      return http.StreamedResponse(
+        Stream.value(mapData),
+        200,
+        contentLength: mapData.length,
+      );
+    }
     if (request.url.host == 'raw.githubusercontent.com') {
       return http.StreamedResponse(const Stream<List<int>>.empty(), 503);
     }
@@ -185,6 +204,8 @@ class _FakeGithub {
             'version.txt',
           ]),
         );
+      } else if (url.path == _biographiesPath) {
+        body = _utf8(_companionRelease('v0.5.0', ['biographies-app.json.gz']));
       } else if (url.path == _dictionaryPath) {
         body = _utf8(_companionRelease('dict-v7', ['lexical.db']));
       }
@@ -319,14 +340,14 @@ void main() {
           await mirror.peekPending(destDir: destDir),
           CompanionAsset.values.toSet(),
         );
-        expect(github.companionApiCalls, 3);
+        expect(github.companionApiCalls, 6);
         expect(github.catalogVersionFetches, 1);
 
         now = now.add(const Duration(minutes: 5));
         final manifest = await mirror.sync(destDir: destDir);
 
         expect(manifest.entries.keys, containsAll(CompanionAsset.values));
-        expect(github.companionApiCalls, 3);
+        expect(github.companionApiCalls, 6);
         expect(github.catalogVersionFetches, 1);
         expect(await mirror.peekPending(destDir: destDir), isEmpty);
       },
@@ -337,7 +358,7 @@ void main() {
       await mirror.sync(destDir: destDir);
       await mirror.sync(destDir: destDir);
 
-      expect(github.companionApiCalls, 6);
+      expect(github.companionApiCalls, 12);
     });
 
     test('plans older than the window are made again', () async {
@@ -345,14 +366,14 @@ void main() {
       now = now.add(const Duration(minutes: 10));
       await mirror.sync(destDir: destDir);
 
-      expect(github.companionApiCalls, 6);
+      expect(github.companionApiCalls, 12);
     });
 
     test('plans peeked for another folder are not reused', () async {
       await mirror.peekPending(destDir: p.join(tempDir.path, 'elsewhere'));
       await mirror.sync(destDir: destDir);
 
-      expect(github.companionApiCalls, 6);
+      expect(github.companionApiCalls, 12);
     });
   });
 
@@ -395,13 +416,13 @@ void main() {
         expect(await manager.peekLatestOnlineVersion(), 2);
         expect(await manager.peekPendingCompanions(), isNotEmpty);
         expect(github.count(_libraryReleasesPath), 1);
-        expect(github.companionApiCalls, 3);
+        expect(github.companionApiCalls, 6);
 
         await manager.downloadToMirror();
 
         expect(await manager.hasMirror, isTrue);
         expect(github.count(_libraryReleasesPath), 1);
-        expect(github.companionApiCalls, 3);
+        expect(github.companionApiCalls, 6);
         expect(github.catalogVersionFetches, 1);
 
         final before = github.requests.length;
@@ -418,7 +439,7 @@ void main() {
         await manager.downloadToMirror();
 
         expect(github.count(_libraryReleasesPath), 1);
-        expect(github.companionApiCalls, 3);
+        expect(github.companionApiCalls, 6);
       });
     });
 
@@ -800,7 +821,7 @@ void main() {
           await manager.downloadToMirror(onBytesProgress: (_, t) => total = t);
           expect(total, probed);
           expect(github.count(_libraryReleasesPath), 1);
-          expect(github.companionApiCalls, 3);
+          expect(github.companionApiCalls, 6);
         });
       },
     );

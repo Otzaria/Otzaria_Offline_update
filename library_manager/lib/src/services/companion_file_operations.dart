@@ -450,7 +450,11 @@ Future<void> _removeEntity(String path) async {
   }
 }
 
-Future<void> recoverCompanionInstall(String target, List<String> paths) async {
+Future<void> recoverCompanionInstall(
+  String target,
+  List<String> paths, {
+  Future<bool> Function(Directory backup)? keepCurrent,
+}) async {
   final backup = Directory(companionBackupPath(target));
   if (!backup.existsSync()) return;
   if (File(p.join(backup.path, 'committed')).existsSync()) {
@@ -474,6 +478,13 @@ Future<void> recoverCompanionInstall(String target, List<String> paths) async {
         p.basename(target),
       ),
     );
+  }
+  if (keepCurrent != null && await keepCurrent(backup)) {
+    await File(
+      p.join(backup.path, 'committed'),
+    ).writeAsString('1', flush: true);
+    await _cleanCommittedBackup(backup);
+    return;
   }
   for (var i = paths.length - 1; i >= 0; i--) {
     final saved = p.join(backup.path, '$i');

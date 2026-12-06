@@ -2,26 +2,23 @@ import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
-import 'atomic_file.dart' show writeStringAtomically;
+import 'atomic_file.dart' show writeBytesAtomically, writeStringAtomically;
+import 'biographies_bundle.dart';
 import 'companion_assets.dart';
 import 'companion_assets_installer.dart';
 import 'download_connections.dart';
 import 'github_fetch.dart';
 import 'zstd_decompressor.dart';
 
-/// מוריד למראה את שלושת הקבצים הנלווים שאוצריא מרעננת בכל עדכון ספרייה,
-/// כדי שהמחשב הלא-מקוון יקבל אותם יחד עם המסד.
-///
-/// שלושת המקורות זהים לאלה של `CompanionAssetsService` באוצריא — אותם
-/// מאגרים, אותם שמות נכסים, אותם כללי בחירה. כל פריט הוא best-effort: כשל
-/// באחד (אין נכס ב-release, שגיאת רשת) לא מפיל את השניים האחרים, בדיוק כמו
-/// שם.
+/// מוריד למראה את הקבצים הנלווים ממקורות ההפצה של אוצריא.
+/// כשל בהורדת פריט אחד אינו מונע עדכון של הפריטים האחרים.
 class CompanionAssetsMirror {
   CompanionAssetsMirror({
     http.Client? httpClient,
@@ -52,6 +49,16 @@ class CompanionAssetsMirror {
   static const String dictionaryReleaseApi =
       'https://api.github.com/repos/Otzaria/SeforimMagicIndexer/releases/latest';
 
+  static const String biographiesReleaseApi =
+      'https://api.github.com/repos/Otzaria/toldot-gedolei-yisrael/releases/latest';
+  static final _gitId = RegExp(r'^[0-9a-f]{40}$');
+  static const String biographiesFileName = 'biographies-app.json.gz';
+  static const String _libraryApi =
+      'https://api.github.com/repos/Otzaria/otzaria-library';
+  static const String biographyLinksFileName = 'author_biographies.json';
+  static const String biographyLinksCommitsApi =
+      '$_libraryApi/commits?sha=main&path=$biographyLinksFileName&per_page=2';
+
   static const String talmudArchiveFileName = 'talmud_bavli_latest.tar.zst';
   static const String catalogArchiveFileName = 'otzar-HB_catalog.db.zst';
   static const String catalogDatabaseFileName = 'otzar-HB_catalog.db';
@@ -72,7 +79,7 @@ class CompanionAssetsMirror {
   Future<int> maxConnectionsFor(String destPath, {String? token}) async =>
       (await _downloaderFor(destPath, token: token)).maxConnections;
 
-  /// שלושת הפריטים אינם תלויים זה בזה, ולכן הם יורדים במקביל — התלמוד לבדו
+  /// הפריטים אינם תלויים זה בזה, ולכן הם יורדים במקביל — התלמוד לבדו
   /// הוא ~450MB, והמילון והקטלוג היו מחכים לו בתור בלי סיבה. מוזרק מבחוץ
   /// כדי שהם יחלקו תקרת חיבורים אחת עם הורדת המסד שרצה במקביל.
   final DownloadScheduler _scheduler;
@@ -121,7 +128,7 @@ class CompanionAssetsMirror {
     )..connectTimeout = _downloader.connectTimeout;
   }
 
-  /// ממלא את [destDir] בשלושת הקבצים וכותב `companions.json`. מחזיר את
+  /// ממלא את [destDir] בקבצים וכותב `companions.json`. מחזיר את
   /// המניפסט שנכתב. פריט שנכשל פשוט לא ייכלל בו — ובמחשב הלא-מקוון פשוט לא
   /// יותקן, בלי להכשיל את השאר.
   Future<CompanionMirrorManifest> sync({
@@ -226,9 +233,19 @@ class CompanionAssetsMirror {
         strings.companionDictionaryName,
         () => _planDictionary(destDir),
       ),
+      plan(
+        CompanionAsset.biographies,
+        strings.companionBiographiesName,
+        () => _planBiographies(destDir),
+      ),
+      plan(
+        CompanionAsset.biographyLinks,
+        strings.companionBiographyLinksName,
+        () => _planBiographyLinks(destDir),
+      ),
     ]);
 
-    // מונה בייטים אחד לשלושתם: כל פריט מדווח למשבצת משלו, והמד מתאר את
+    // מונה בייטים משותף: כל פריט מדווח למשבצת משלו, והמד מתאר את
     // הסכום. בלי זה שלוש הורדות מקבילות היו דורסות זו את דיווחי זו.
     final bytes = ByteProgressAggregator(
       totalBytes: plans.values.fold<int>(
@@ -260,6 +277,15 @@ class CompanionAssetsMirror {
           return run(entry.key, plan.name, () async {
             final downloading = strings.companionDownloading(plan.name);
             reportStage(entry.key, downloading);
+            if (plan.gitBlob != null) {
+              entries[entry.key] = await _fetchBiographyLinks(
+                plan,
+                previous?.entries[entry.key],
+                isCancelled,
+              );
+              entry.value.report(plan.size, plan.size);
+              return;
+            }
             var localStage = '';
             await _download(
               url: plan.url,
@@ -298,6 +324,9 @@ class CompanionAssetsMirror {
               isCancelled: isCancelled,
             );
             if (localStage.isNotEmpty) reportStage(entry.key, downloading);
+            if (entry.key == CompanionAsset.biographies) {
+              await validateBiographiesBundle(plan.destPath, plan.entry.tag!);
+            }
             entries[entry.key] = plan.entry;
           });
         },
@@ -360,6 +389,8 @@ class CompanionAssetsMirror {
       check(CompanionAsset.talmud, () => _planTalmud(destDir)),
       check(CompanionAsset.catalog, () => _planCatalog(destDir)),
       check(CompanionAsset.dictionary, () => _planDictionary(destDir)),
+      check(CompanionAsset.biographies, () => _planBiographies(destDir)),
+      check(CompanionAsset.biographyLinks, () => _planBiographyLinks(destDir)),
     ]);
     _peekedPlans = (destDir: destDir, at: _clock(), plans: plans);
     _peekedPendingBytes = pendingBytes;
@@ -375,6 +406,14 @@ class CompanionAssetsMirror {
     CompanionMirrorEntry planned,
   ) async {
     if (mirrored == null || mirrored.fileName != planned.fileName) return false;
+    if (asset == CompanionAsset.biographyLinks) {
+      return mirrored.tag == planned.tag &&
+          mirrored.sha256 != null &&
+          await _isCompleteFile(
+            p.join(destDir, mirrored.fileName),
+            planned.size,
+          );
+    }
     if (CompanionAssetsInstaller.mirrorMarkerOf(asset, mirrored) !=
         CompanionAssetsInstaller.mirrorMarkerOf(asset, planned)) {
       return false;
@@ -480,6 +519,171 @@ class CompanionAssetsMirror {
         tag: tag,
         sha256: asset.sha256,
       ),
+    );
+  }
+
+  Future<_CompanionPlan> _planBiographies(String destDir) async {
+    final strings = AppL10n.strings.libraryDomain;
+    final release = await _getJson(biographiesReleaseApi);
+    final tag = (release['tag_name'] as String?)?.trim();
+    final asset = _assetsOf(release)[biographiesFileName];
+    final digest = asset?.sha256;
+    if (tag == null ||
+        tag.isEmpty ||
+        asset == null ||
+        asset.size <= 0 ||
+        digest == null ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(digest)) {
+      throw StateError(
+        strings.companionAssetMissingInRelease(
+          strings.companionBiographiesName,
+        ),
+      );
+    }
+    // Keep the preceding verified bundle usable until the manifest is committed.
+    final name = 'biographies-$digest.json.gz';
+    return _CompanionPlan(
+      name: strings.companionBiographiesName,
+      url: asset.downloadUrl,
+      destPath: p.join(destDir, name),
+      size: asset.size,
+      sha256: digest,
+      identity: asset.withTag(tag).identity,
+      entry: CompanionMirrorEntry(
+        fileName: name,
+        size: asset.size,
+        tag: tag,
+        sha256: digest,
+      ),
+    );
+  }
+
+  Future<({String blob, int size})?> _linksTreeEntry(String tree) async {
+    if (!_gitId.hasMatch(tree)) return null;
+    final snapshot = await _getJson('$_libraryApi/git/trees/$tree');
+    if (snapshot['tree'] case final List files) {
+      for (final file in files) {
+        if (file case {
+          'path': biographyLinksFileName,
+          'type': 'blob',
+          'sha': final String blob,
+          'size': final int size,
+        } when _gitId.hasMatch(blob) && size > 0 && size <= (8 << 20)) {
+          return (blob: blob, size: size);
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<_CompanionPlan> _planBiographyLinks(String destDir) async {
+    final strings = AppL10n.strings.libraryDomain;
+    final missing = StateError(
+      strings.companionAssetMissingInRelease(
+        strings.companionBiographyLinksName,
+      ),
+    );
+    final commits = await _getJsonList(biographyLinksCommitsApi);
+    if (commits.firstOrNull case {
+      'sha': final String revision,
+      'commit': {
+        'tree': {'sha': final String tree},
+        'committer': {'date': final String date},
+      },
+    }) {
+      final updated = DateTime.tryParse(date);
+      if (!_gitId.hasMatch(revision) || updated == null) throw missing;
+      final entry = await _linksTreeEntry(tree);
+      if (entry == null) throw missing;
+      final previousTree = switch (commits) {
+        [_, {'commit': {'tree': {'sha': final String prior}}}, ...] => prior,
+        _ => null,
+      };
+      final name = 'author-biographies-${entry.blob}.json';
+      return _CompanionPlan(
+        name: strings.companionBiographyLinksName,
+        url:
+            'https://raw.githubusercontent.com/Otzaria/otzaria-library/$revision/$biographyLinksFileName',
+        destPath: p.join(destDir, name),
+        size: entry.size,
+        sha256: null,
+        identity: entry.blob,
+        gitBlob: entry.blob,
+        previousTree: previousTree,
+        entry: CompanionMirrorEntry(
+          fileName: name,
+          size: entry.size,
+          tag: revision,
+          version: updated.millisecondsSinceEpoch ~/ 1000,
+        ),
+      );
+    }
+    throw missing;
+  }
+
+  Future<CompanionMirrorEntry> _fetchBiographyLinks(
+    _CompanionPlan plan,
+    CompanionMirrorEntry? previous,
+    bool Function()? isCancelled,
+  ) async {
+    _throwIfCancelled(isCancelled);
+    bool matchesBlob(List<int> bytes) =>
+        bytes.length == plan.size &&
+        crypto.sha1.convert([
+              ...ascii.encode('blob ${bytes.length}\x00'),
+              ...bytes,
+            ]).toString() ==
+            plan.gitBlob;
+    final file = File(plan.destPath);
+    List<int> bytes = await _isCompleteFile(plan.destPath, plan.size)
+        ? await file.readAsBytes()
+        : const [];
+    if (!matchesBlob(bytes)) {
+      // Raw GitHub can gzip this small JSON in transit. Its Content-Length then
+      // measures transfer bytes, while the Git tree describes the decoded blob.
+      final response = await githubGet(
+        _httpClient,
+        Uri.parse(plan.url),
+        timeout: timeout,
+        headers: githubUserAgentHeaders,
+      );
+      final strings = AppL10n.strings.libraryDomain;
+      if (response.statusCode != HttpStatus.ok) {
+        throw HttpException(strings.releasesRequestFailed(response.statusCode));
+      }
+      bytes = response.bodyBytes;
+      if (!matchesBlob(bytes)) {
+        throw FormatException(
+          strings.companionExtractionFailed(
+            strings.companionBiographyLinksName,
+          ),
+        );
+      }
+      _throwIfCancelled(isCancelled);
+      await writeBytesAtomically(plan.destPath, bytes);
+    }
+    await validateBiographyLinks(plan.destPath);
+    final entry = plan.entry;
+    var previousBlob = previous?.tag == entry.tag
+        ? previous?.previousBlobSha1
+        : null;
+    if (previousBlob == null && plan.previousTree != null) {
+      // One optional tree lookup identifies the preceding unmarked app cache.
+      // Offline installation can still compare known versions without it.
+      try {
+        previousBlob = (await _linksTreeEntry(plan.previousTree!))?.blob;
+      } on Exception {
+        previousBlob = null;
+      }
+    }
+    _throwIfCancelled(isCancelled);
+    return CompanionMirrorEntry(
+      fileName: entry.fileName,
+      size: entry.size,
+      tag: entry.tag,
+      version: entry.version,
+      sha256: crypto.sha256.convert(bytes).toString(),
+      previousBlobSha1: previousBlob,
     );
   }
 
@@ -696,6 +900,8 @@ class _CompanionPlan {
     required this.sha256,
     required this.identity,
     required this.entry,
+    this.gitBlob,
+    this.previousTree,
   });
 
   final String name;
@@ -707,6 +913,8 @@ class _CompanionPlan {
 
   /// הרשומה שתיכתב ל-`companions.json` אם ההורדה תצליח.
   final CompanionMirrorEntry entry;
+  final String? gitBlob;
+  final String? previousTree;
 }
 
 /// נכס בודד מתוך JSON של release, בצורה שנוחה להורדה מאומתת.

@@ -1929,6 +1929,9 @@ abstract class LibraryDomainStrings {
   String get companionTalmudName;
   String get companionCatalogName;
   String get companionDictionaryName;
+  String get companionBiographiesName;
+  String get companionBiographyLinksName;
+  String get companionBiographiesDataRootMissing;
   String get companionSemanticName;
 
   /// קובצי החיפוש החכם שבמראה אינם ניתנים להתקנה; ההסבר תלוי במי שצריך לזוז.

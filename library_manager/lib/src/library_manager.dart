@@ -1781,6 +1781,9 @@ class LibraryManager {
     final applied = await _stateStore.loadAppliedRelease();
 
     final companions = await _companionsInstaller.pendingWork(
+      dataRoot: await locator.otzariaSettingsRoot(
+        await locator.otzariaLaunchPath?.call(),
+      ),
       mirrorDir: companionsMirrorDir,
       dbPath: dbPath,
       delivered: _deliveredCompanions(
@@ -2256,6 +2259,10 @@ class LibraryManager {
     var appliedVersion = plan?.targetVersion;
     var appliedTag = _contentTagFor(check, plan, appliedVersion);
 
+    final locator = _snapshotLocator();
+    final dataRoot = await locator.otzariaSettingsRoot(
+      await locator.otzariaLaunchPath?.call(),
+    );
     ConcurrentCompanions<CompanionInstallReport>? overlap;
     Future<CompanionInstallReport> installCompanions(
       bool Function()? cancelled,
@@ -2263,6 +2270,7 @@ class LibraryManager {
       void Function(String assetName, Object error)? warn, [
       Future<void> Function()? dbOutcome,
     ]) async => _companionsInstaller.install(
+      dataRoot: dataRoot,
       mirrorDir: companionsMirrorDir,
       dbPath: dbPath,
       delivered: _deliveredCompanions(

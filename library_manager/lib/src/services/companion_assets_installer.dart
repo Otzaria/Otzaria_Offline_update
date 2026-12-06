@@ -12,6 +12,7 @@ import 'package:seforim_library_updater/seforim_library_updater.dart'
         withFileOperationLock;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import 'biographies_bundle.dart';
 import 'companion_assets.dart';
 import 'companion_file_operations.dart';
 import 'install_timing.dart';
@@ -111,17 +112,23 @@ class CompanionAssetsInstaller {
 
   static const String catalogDatabaseFileName = 'otzar-HB_catalog.db';
   static const String dictionaryFileName = 'lexical.db';
+  static const String biographiesFileName = 'biographies-app.json.gz';
+  static const String biographyLinksFileName = 'author_biographies.json';
+  static const _profileAssets = {
+    CompanionAsset.biographies,
+    CompanionAsset.biographyLinks,
+  };
 
   /// מתקין את מה שיש במראה [mirrorDir] לתיקייה שבה יושב [dbPath].
   ///
-  /// [dbPath] הוא הנתיב ל-`seforim.db` — כל שלושת הפריטים יושבים לצידו,
-  /// כפי ש-`DatabaseConstants.getDatabaseDirectoryPath` מגדיר.
+  /// קובץ הביוגרפיות יושב בשורש הנתונים [dataRoot]; יתר הפריטים לצד [dbPath].
   ///
   /// [onWarning] מקבל כשל בפריט בודד. הכשל אינו מפיל את השאר, אבל הוא כן
   /// צריך להגיע ללוג — אחרת "התלמוד לא הותקן" נשאר בלתי נראה לחלוטין.
   Future<CompanionInstallReport> install({
     required String mirrorDir,
     required String dbPath,
+    String? dataRoot,
     Map<CompanionAsset, String> delivered = const {},
     void Function(String stage)? onStage,
     CompanionInstallProgress? onProgress,
@@ -134,6 +141,8 @@ class CompanionAssetsInstaller {
     final errors = <CompanionAsset, Object>{};
     final deliveredNow = <CompanionAsset, String>{};
     final libraryDir = p.dirname(dbPath);
+    String? directoryFor(CompanionAsset asset) =>
+        _profileAssets.contains(asset) ? dataRoot : libraryDir;
     final strings = AppL10n.strings.libraryDomain;
     var storageFailed = false;
     final recoveryFailed = <CompanionAsset>{};
@@ -152,7 +161,9 @@ class CompanionAssetsInstaller {
           entry.key: p.join(mirrorDir, entry.value.fileName),
     };
     void guardSourcesFor(CompanionAsset asset) {
-      final target = _targetForAsset(libraryDir, asset);
+      final directory = directoryFor(asset);
+      if (directory == null) return;
+      final target = _targetForAsset(directory, asset);
       for (final source in sources.values) {
         guardCompanionSource(source, _ownedPathsForAsset(target, asset));
       }
@@ -164,7 +175,9 @@ class CompanionAssetsInstaller {
     for (final source in sources.entries) {
       if (isCancelled?.call() == true) break;
       for (final owner in CompanionAsset.values) {
-        final target = _targetForAsset(libraryDir, owner);
+        final directory = directoryFor(owner);
+        if (directory == null) continue;
+        final target = _targetForAsset(directory, owner);
         try {
           guardCompanionSource(
             source.value,
@@ -179,7 +192,9 @@ class CompanionAssetsInstaller {
     for (final asset in CompanionAsset.values) {
       if (isCancelled?.call() == true || storageFailed) break;
       if (recoveryFailed.contains(asset)) continue;
-      final target = _targetForAsset(libraryDir, asset);
+      final directory = directoryFor(asset);
+      if (directory == null) continue;
+      final target = _targetForAsset(directory, asset);
       if (!Directory(companionBackupPath(target)).existsSync()) continue;
       try {
         guardSourcesFor(asset);
@@ -188,7 +203,18 @@ class CompanionAssetsInstaller {
           checkCompanionCancelled(isCancelled);
           await beforeCommit?.call();
           checkCompanionCancelled(isCancelled);
-          await recoverCompanionInstall(target, _pathsForAsset(target, asset));
+          await recoverCompanionInstall(
+            target,
+            _pathsForAsset(target, asset),
+            keepCurrent: _profileAssets.contains(asset)
+                ? (backup) => keepNewerBiographyInstall(
+                    asset,
+                    target,
+                    backup,
+                    manifest?.entries[asset],
+                  )
+                : null,
+          );
         });
         outcomes[asset] = CompanionInstallOutcome.installed;
       } catch (error) {
@@ -215,11 +241,15 @@ class CompanionAssetsInstaller {
       }
       onStage?.call(strings.companionChecking(name));
       try {
-        final target = _targetForAsset(libraryDir, asset);
+        final directory = directoryFor(asset);
+        if (directory == null) {
+          throw StateError(strings.companionBiographiesDataRootMissing);
+        }
+        final target = _targetForAsset(directory, asset);
         if (!Directory(companionBackupPath(target)).existsSync() &&
             await _wasDelivered(
               asset,
-              libraryDir,
+              directory,
               entry,
               delivered,
               talmudBefore,
@@ -231,7 +261,7 @@ class CompanionAssetsInstaller {
         // הפרדיקט הוא בדיוק מה שהבדיקה הבאה תשאל. התקנה שדיווחה הצלחה ולא
         // סיפקה אותו תציע את עצמה שוב בכל פתיחה בלי שדבר ישתנה — ולכן זה כשל
         // שחייב להישמע, ולא הצלחה שקטה.
-        if (installed && !await _isUpToDate(asset, libraryDir, entry)) {
+        if (installed && !await _isUpToDate(asset, directory, entry)) {
           throw StateError(strings.companionStillPendingAfterInstall(name));
         }
         outcomes[asset] = installed
@@ -292,6 +322,24 @@ class CompanionAssetsInstaller {
       ),
     );
 
+    for (final asset in _profileAssets) {
+      await run(
+        asset,
+        _nameForAsset(asset),
+        (entry) => _installBiographyAsset(
+          asset,
+          mirrorDir,
+          dataRoot!,
+          entry,
+          onStage,
+          onProgress,
+          isCancelled,
+          beforeCommit,
+          () => guardSourcesFor(asset),
+        ),
+      );
+    }
+
     return CompanionInstallReport(outcomes, errors, deliveredNow);
   }
 
@@ -306,15 +354,19 @@ class CompanionAssetsInstaller {
   Future<CompanionPendingReport> pendingWork({
     required String mirrorDir,
     required String dbPath,
+    String? dataRoot,
     Map<CompanionAsset, String> delivered = const {},
   }) async {
     final libraryDir = p.dirname(dbPath);
+    String? directoryFor(CompanionAsset asset) =>
+        _profileAssets.contains(asset) ? dataRoot : libraryDir;
     final pending = <CompanionAsset>{
       for (final asset in CompanionAsset.values)
-        if (Directory(
-          companionBackupPath(_targetForAsset(libraryDir, asset)),
-        ).existsSync())
-          asset,
+        if (directoryFor(asset) case final String directory)
+          if (Directory(
+            companionBackupPath(_targetForAsset(directory, asset)),
+          ).existsSync())
+            asset,
     };
     final manifest = await CompanionMirrorManifest.load(mirrorDir);
     if (manifest == null || manifest.isEmpty) {
@@ -325,13 +377,18 @@ class CompanionAssetsInstaller {
 
     for (final e in manifest.entries.entries) {
       if (pending.contains(e.key)) continue;
-      if (await _isUpToDate(e.key, libraryDir, e.value, talmudStats)) continue;
+      final directory = directoryFor(e.key);
+      if (directory == null) {
+        unavailable.add(e.key);
+        continue;
+      }
+      if (await _isUpToDate(e.key, directory, e.value, talmudStats)) continue;
       // המראה הזו כבר נמסרה כאן ומשהו אחר יושב במקומה — לא מציעים שוב.
       // התנאי השני הוא מה שמבדיל בין "הוחלף בגרסה אחרת" לבין "נמחק": פריט
       // שנעלם לגמרי כן צריך לחזור.
       if (await _wasDelivered(
         e.key,
-        libraryDir,
+        directory,
         e.value,
         delivered,
         talmudStats,
@@ -358,11 +415,15 @@ class CompanionAssetsInstaller {
         CompanionAsset.talmud => talmudFolderName,
         CompanionAsset.catalog => catalogDatabaseFileName,
         CompanionAsset.dictionary => dictionaryFileName,
+        CompanionAsset.biographies => biographiesFileName,
+        CompanionAsset.biographyLinks => biographyLinksFileName,
       });
 
   List<String> _pathsForAsset(String target, CompanionAsset asset) =>
       switch (asset) {
         CompanionAsset.talmud => [target],
+        CompanionAsset.biographies ||
+        CompanionAsset.biographyLinks => [target, '$target.version'],
         CompanionAsset.catalog => [
           target,
           '$target-wal',
@@ -390,6 +451,10 @@ class CompanionAssetsInstaller {
       AppL10n.strings.libraryDomain.companionCatalogName,
     CompanionAsset.dictionary =>
       AppL10n.strings.libraryDomain.companionDictionaryName,
+    CompanionAsset.biographies =>
+      AppL10n.strings.libraryDomain.companionBiographiesName,
+    CompanionAsset.biographyLinks =>
+      AppL10n.strings.libraryDomain.companionBiographyLinksName,
   };
 
   Future<bool> _wasDelivered(
@@ -418,6 +483,10 @@ class CompanionAssetsInstaller {
       case CompanionAsset.talmud:
       case CompanionAsset.dictionary:
         return entry.versionMarker ?? '';
+      case CompanionAsset.biographyLinks:
+        return biographyLinksStamp(entry);
+      case CompanionAsset.biographies:
+        return '${entry.tag ?? ''}|${entry.sha256 ?? ''}';
       case CompanionAsset.catalog:
         return entry.version?.toString() ?? '';
     }
@@ -457,6 +526,9 @@ class CompanionAssetsInstaller {
           installed,
           talmudStats,
         );
+      case CompanionAsset.biographies:
+      case CompanionAsset.biographyLinks:
+        return _isUpToDate(asset, libraryDir, entry);
       case CompanionAsset.catalog:
         return File(p.join(libraryDir, catalogDatabaseFileName)).existsSync();
       case CompanionAsset.dictionary:
@@ -481,6 +553,16 @@ class CompanionAssetsInstaller {
         return _catalogUpToDate(libraryDir, entry);
       case CompanionAsset.dictionary:
         return _dictionaryUpToDate(libraryDir, entry);
+      case CompanionAsset.biographies:
+        return biographiesUpToDate(
+          p.join(libraryDir, biographiesFileName),
+          entry,
+        );
+      case CompanionAsset.biographyLinks:
+        return biographyLinksUpToDate(
+          p.join(libraryDir, biographyLinksFileName),
+          entry,
+        );
     }
   }
 
@@ -1036,6 +1118,86 @@ class CompanionAssetsInstaller {
     );
   }
 
+  Future<bool> _installBiographyAsset(
+    CompanionAsset asset,
+    String mirrorDir,
+    String dataRoot,
+    CompanionMirrorEntry entry,
+    void Function(String stage)? onStage,
+    CompanionInstallProgress? onProgress,
+    bool Function()? isCancelled,
+    Future<void> Function()? beforeCommit,
+    void Function() guardSources,
+  ) async {
+    final strings = AppL10n.strings.libraryDomain;
+    final name = _nameForAsset(asset);
+    final target = _targetForAsset(dataRoot, asset);
+    final source = File(p.join(mirrorDir, entry.fileName));
+    final paths = _pathsForAsset(target, asset);
+    guardSources();
+    await Directory(dataRoot).create(recursive: true);
+    return _stageInstall(
+      source,
+      target,
+      paths,
+      isCancelled,
+      beforeCommit,
+      guardSources,
+      (work) async {
+        if (await _isUpToDate(asset, dataRoot, entry)) return false;
+        _readyMirrorFile(mirrorDir, entry);
+        final stage = strings.companionInstalling(name);
+        onStage?.call(stage);
+        final staged = p.join(work.path, p.basename(target));
+        await _copyVerified(
+          mirrorDir,
+          source,
+          staged,
+          entry,
+          stage,
+          onProgress,
+          isCancelled,
+        );
+        final String stamp;
+        if (asset == CompanionAsset.biographies) {
+          stamp = entry.tag ?? '';
+          await validateBiographiesBundle(staged, stamp);
+        } else {
+          stamp = biographyLinksStamp(entry);
+          if (stamp.isEmpty) {
+            throw FormatException(strings.companionExtractionFailed(name));
+          }
+          await validateBiographyLinks(staged);
+        }
+        final marker = '$staged.version';
+        await File(marker).writeAsString(stamp, flush: true);
+        checkCompanionCancelled(isCancelled);
+        await beforeCommit?.call();
+        checkCompanionCancelled(isCancelled);
+        // אוצריא עשויה להשלים הורדה עצמאית בזמן שהקובץ מועתק מהכונן.
+        if (await _isUpToDate(asset, dataRoot, entry)) return false;
+        for (final path in paths) {
+          final type = FileSystemEntity.typeSync(path, followLinks: false);
+          if (type != FileSystemEntityType.notFound &&
+              type != FileSystemEntityType.file) {
+            throw FileSystemException(
+              strings.companionExtractionFailed(name),
+              path,
+            );
+          }
+        }
+        checkCompanionCancelled(isCancelled);
+        await commitCompanionInstall(target, {
+          target: staged,
+          '$target.version': marker,
+        });
+        return true;
+      },
+      keepCurrent: (backup) =>
+          keepNewerBiographyInstall(asset, target, backup, entry),
+    );
+  }
+
   Future<bool> _stageInstall(
     File source,
     String target,
@@ -1043,8 +1205,9 @@ class CompanionAssetsInstaller {
     bool Function()? isCancelled,
     Future<void> Function()? beforeCommit,
     void Function() guardSources,
-    Future<bool> Function(Directory work) body,
-  ) async {
+    Future<bool> Function(Directory work) body, {
+    Future<bool> Function(Directory backup)? keepCurrent,
+  }) async {
     final work = Directory('$target.offline-staging');
     final owned = [
       ...paths,
@@ -1061,7 +1224,7 @@ class CompanionAssetsInstaller {
       if (Directory(companionBackupPath(target)).existsSync()) {
         await beforeCommit?.call();
         checkCompanionCancelled(isCancelled);
-        await recoverCompanionInstall(target, paths);
+        await recoverCompanionInstall(target, paths, keepCurrent: keepCurrent);
       }
       if (await work.exists()) await work.delete(recursive: true);
       await work.create();

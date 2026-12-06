@@ -3566,6 +3566,14 @@ class _LibraryDomain extends LibraryDomainStrings {
   @override
   String get companionDictionaryName => 'מילון החיפוש המקורב';
   @override
+  String get companionBiographiesName => 'ביוגרפיות של חכמים ומחברים';
+  @override
+  String get companionBiographyLinksName =>
+      'קישורים מהספרים לביוגרפיות המחברים';
+  @override
+  String get companionBiographiesDataRootMissing =>
+      'תיקיית הנתונים של אוצריא לא נמצאה. לא ניתן להתקין את הביוגרפיות.';
+  @override
   String get companionSemanticName => 'החיפוש החכם';
   @override
   String get semanticIncompatibleUpdateTool =>
