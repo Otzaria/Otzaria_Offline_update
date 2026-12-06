@@ -36,6 +36,7 @@ class OtzariaCapabilities {
     this.libraryDbPath,
     this.reportsQueueFormat,
     this.pluginInstallResults,
+    this.libraryUpdateFromMirror,
     this.writtenAt,
   });
 
@@ -64,6 +65,8 @@ class OtzariaCapabilities {
   final int? reportsQueueFormat;
   final int? pluginInstallResults;
 
+  /// `>= 1`: Otzaria runs `library/update-from-mirror` itself.
+  final int? libraryUpdateFromMirror;
   final DateTime? writtenAt;
 
   static OtzariaCapabilities? fromJson(Object? json) {
@@ -91,6 +94,7 @@ class OtzariaCapabilities {
       libraryDbPath: text('libraryDbPath'),
       reportsQueueFormat: field<int>('reportsQueueFormat'),
       pluginInstallResults: field<int>('pluginInstallResults'),
+      libraryUpdateFromMirror: field<int>('libraryUpdateFromMirror'),
       writtenAt: writtenAt == null ? null : DateTime.tryParse(writtenAt),
     );
   }

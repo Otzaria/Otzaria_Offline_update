@@ -10,7 +10,8 @@ import 'package:library_manager/library_manager.dart';
 import 'package:library_manager/src/services/semantic_catalog_support.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
-import 'package:otzaria_manager/otzaria_manager.dart' show OtzariaCapabilities;
+import 'package:otzaria_manager/otzaria_manager.dart'
+    show OtzariaCapabilities, OtzariaDataRoot;
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
@@ -1233,6 +1234,113 @@ void main() {
         ).loadAppliedRelease();
         expect(applied?.tag, 'v5-a');
         expect(applied?.dbVersion, 5);
+        manager.dispose();
+      });
+    });
+
+    group('עדכון שאוצריא ביצעה בעצמה', () {
+      Future<int?> record(
+        LibraryManager manager,
+        String dbPath, {
+        int latestVersion = 5,
+      }) => manager.recordExternalDbUpdate(
+        dbPath: dbPath,
+        fromVersion: 4,
+        latestVersion: latestVersion,
+        latestContentTag: 'v5-b',
+      );
+
+      test('נרשמים הגרסה שנקראה מהמסד והתוכן — בלי סימון לאינדקס', () async {
+        final dbPath = await installExistingDb(4, appliedTag: 'v4');
+        File(dbPath).writeAsBytesSync(buildRealDb(5), flush: true);
+        final manager = hermeticManager();
+
+        final version = await record(manager, dbPath);
+
+        final store = LibraryStateStore(p.join(dataDir, 'library_state.json'));
+        final applied = await store.loadAppliedRelease();
+        expect(version, 5);
+        expect(applied?.tag, 'v5-b');
+        expect(applied?.dbVersion, 5);
+        expect((await store.loadKnownDbVersions()).values, contains(5));
+        expect(await manager.pendingReindexRequest(dbPath: dbPath), isNull);
+        manager.dispose();
+      });
+
+      test('גרסה שאינה החדשה במראה — בלי tag: לא ידוע מאיזה release', () async {
+        final dbPath = await installExistingDb(4, appliedTag: 'v4');
+        File(dbPath).writeAsBytesSync(buildRealDb(5), flush: true);
+        final manager = hermeticManager();
+
+        final version = await record(manager, dbPath, latestVersion: 6);
+
+        final store = LibraryStateStore(p.join(dataDir, 'library_state.json'));
+        expect(version, 5);
+        expect((await store.loadAppliedRelease())?.tag, 'v4');
+        expect((await store.loadKnownDbVersions()).values, contains(5));
+        manager.dispose();
+      });
+
+      test('"מה חדש" של הגרסאות שהוחלו נמסר לאוצריא', () async {
+        final dbPath = await installExistingDb(4, appliedTag: 'v4');
+        File(dbPath).writeAsBytesSync(buildRealDb(5), flush: true);
+        final manager = hermeticManager();
+        final notes = Directory(
+          LibraryChangesNotes.mirrorFolder(manager.mirrorDir),
+        )..createSync(recursive: true);
+        File(p.join(notes.path, 'v5-b.md')).writeAsStringSync('# חדש');
+        final root = OtzariaDataRoot.resolve(
+          null,
+          operatingSystem: 'linux',
+          environment: hermeticEnvironment(),
+        )!;
+        Directory(root).createSync(recursive: true);
+
+        await record(manager, dbPath);
+
+        expect(
+          File(
+            p.join(root, LibraryChangesNotes.pendingFolderName, 'v5-b.md'),
+          ).readAsStringSync(),
+          '# חדש',
+        );
+        manager.dispose();
+      });
+
+      test('קריאת מסד שנכשלה (אוצריא עוד כותבת) — אזהרה, לא חריג', () async {
+        final warnings = <Object>[];
+        final manager = LibraryManager(
+          dataDir: dataDir,
+          operatingSystem: 'linux',
+          processGuard: const _NeverRunningGuard(),
+          environment: hermeticEnvironment(),
+          versionReader: const _ThrowingVersionReader(),
+        );
+        addTearDown(manager.dispose);
+
+        final version = await manager.recordExternalDbUpdate(
+          dbPath: p.join(dataDir, 'seforim.db'),
+          fromVersion: 4,
+          latestVersion: 5,
+          latestContentTag: 'v5-b',
+          onStateWarning: warnings.add,
+        );
+
+        expect(version, isNull);
+        expect(warnings.single, isA<StateError>());
+      });
+
+      test('מסד שלא התקדם אינו נרשם כמעודכן', () async {
+        final dbPath = await installExistingDb(4, appliedTag: 'v4');
+        final manager = hermeticManager();
+
+        final version = await record(manager, dbPath);
+
+        final applied = await LibraryStateStore(
+          p.join(dataDir, 'library_state.json'),
+        ).loadAppliedRelease();
+        expect(version, 4);
+        expect(applied?.tag, 'v4');
         manager.dispose();
       });
     });
@@ -2548,4 +2656,12 @@ class _NeverRunningGuard extends OtzariaProcessGuard {
 
   @override
   Future<bool> isAnyRunning(List<String> processNames) async => false;
+}
+
+class _ThrowingVersionReader extends LocalDbVersionReader {
+  const _ThrowingVersionReader();
+
+  @override
+  Future<LocalDbVersion> readInIsolate(String dbPath) async =>
+      throw StateError('locked');
 }

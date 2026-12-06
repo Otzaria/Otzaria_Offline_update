@@ -81,6 +81,9 @@ enum StageOutcome {
 
   /// לא נדרש בסוף (למשל הספרייה אחרי התקנה ראשונה), או נדחה לפעם אחרת.
   skipped,
+
+  /// המשתמש ביטל או סירב בחלון של אוצריא, שמעדכנת את הספרייה בעצמה.
+  declined,
 }
 
 enum PluginDeliveryState { waiting, sent, failed }
@@ -197,6 +200,8 @@ final class UpdateHereTask extends ShellTask {
     this.plugins = const [],
     this.closeAfterWizard = false,
     this.stopWaitingRequested = false,
+    this.libraryByOtzaria = false,
+    this.libraryDriveReleased = false,
     this.failure,
   });
 
@@ -231,6 +236,15 @@ final class UpdateHereTask extends ShellTask {
   /// הסגירה נדרשת אחרי האשף (שפתח את אוצריא), לא לפני ההתחלה.
   final bool closeAfterWizard;
   final bool stopWaitingRequested;
+
+  /// אוצריא מעדכנת את הספרייה בעצמה מהכונן, וההתקדמות בחלון שלה.
+  final bool libraryByOtzaria;
+
+  /// אוצריא כתבה `source_released`: היא לא קוראת עוד מהכונן.
+  final bool libraryDriveReleased;
+
+  /// אחרי שלב הספרייה יש שלבים שהכלי עוד קורא בהם מהכונן.
+  bool get laterStagesFollow => stageIndex + 1 < stages.length;
   final UpdateFailure? failure;
 
   GuidanceItem? get currentStage =>
@@ -253,6 +267,8 @@ final class UpdateHereTask extends ShellTask {
     List<PluginDelivery>? plugins,
     bool? closeAfterWizard,
     bool? stopWaitingRequested,
+    bool? libraryByOtzaria,
+    bool? libraryDriveReleased,
     UpdateFailure? failure,
     List<GuidanceItem>? stages,
   }) =>
@@ -273,6 +289,8 @@ final class UpdateHereTask extends ShellTask {
         plugins: plugins ?? this.plugins,
         closeAfterWizard: closeAfterWizard ?? this.closeAfterWizard,
         stopWaitingRequested: stopWaitingRequested ?? this.stopWaitingRequested,
+        libraryByOtzaria: libraryByOtzaria ?? this.libraryByOtzaria,
+        libraryDriveReleased: libraryDriveReleased ?? this.libraryDriveReleased,
         failure: failure ?? this.failure,
       );
 }
@@ -594,9 +612,19 @@ class ShellTasks extends ChangeNotifier {
       plugins: task.plugins,
       closeAfterWizard: task.closeAfterWizard,
       stopWaitingRequested: task.stopWaitingRequested,
+      libraryByOtzaria: task.libraryByOtzaria,
+      libraryDriveReleased: task.libraryDriveReleased,
       failure: task.failure,
     ));
   }
+
+  /// שלב הספרייה עבר לאוצריא (או חזר מאצלה): הכותרת והטקסט במסך המשימה.
+  void libraryByOtzaria(bool value) =>
+      _setUpdate(_updateTask()._copy(libraryByOtzaria: value));
+
+  /// אוצריא שחררה את הכונן (`true`), או שוב צריכה אותו (`false`).
+  void libraryDriveReleased(bool value) =>
+      _setUpdate(_updateTask()._copy(libraryDriveReleased: value));
 
   void pluginDeliveries(List<PluginDelivery> rows) =>
       _setUpdate(_updateTask()._copy(plugins: List.unmodifiable(rows)));
