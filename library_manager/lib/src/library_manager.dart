@@ -564,7 +564,12 @@ class LibraryManager {
     Future<bool> runExport(int? from) async {
       final exporter = LibraryMirrorExporter(
         supportedDbSchemaVersion: kSupportedDbSchemaVersion,
-        client: _exportClient(readable ?? _cloudClient, from),
+        client: _exportClient(
+          readable ?? _cloudClient,
+          from,
+          dropJumps: readable == null,
+          isCancelled: stopRequested,
+        ),
         scheduler: _scheduler,
         segmentThresholdBytes: _segmentThresholdBytes,
         connectionsForAsset: (destPath, size, sha256, resumeToken) =>
@@ -859,12 +864,25 @@ class LibraryManager {
 
   ({void Function() stop, Future<void> done})? _sizeProbe;
 
-  static GithubLibraryReleaseClient _exportClient(
+  GithubLibraryReleaseClient _exportClient(
     GithubLibraryReleaseClient source,
-    int? fromVersion,
-  ) => fromVersion == null
-      ? source
-      : PersonalReleasesClient(source, fromVersion: fromVersion);
+    int? fromVersion, {
+    bool dropJumps = true,
+    bool Function()? isCancelled,
+  }) => MirrorReleasesClient(
+    source,
+    fromVersion: fromVersion,
+    allowPrerelease: allowPrerelease,
+    // A split rejected by a previous export changes the available full DBs.
+    dropJumps:
+        dropJumps &&
+        fromVersion == null &&
+        !File(
+          p.join(mirrorDir, LibraryMirrorExporter.rejectedSplitsFileName),
+        ).existsSync(),
+    scheduler: _scheduler,
+    isCancelled: isCancelled,
+  );
 
   /// כמה [downloadToMirror] יביא בפועל, בלי להוריד דבר: מריץ את התכנון של המנוע
   /// (קובצי התיאור בלבד) ועוצר כשהוא מכריז על היעד. null בכשל או אחרי [timeout].
@@ -882,7 +900,11 @@ class LibraryManager {
           : null;
       final exporter = LibraryMirrorExporter(
         supportedDbSchemaVersion: kSupportedDbSchemaVersion,
-        client: _exportClient(_cloudClient, fromVersion),
+        client: _exportClient(
+          _cloudClient,
+          fromVersion,
+          isCancelled: () => stopped,
+        ),
       );
       final export = () async {
         try {
@@ -1544,6 +1566,8 @@ class LibraryManager {
     final fromVersion = personalUpdateMode
         ? await recordedPersonalDbVersion()
         : null;
+    // This metadata-only bound has no verified online patch manifests. The
+    // exact probe runs the same verified filter as the actual export.
     final releases = fromVersion == null
         ? peeked
         : withoutPatchesBelow(peeked, fromVersion);

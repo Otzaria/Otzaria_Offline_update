@@ -844,12 +844,20 @@ full DB included.
   The pre-click bound must include the unpruned fallback: local manifests cannot
   guarantee that the later online fetch succeeds (`mirrorDownloadBytesBound`).
   Personal and readable-schema downloads never prune.
+- **Drop a mirror jump only when verified steps preserve its offline routes.**
+  Overlapping v42 patches cost about 1.4 GB for a 252 MB update (#386).
+  `MirrorReleasesClient` checks actual manifest compatibility, DB content hashes
+  and planner outcomes for each full DB. Jumps readable on older schemas than
+  the routes being compared stay. Ambiguous, personal and limited exports keep
+  their jumps.
+  The cheap size bound covers the unfiltered case. The exact probe shares the
+  export filter and each export reuses its validated manifests.
 
 **"Personal update" is the one setting that changes what a download brings.**
 `AppSettings.personalUpdateMode` → `LibraryManager.personalUpdateMode` →
 `LibraryMirrorExporter.export(fromVersion:)`: only the patches from the user's own
 DB version upwards, and **no full DB** (`personalReleases`). Patch arcs that start
-below that version are filtered here, in `PersonalReleasesClient`, since the engine
+below that version are filtered here, in `MirrorReleasesClient`, since the engine
 is not changed from this repo (#327). Personal mode exists because
 carrying ~1.5GB to update a machine already at v20 is what users objected to (forum
 post 33695). Four things hold it together:
