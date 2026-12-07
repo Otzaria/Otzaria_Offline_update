@@ -568,6 +568,7 @@ class LibraryManager {
           readable ?? _cloudClient,
           from,
           dropJumps: readable == null,
+          isCancelled: stopRequested,
         ),
         scheduler: _scheduler,
         segmentThresholdBytes: _segmentThresholdBytes,
@@ -867,11 +868,20 @@ class LibraryManager {
     GithubLibraryReleaseClient source,
     int? fromVersion, {
     bool dropJumps = true,
+    bool Function()? isCancelled,
   }) => MirrorReleasesClient(
     source,
     fromVersion: fromVersion,
     allowPrerelease: allowPrerelease,
-    dropJumps: dropJumps,
+    // A split rejected by a previous export changes the available full DBs.
+    dropJumps:
+        dropJumps &&
+        fromVersion == null &&
+        !File(
+          p.join(mirrorDir, LibraryMirrorExporter.rejectedSplitsFileName),
+        ).existsSync(),
+    scheduler: _scheduler,
+    isCancelled: isCancelled,
   );
 
   /// כמה [downloadToMirror] יביא בפועל, בלי להוריד דבר: מריץ את התכנון של המנוע
@@ -890,7 +900,11 @@ class LibraryManager {
           : null;
       final exporter = LibraryMirrorExporter(
         supportedDbSchemaVersion: kSupportedDbSchemaVersion,
-        client: _exportClient(_cloudClient, fromVersion),
+        client: _exportClient(
+          _cloudClient,
+          fromVersion,
+          isCancelled: () => stopped,
+        ),
       );
       final export = () async {
         try {
@@ -1552,11 +1566,11 @@ class LibraryManager {
     final fromVersion = personalUpdateMode
         ? await recordedPersonalDbVersion()
         : null;
-    final releases = mirrorReleases(
-      peeked,
-      fromVersion: fromVersion,
-      allowPrerelease: allowPrerelease,
-    );
+    // This metadata-only bound has no verified online patch manifests. The
+    // exact probe runs the same verified filter as the actual export.
+    final releases = fromVersion == null
+        ? peeked
+        : withoutPatchesBelow(peeked, fromVersion);
     final exporter = LibraryMirrorExporter(
       supportedDbSchemaVersion: kSupportedDbSchemaVersion,
       client: _cloudClient,

@@ -1,3 +1,6 @@
+import 'dart:isolate';
+
+import 'package:collection/collection.dart';
 import 'package:http/http.dart' as http;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
@@ -9,10 +12,7 @@ class _UnusedHttpClient extends http.BaseClient {
 
 final RegExp _patchName = RegExp(r'^patch-v(\d+)-v(\d+)\.db\.zst(?:\.|$)');
 
-/// קובץ עדכון מעל הגודל הזה הוא צעד ודאי; מתחת ל-[_markerMaxBytes] הוא סמן
-/// מחסום (fullRebase, ~350 בתים); בין השניים לא ברור, ואז לא מסננים.
-const int _stepMinBytes = 64 * 1024;
-const int _markerMaxBytes = 1024;
+final _sha256 = RegExp(r'^[a-f0-9]{64}$');
 
 /// [releases] בלי קובצי עדכון שמתחילים מתחת ל-[fromVersion]: עדכון מתקדם רק
 /// קדימה, ולכן אף מחשב רשום אינו יכול להחיל אותם.
@@ -21,108 +21,132 @@ List<LibraryRelease> withoutPatchesBelow(
   int fromVersion,
 ) => _withoutPatches(releases, (from, to) => from < fromVersion);
 
-/// [releases] בלי קשתות קפיצה (`patch-vA-vB`, B>A+1) שצעדי A..B מחליפים בלי
+/// קשתות קפיצה (`patch-vA-vB`, B>A+1) שצעדי A..B מחליפים בלי
 /// לשנות את תוכנית המתכנן הלא-מקוון לאף גרסה מקומית ולאף מסד מלא בחלון.
-List<LibraryRelease> withoutJumpPatches(
-  List<LibraryRelease> releases, {
-  required bool allowPrerelease,
-  int historyDepth = LibraryMirrorExporter.defaultHistoryDepth,
-}) {
-  final recent =
-      LibraryUpdateDiscovery.eligibleReleases(
-        releases,
-        allowPrerelease: allowPrerelease,
-      ).where(_inExporterWindow).toList()..sort(
-        (a, b) => LibraryUpdateDiscovery.releaseVersionOf(
-          b,
-        ).compareTo(LibraryUpdateDiscovery.releaseVersionOf(a)),
-      );
-  final window = recent.take(historyDepth < 1 ? 1 : historyDepth).toList();
+Future<Set<(int, int)>> _findJumps(
+  List<LibraryRelease> window,
+  Map<String, DeltaManifest> manifests,
+  Map<String, ReleaseAsset> splits,
+) => Isolate.run(() => _redundantJumps(window, manifests, splits));
 
-  // קשת בחלון שאינה צעד ודאי ואינה סמן מחסום ודאי (מפוצלת, חסרה או בגודל
-  // לא ברור) אינה נראית לסימולציה, ולכן אין מסננים כלל.
-  final steps = <(int, int), int>{};
-  final markers = <(int, int), int>{};
+Set<(int, int)> _redundantJumps(
+  List<LibraryRelease> window,
+  Map<String, DeltaManifest> manifests,
+  Map<String, ReleaseAsset> splits,
+) {
+  final steps = <(int, int), PatchEdge>{};
+  final markers = <(int, int)>{};
+  final metadataBytes = <(int, int), int>{};
+  final states = <int, (int, String)>{};
   final carriers = <({int version, int bytes})>[];
   for (final release in window) {
-    for (final asset in release.assets) {
-      if (!asset.isDeltaManifest) continue;
-      final edge = _edgeOf(asset.name);
-      if (edge == null) continue;
-      final base = asset.name.substring(
-        0,
-        asset.name.length - '.manifest.json'.length,
-      );
-      final data = [
-        for (final a in release.assets)
-          if (!a.isDeltaManifest && _edgeOf(a.name) == edge) a,
-      ];
-      final size = data.length == 1 && data.single.name == base
-          ? data.single.size
-          : -1;
-      if (size >= _stepMinBytes) {
-        steps[edge] = size;
-      } else if (size >= 0 && size < _markerMaxBytes) {
-        markers[edge] = size;
-      } else {
-        return releases;
+    final version = LibraryUpdateDiscovery.releaseVersionOf(release);
+    for (final asset in release.deltaManifestAssets) {
+      final manifest = manifests[asset.downloadUrl]!;
+      final from = manifest.fromVersion;
+      final to = manifest.toVersion;
+      final key = (from, to);
+      if (_edgeOf(asset.name) != key ||
+          to != version ||
+          from >= to ||
+          metadataBytes.containsKey(key)) {
+        return {};
       }
+      metadataBytes[key] = asset.size;
+      if (manifest.fullRebase) {
+        markers.add(key);
+        continue;
+      }
+      final edge = PatchEdge(
+        manifest: manifest,
+        patchFileUrls: const {},
+        manifestUrl: asset.downloadUrl,
+      );
+      if (!edge.isApplicable || manifest.patchFiles.length != 1) {
+        return {};
+      }
+      final patch = manifest.patchFiles.single;
+      final data = release.assetByName(patch.file);
+      if (data == null ||
+          data.size <= 0 ||
+          data.size != patch.size ||
+          patch.uncompressedSize <= 0 ||
+          !_sha256.hasMatch(patch.sha256) ||
+          !_sha256.hasMatch(patch.uncompressedSha256) ||
+          !_sha256.hasMatch(manifest.fromContentHash) ||
+          !_sha256.hasMatch(manifest.toContentHash) ||
+          (manifest.fromTableContentHashes?.values.any(
+                (s) => !_sha256.hasMatch(s),
+              ) ??
+              false) ||
+          (manifest.toTableContentHashes?.values.any(
+                (s) => !_sha256.hasMatch(s),
+              ) ??
+              false) ||
+          asset.name != '${patch.file}.manifest.json' ||
+          (data.digest != null && data.digest != 'sha256:${patch.sha256}')) {
+        return {};
+      }
+      // A re-published version can carry different content. The replacement
+      // must start, join and end at the same DB states as the direct patch.
+      final source = (manifest.fromSchemaVersion, manifest.fromContentHash);
+      final target = (manifest.toSchemaVersion, manifest.toContentHash);
+      if (states.putIfAbsent(from, () => source) != source ||
+          states.putIfAbsent(to, () => target) != target) {
+        return {};
+      }
+      steps[key] = edge;
     }
-    final full = _fullDbBytes(release);
+    final full = release.fullDbAssetFor(
+      maxSchemaVersion: kSupportedDbSchemaVersion,
+    );
     if (full != null) {
-      carriers.add((
-        version: LibraryUpdateDiscovery.releaseVersionOf(release),
-        bytes: full,
-      ));
+      final resolved = full.isSplitFullDbManifest
+          ? splits[full.downloadUrl]!
+          : full;
+      if (resolved.size <= 0) return {};
+      carriers.add((version: version, bytes: resolved.size));
     }
   }
-  if (carriers.isEmpty || carriers.any((c) => c.bytes <= 0)) return releases;
+  if (carriers.isEmpty) return {};
 
+  final keys = steps.keys.toSet();
   final candidates = [
     for (final (from, to) in steps.keys)
-      if (to - from >= 2 && _chained(steps, from, to)) (from, to),
+      if (_chained(keys, from, to)) (from, to),
   ]..sort((a, b) => a.$2 != b.$2 ? b.$2.compareTo(a.$2) : a.$1.compareTo(b.$1));
-  if (candidates.isEmpty) return releases;
+  if (candidates.isEmpty) return {};
 
-  final before = _outcomes(steps, markers, carriers);
+  final before = _outcomes(steps, metadataBytes, markers, carriers);
   final dropped = <(int, int)>{};
   for (final jump in candidates) {
     final trial = {
       for (final e in steps.entries)
         if (e.key != jump && !dropped.contains(e.key)) e.key: e.value,
     };
-    if (_sameOutcomes(before, _outcomes(trial, markers, carriers, steps))) {
+    if (const ListEquality<String>().equals(
+      before,
+      _outcomes(trial, metadataBytes, markers, carriers, steps),
+    )) {
       dropped.add(jump);
     }
   }
-  if (dropped.isEmpty) return releases;
-  return _withoutPatches(releases, (from, to) => dropped.contains((from, to)));
+  return dropped;
 }
 
-bool _chained(Map<(int, int), int> steps, int from, int to) {
+bool _chained(Set<(int, int)> edges, int from, int to) {
+  if (to - from < 2 || to - from > edges.length) return false;
   for (var v = from; v < to; v++) {
-    if (!steps.containsKey((v, v + 1))) return false;
+    if (!edges.contains((v, v + 1))) return false;
   }
   return true;
 }
 
-/// גודל המסד המלא של [release]: קובץ יחיד, או סכום החלקים של מסד מפוצל.
-int? _fullDbBytes(LibraryRelease release) {
-  final full = release.fullDbAssetFor(
-    maxSchemaVersion: kSupportedDbSchemaVersion,
-  );
-  if (full == null) return null;
-  final archive = full.splitArchiveName;
-  if (archive == null) return full.size;
-  return release.assets
-      .where((a) => a.name.startsWith('$archive.part'))
-      .fold<int>(0, (sum, a) => sum + (a.size > 0 ? a.size : 0));
-}
-
 /// הקשתות שנשארות בכונן כש-[chosen] נבחר כנשא: `_dropSlowPatches` (עם זיכוי
 /// ובלעדיו עד הנשא) ו-`_dropUselessPatches` של המייצא.
-Map<(int, int), int> _exporterPruned(
-  Map<(int, int), int> steps,
+Map<(int, int), PatchEdge> _exporterPruned(
+  Map<(int, int), PatchEdge> steps,
+  Map<(int, int), int> metadataBytes,
   List<({int version, int bytes})> carriers,
   ({int version, int bytes}) chosen,
 ) {
@@ -136,12 +160,14 @@ Map<(int, int), int> _exporterPruned(
         fullSeconds,
         savedDownloadBytes: credit ? newest.bytes - bytes : 0,
       );
-  final kept = {
-    for (final MapEntry(key: edge, value: bytes) in steps.entries)
-      if (!slow(edge, bytes, credit: true) &&
-          !slow(edge, bytes, credit: edge.$2 > chosen.version))
-        edge: bytes,
-  };
+  final kept = <(int, int), PatchEdge>{};
+  for (final MapEntry(key: key, value: edge) in steps.entries) {
+    final bytes = edge.compressedSize + metadataBytes[key]!;
+    if (!slow(key, bytes, credit: true) &&
+        !slow(key, bytes, credit: key.$2 > chosen.version)) {
+      kept[key] = edge;
+    }
+  }
   final reach = <int, int>{};
   var changed = true;
   while (changed) {
@@ -162,44 +188,25 @@ Map<(int, int), int> _exporterPruned(
 /// תוצאת [OfflineLibraryUpdatePlanner.plan] על מה שהמייצא משאיר, לכל גרסה
 /// ולכל מסד מלא. סמן אינו קשת למתכנן, אך גרסאותיו נבדקות; [spanned] — ללא קפיצה.
 List<String> _outcomes(
-  Map<(int, int), int> steps,
-  Map<(int, int), int> markers,
+  Map<(int, int), PatchEdge> steps,
+  Map<(int, int), int> metadataBytes,
+  Set<(int, int)> markers,
   List<({int version, int bytes})> carriers, [
-  Map<(int, int), int>? spanned,
+  Map<(int, int), PatchEdge>? spanned,
 ]) {
   final all = spanned ?? steps;
-  List<PatchEdge> edgesOf(Map<(int, int), int> kept) => [
-    for (final MapEntry<(int, int), int> entry in kept.entries)
-      PatchEdge(
-        manifest: DeltaManifest(
-          fromVersion: entry.key.$1,
-          toVersion: entry.key.$2,
-          fromSchemaVersion: kSupportedDbSchemaVersion,
-          toSchemaVersion: kSupportedDbSchemaVersion,
-          fromContentHash: '',
-          toContentHash: '',
-          patchFiles: [
-            PatchFileEntry(
-              file: 'v${entry.key.$1}-v${entry.key.$2}',
-              compression: 'zstd',
-              sha256: '',
-              size: entry.value,
-              uncompressedSha256: '',
-              uncompressedSize: 0,
-            ),
-          ],
-        ),
-        patchFileUrls: const {},
-        manifestUrl: 'v${entry.key.$1}-v${entry.key.$2}',
-      ),
-  ];
   const planner = OfflineLibraryUpdatePlanner();
   final out = <String>[];
   for (final carrier in carriers) {
-    final edges = edgesOf(_exporterPruned(steps, carriers, carrier));
+    final edges = _exporterPruned(
+      steps,
+      metadataBytes,
+      carriers,
+      carrier,
+    ).values.toList();
     var latest = carrier.version;
     var lowest = carrier.version;
-    final ends = [...all.keys, ...markers.keys];
+    final ends = [...all.keys, ...markers];
     for (final (from, to) in ends) {
       if (to > latest) latest = to;
       if (from < lowest) lowest = from;
@@ -229,43 +236,13 @@ List<String> _outcomes(
       out.add(
         '${carrier.version}@$v:${plan.kind.name}>${plan.targetVersion}'
         '+${plan.followUpDelta?.targetVersion}'
-        '|${plan.fullDownloadFallback?.targetVersion}',
+        '|${plan.fullDownloadFallback?.targetVersion}'
+        '+${plan.fullDownloadFallback?.followUpDelta?.targetVersion}',
       );
     }
   }
   return out;
 }
-
-bool _sameOutcomes(List<String> a, List<String> b) {
-  if (a.length != b.length) return false;
-  for (var i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
-}
-
-/// מה שהמייצא מקבל. במצב אישי הקפיצות נשארות: שם `_fullDbBeatsPatches` של
-/// המנוע מכריע עם זיכוי הורדה, והמתכנן הלא-מקוון אינו חוזה אותו.
-List<LibraryRelease> mirrorReleases(
-  List<LibraryRelease> releases, {
-  required int? fromVersion,
-  required bool allowPrerelease,
-  bool dropJumps = true,
-}) => fromVersion != null
-    ? withoutPatchesBelow(releases, fromVersion)
-    : dropJumps
-    ? withoutJumpPatches(releases, allowPrerelease: allowPrerelease)
-    : releases;
-
-/// כמו `recentReleases` של המייצא.
-bool _inExporterWindow(LibraryRelease release) =>
-    release.deltaManifestAssets.isNotEmpty ||
-    release.fullDbAssetFor(maxSchemaVersion: kSupportedDbSchemaVersion) !=
-        null ||
-    release.unsupportedFullDbSchemaFor(
-          maxSchemaVersion: kSupportedDbSchemaVersion,
-        ) !=
-        null;
 
 (int, int)? _edgeOf(String name) {
   final match = _patchName.firstMatch(name);
@@ -278,19 +255,21 @@ bool _inExporterWindow(LibraryRelease release) =>
 List<LibraryRelease> _withoutPatches(
   List<LibraryRelease> releases,
   bool Function(int from, int to) drop,
-) => [
-  for (final release in releases)
-    LibraryRelease(
-      tag: release.tag,
-      isPrerelease: release.isPrerelease,
-      isDraft: release.isDraft,
-      publishedAt: release.publishedAt,
-      assets: [
-        for (final asset in release.assets)
-          if (!_dropped(asset.name, drop)) asset,
-      ],
-    ),
-];
+) => [for (final release in releases) _filterRelease(release, drop)];
+
+LibraryRelease _filterRelease(
+  LibraryRelease release,
+  bool Function(int, int) drop,
+) => LibraryRelease(
+  tag: release.tag,
+  isPrerelease: release.isPrerelease,
+  isDraft: release.isDraft,
+  publishedAt: release.publishedAt,
+  assets: [
+    for (final asset in release.assets)
+      if (!_dropped(asset.name, drop)) asset,
+  ],
+);
 
 bool _dropped(String name, bool Function(int from, int to) drop) {
   final edge = _edgeOf(name);
@@ -298,14 +277,18 @@ bool _dropped(String name, bool Function(int from, int to) drop) {
 }
 
 /// המייצא לוקח כל patch שב-releases; הסינון כאן ולא במנוע, כי את
-/// seforim_library_updater לא משנים מהריפו הזה. ראו [mirrorReleases].
+/// seforim_library_updater לא משנים מהריפו הזה. ראו [_redundantJumps].
 class MirrorReleasesClient extends GithubLibraryReleaseClient {
   MirrorReleasesClient(
     this._source, {
     required this.fromVersion,
     required this.allowPrerelease,
     this.dropJumps = true,
-  }) : super(httpClient: _unused);
+    this.historyDepth = LibraryMirrorExporter.defaultHistoryDepth,
+    DownloadScheduler? scheduler,
+    this.isCancelled,
+  }) : _scheduler = scheduler ?? DownloadScheduler(),
+       super(httpClient: _unused);
 
   // כל בקשה עוברת דרך [_source]; זה רק ממלא את מחלקת הבסיס.
   static final http.Client _unused = _UnusedHttpClient();
@@ -316,25 +299,122 @@ class MirrorReleasesClient extends GithubLibraryReleaseClient {
 
   /// כבוי בסכמה קריאה: שם manifest שלא פוענח עדיין נושא שם של צעד.
   final bool dropJumps;
+  final int historyDepth;
+  final DownloadScheduler _scheduler;
+  final bool Function()? isCancelled;
+  final _manifests = <String, DeltaManifest>{};
+  final _splits = <String, ReleaseAsset>{};
   Future<List<LibraryRelease>>? _filtered;
 
   @override
-  Future<List<LibraryRelease>> fetchReleases() =>
-      _filtered ??= _source.fetchReleases().then(
-        (all) => mirrorReleases(
+  Future<List<LibraryRelease>> fetchReleases() => _filtered ??= _filter();
+
+  Future<List<LibraryRelease>> _filter() async {
+    final all = await _source.fetchReleases();
+    if (fromVersion case final from?) return withoutPatchesBelow(all, from);
+    if (!dropJumps) return all;
+    final exporter = LibraryMirrorExporter(
+      client: _source,
+      historyDepth: historyDepth,
+      supportedDbSchemaVersion: kSupportedDbSchemaVersion,
+    );
+    final List<LibraryRelease> window;
+    try {
+      window = exporter.recentReleases(
+        LibraryUpdateDiscovery.eligibleReleases(
           all,
-          fromVersion: fromVersion,
           allowPrerelease: allowPrerelease,
-          dropJumps: dropJumps,
         ),
       );
+    } finally {
+      exporter.dispose();
+    }
+    // A second PC may open a mixed mirror in stable-only mode. A prerelease
+    // step or carrier cannot guarantee a route for that PC.
+    if (window.any((r) => r.isPrerelease) &&
+        window.any((r) => !r.isPrerelease)) {
+      return all;
+    }
+    final versions = <int>{};
+    final names = <(int, int)>{};
+    for (final release in window) {
+      if (release.unsupportedFullDbSchemaFor(
+                maxSchemaVersion: kSupportedDbSchemaVersion,
+              ) !=
+              null ||
+          release.assets.any(
+            (a) =>
+                (a.isFullDbArchive || a.isSplitFullDbManifest) && a.size <= 0,
+          )) {
+        return all;
+      }
+      if (!versions.add(LibraryUpdateDiscovery.releaseVersionOf(release))) {
+        return all;
+      }
+      for (final asset in release.deltaManifestAssets) {
+        final edge = _edgeOf(asset.name);
+        if (edge == null || !names.add(edge)) return all;
+      }
+    }
+    // Only pay for early manifest reads if a jump has a complete named chain.
+    if (!names.any((edge) => _chained(names, edge.$1, edge.$2))) return all;
+    try {
+      await _scheduler.run<void>([
+        for (final release in window) ...[
+          for (final asset in release.deltaManifestAssets)
+            () async {
+              _checkCancelled();
+              _manifests[asset.downloadUrl] = await _source.fetchManifest(
+                asset.downloadUrl,
+              );
+            },
+          if (release.fullDbAssetFor(
+                maxSchemaVersion: kSupportedDbSchemaVersion,
+              )
+              case final full? when full.isSplitFullDbManifest)
+            () async {
+              _checkCancelled();
+              _splits[full.downloadUrl] = await _source.resolveSplitAsset(
+                release,
+                full,
+              );
+            },
+        ],
+      ]);
+    } on PatchDownloadCancelled {
+      rethrow;
+    } catch (_) {
+      // The exporter's normal retry and warning policy still runs on the full
+      // graph. Successful reads stay cached for this export only.
+      return all;
+    }
+    _checkCancelled();
+    final dropped = await _findJumps(window, _manifests, _splits);
+    _checkCancelled();
+    if (dropped.isEmpty) return all;
+    final tags = window.map((r) => r.tag).toSet();
+    return [
+      for (final release in all)
+        if (tags.contains(release.tag))
+          _filterRelease(release, (from, to) => dropped.contains((from, to)))
+        else
+          release,
+    ];
+  }
+
+  void _checkCancelled() {
+    if (isCancelled?.call() ?? false) throw const PatchDownloadCancelled();
+  }
 
   @override
-  Future<DeltaManifest> fetchManifest(String url) => _source.fetchManifest(url);
+  Future<DeltaManifest> fetchManifest(String url) async =>
+      _manifests[url] ?? await _source.fetchManifest(url);
 
   @override
   Future<ReleaseAsset> resolveSplitAsset(
     LibraryRelease release,
     ReleaseAsset manifestAsset,
-  ) => _source.resolveSplitAsset(release, manifestAsset);
+  ) async =>
+      _splits[manifestAsset.downloadUrl] ??
+      await _source.resolveSplitAsset(release, manifestAsset);
 }

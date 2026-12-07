@@ -6,302 +6,297 @@ import 'package:seforim_library_updater/seforim_library_updater.dart';
 const _mb = 1 << 20;
 
 LibraryRelease _release(
-  int version,
+  int v,
   Map<String, int> patches, {
   bool full = false,
   bool prerelease = false,
-}) => LibraryRelease(
-  tag: 'v$version-2026',
-  isPrerelease: prerelease,
-  isDraft: false,
-  publishedAt: null,
-  assets: [
-    if (full)
-      const ReleaseAsset(
-        name: 'seforim-schema7.db.zst',
-        downloadUrl: 'x',
-        size: 2000 * _mb,
-      ),
-    for (final e in patches.entries) ...[
-      ReleaseAsset(
-        name: 'patch-${e.key}.db.zst',
-        downloadUrl: 'x',
-        size: e.value,
-      ),
-      ReleaseAsset(
-        name: 'patch-${e.key}.db.zst.manifest.json',
-        downloadUrl: 'x',
-        size: 500,
-      ),
+  String tagSuffix = '2026',
+}) {
+  ReleaseAsset asset(String name, int bytes) => ReleaseAsset(
+    name: name,
+    downloadUrl: 'https://test/v$v-$tagSuffix/$name',
+    size: bytes,
+  );
+  return LibraryRelease(
+    tag: 'v$v-$tagSuffix',
+    isPrerelease: prerelease,
+    isDraft: false,
+    publishedAt: null,
+    assets: [
+      if (full) asset('seforim-schema7.db.zst', 2000 * _mb),
+      for (final entry in patches.entries) ...[
+        asset('patch-${entry.key}.db.zst', entry.value),
+        asset('patch-${entry.key}.db.zst.manifest.json', 500),
+      ],
     ],
-  ],
-);
-
-class _FixedSource extends GithubLibraryReleaseClient {
-  _FixedSource(this._releases) : super(httpClient: http.Client());
-
-  final List<LibraryRelease> _releases;
-
-  @override
-  Future<List<LibraryRelease>> fetchReleases() async => _releases;
+  );
 }
 
-Set<String> _edges(List<LibraryRelease> releases) => {
-  for (final r in releases)
-    for (final a in r.assets)
-      if (a.isDeltaManifest)
-        a.name.replaceAll('patch-', '').replaceAll('.db.zst.manifest.json', ''),
+class _Source extends GithubLibraryReleaseClient {
+  _Source(this.releases, {this.alter}) : super(httpClient: http.Client());
+  final List<LibraryRelease> releases;
+  final void Function(String name, Map<String, dynamic> json)? alter;
+  final reads = <String, int>{};
+  @override
+  Future<List<LibraryRelease>> fetchReleases() async => releases;
+  @override
+  Future<DeltaManifest> fetchManifest(String url) async {
+    reads.update(url, (n) => n + 1, ifAbsent: () => 1);
+    final uri = Uri.parse(url);
+    final asset = uri.pathSegments.last;
+    final match = RegExp(r'^patch-v(\d+)-v(\d+)').firstMatch(asset)!;
+    final from = int.parse(match.group(1)!);
+    final to = int.parse(match.group(2)!);
+    final file = asset.replaceFirst('.manifest.json', '');
+    final size = releases
+        .firstWhere((r) => r.tag == uri.pathSegments.first)
+        .assetByName(file)!
+        .size;
+    final json = <String, dynamic>{
+      'fromVersion': from,
+      'toVersion': to,
+      'fromSchemaVersion': 7,
+      'toSchemaVersion': 7,
+      'patchFormatVersion': 4,
+      'fromContentHash': from.toRadixString(16).padLeft(64, '0'),
+      'toContentHash': to.toRadixString(16).padLeft(64, '0'),
+      'patchFiles': [
+        <String, dynamic>{
+          'file': file,
+          'size': size,
+          'sha256': '0' * 64,
+          'compression': 'zstd',
+          'uncompressedSize': size,
+          'uncompressedSha256': '0' * 64,
+        },
+      ],
+    };
+    alter?.call(asset, json);
+    return DeltaManifest.fromJson(json);
+  }
+}
+
+Set<String> _edges(List<LibraryRelease> all) => {
+  for (final r in all)
+    for (final a in r.deltaManifestAssets)
+      a.name
+          .replaceFirst('patch-', '')
+          .replaceFirst('.db.zst.manifest.json', ''),
 };
 
 void main() {
-  // בכל גרסה צעד מהקודמת ועוד קפיצות, כמו ב-SeforimLibrary.
-  final releases = [
+  final history = [
     _release(42, {
       'v38-v42': 323 * _mb,
       'v40-v42': 264 * _mb,
       'v41-v42': 252 * _mb,
-      'v26-v42': 346,
     }, full: true),
-    _release(41, {'v37-v41': 120 * _mb, 'v40-v41': 15 * _mb}, full: true),
-    _release(40, {'v36-v40': 206 * _mb, 'v39-v40': 5 * _mb}, full: true),
+    _release(41, {'v40-v41': 15 * _mb}, full: true),
+    _release(40, {'v39-v40': 5 * _mb}, full: true),
     _release(39, {'v38-v39': 66 * _mb}, full: true),
-    _release(38, {'v37-v38': 218 * _mb}, full: true),
-    _release(37, {'v36-v37': 92 * _mb}, full: true),
   ];
-
-  test('jumps covered by single steps are dropped, steps stay', () {
-    final edges = _edges(withoutJumpPatches(releases, allowPrerelease: false));
-    expect(edges, containsAll(['v41-v42', 'v40-v41', 'v39-v40', 'v38-v39']));
-    expect(edges, isNot(contains('v38-v42')));
-    expect(edges, isNot(contains('v40-v42')));
-  });
+  Future<Set<String>> filtered(
+    List<LibraryRelease> releases, {
+    int? from,
+    int depth = 10,
+    bool dropJumps = true,
+    void Function(String name, Map<String, dynamic> json)? alter,
+  }) async => _edges(
+    await MirrorReleasesClient(
+      _Source(releases, alter: alter),
+      fromVersion: from,
+      allowPrerelease: false,
+      dropJumps: dropJumps,
+      historyDepth: depth,
+    ).fetchReleases(),
+  );
 
   test(
-    'size boundaries: marker under 1KB, step from 64KB, between is unclear',
-    () {
-      List<LibraryRelease> shape(int other) => [
-        _release(42, {
-          'v40-v42': 264 * _mb,
-          'v41-v42': 252 * _mb,
-          'v26-v42': other,
-        }, full: true),
-        _release(41, {'v40-v41': 15 * _mb}, full: true),
-      ];
-      bool jumpDropped(int other) => !_edges(
-        withoutJumpPatches(shape(other), allowPrerelease: false),
-      ).contains('v40-v42');
-
-      expect(jumpDropped(1023), isTrue);
-      expect(jumpDropped(1024), isFalse);
-      expect(jumpDropped(64 * 1024 - 1), isFalse);
+    'verified single steps replace jumps; manifests are read just once',
+    () async {
+      final source = _Source(history);
+      final client = MirrorReleasesClient(
+        source,
+        fromVersion: null,
+        allowPrerelease: false,
+      );
+      final result = await client.fetchReleases();
+      expect(_edges(result), {'v41-v42', 'v40-v41', 'v39-v40', 'v38-v39'});
+      for (final r in result) {
+        expect(r.assets.where((a) => a.isFullDbArchive), hasLength(1));
+        for (final asset in r.deltaManifestAssets) {
+          await client.fetchManifest(asset.downloadUrl);
+        }
+      }
+      expect(source.reads, hasLength(6));
+      expect(source.reads.values, everyElement(1));
     },
   );
 
-  test('an asset name with an overflowing version is ignored', () {
-    final odd = [
-      _release(42, {
-        'v99999999999999999999-v1': 5 * _mb,
-        'v40-v42': 264 * _mb,
-        'v41-v42': 252 * _mb,
-      }, full: true),
-      _release(41, {'v40-v41': 15 * _mb}, full: true),
-    ];
+  final variants = <String, void Function(Map<String, dynamic>)>{
+    'full rebase with a large file': (m) => m['fullRebase'] = true,
+    'unsupported patch format': (m) => m['patchFormatVersion'] = 999,
+    'unsupported schema': (m) => m['toSchemaVersion'] = 999,
+    'unreadable manifest': (m) => m.remove('patchFiles'),
+    'unexpected patch filename': (m) =>
+        m['patchFiles'][0]['file'] = 'different.zst',
+    'invalid compressed checksum': (m) => m['patchFiles'][0]['sha256'] = 'bad',
+    'invalid expanded checksum': (m) =>
+        m['patchFiles'][0]['uncompressedSha256'] = '',
+    'invalid table checksum': (m) {
+      m['fromTableContentHashes'] = {'book': '0' * 64};
+      m['toTableContentHashes'] = {'book': 'bad'};
+    },
+    'invalid source checksum': (m) => m['fromContentHash'] = 'bad',
+    'unknown expanded size': (m) => m['patchFiles'][0]['uncompressedSize'] = 0,
+    'size mismatch': (m) => m['patchFiles'][0]['size'] = 1,
+    'split or missing part': (m) => m['patchFiles'].add({
+      ...(m['patchFiles'][0] as Map<String, dynamic>),
+      'file': 'extra.zst',
+    }),
+    'different source after republish': (m) => m['fromContentHash'] = 'f' * 64,
+    'different target after republish': (m) => m['toContentHash'] = 'f' * 64,
+    'different edge in the manifest': (m) => m['fromVersion'] = 39,
+  };
+  for (final variant in variants.entries) {
+    test('a valid jump survives a replacement with ${variant.key}', () async {
+      final edges = await filtered(
+        history,
+        alter: (name, m) {
+          if (name.startsWith('patch-v40-v41.')) variant.value(m);
+        },
+      );
+      expect(edges, contains('v40-v42'));
+    });
+  }
+
+  test(
+    'a barrier marker is retained without contributing to a chain',
+    () async {
+      final releases = [
+        _release(42, {
+          'v40-v42': 264 * _mb,
+          'v41-v42': 252 * _mb,
+          'v26-v42': 346,
+        }, full: true),
+        history[1],
+      ];
+      final edges = await filtered(
+        releases,
+        alter: (name, m) {
+          if (name.startsWith('patch-v26-v42.')) m['fullRebase'] = true;
+        },
+      );
+      expect(edges, contains('v26-v42'));
+      expect(edges, isNot(contains('v40-v42')));
+    },
+  );
+
+  test('the exporter history window, missing steps and prereleases', () async {
+    final shallow = await filtered(history, depth: 3);
+    expect(shallow, contains('v38-v42'));
+    expect(shallow, isNot(contains('v40-v42')));
+    expect(await filtered([history[0], history[2]]), contains('v40-v42'));
     expect(
-      _edges(withoutJumpPatches(odd, allowPrerelease: false)),
-      contains('v41-v42'),
-    );
-    expect(() => withoutPatchesBelow(odd, 40), returnsNormally);
-  });
-
-  test('a step of exactly 64KB counts as a step', () {
-    List<LibraryRelease> shape(int step) => [
-      _release(42, {'v40-v42': 264 * _mb, 'v41-v42': step}, full: true),
-      _release(41, {'v40-v41': 15 * _mb}),
-    ];
-    bool jumpDropped(int step) => !_edges(
-      withoutJumpPatches(shape(step), allowPrerelease: false),
-    ).contains('v40-v42');
-
-    expect(jumpDropped(64 * 1024), isTrue);
-    expect(jumpDropped(64 * 1024 - 1), isFalse);
-  });
-
-  test('a marker stays and never takes part as a step', () {
-    final withMarker = [
-      _release(42, {
-        'v40-v42': 264 * _mb,
-        'v41-v42': 252 * _mb,
-        'v39-v42': 346,
-      }, full: true),
-      _release(41, {'v40-v41': 15 * _mb}, full: true),
-    ];
-    final edges = _edges(
-      withoutJumpPatches(withMarker, allowPrerelease: false),
-    );
-    expect(edges, contains('v39-v42'));
-    expect(edges, containsAll(['v41-v42', 'v40-v41']));
-  });
-
-  test('the client filters jumps unless dropJumps is off', () async {
-    Future<Set<String>> through({required bool dropJumps}) async => _edges(
-      await MirrorReleasesClient(
-        _FixedSource(releases),
-        fromVersion: null,
-        allowPrerelease: false,
-        dropJumps: dropJumps,
-      ).fetchReleases(),
-    );
-
-    expect(await through(dropJumps: true), isNot(contains('v40-v42')));
-    expect(await through(dropJumps: false), contains('v40-v42'));
-  });
-
-  test('an edge of unclear size in the window disables the filter', () {
-    final unclear = [
-      _release(42, {
-        'v40-v42': 264 * _mb,
-        'v41-v42': 252 * _mb,
-        'v26-v42': 20 * 1024,
-      }, full: true),
-      _release(41, {'v40-v41': 15 * _mb}, full: true),
-    ];
-    expect(
-      _edges(withoutJumpPatches(unclear, allowPrerelease: false)),
+      await filtered([
+        history[0],
+        _release(41, {'v40-v41': 15 * _mb}, prerelease: true),
+      ]),
       contains('v40-v42'),
     );
   });
-
-  test('a cheap jump whose chain loses to the full DB stays', () {
-    final costly = [
-      _release(8, {'v6-v8': 30 * _mb, 'v7-v8': 600 * _mb}, full: true),
-      _release(7, {'v6-v7': 20 * _mb}, full: true),
-    ];
-    expect(
-      _edges(withoutJumpPatches(costly, allowPrerelease: false)),
-      contains('v6-v8'),
-    );
-  });
-
-  test('a jump that only survives the exporter pruning stays', () {
-    final pruned = [
+  test(
+    'multiple published releases for the same version keep their jumps',
+    () async {
+      expect(
+        await filtered([
+          ...history,
+          _release(41, {'v40-v41': 15 * _mb}, tagSuffix: 'repack'),
+        ]),
+        contains('v40-v42'),
+      );
+    },
+  );
+  test(
+    'the cheaper jump stays when its chain would lose to a full DB',
+    () async {
+      final edges = await filtered([
+        _release(8, {'v6-v8': 30 * _mb, 'v7-v8': 600 * _mb}, full: true),
+        _release(7, {'v6-v7': 20 * _mb}, full: true),
+      ]);
+      expect(edges, contains('v6-v8'));
+    },
+  );
+  test('a jump that only survives exporter pruning stays', () async {
+    final edges = await filtered([
       _release(6, {'v2-v6': 6 * _mb, 'v5-v6': 9 * _mb}, full: true),
       _release(5, {'v4-v5': 10 * _mb, 'v3-v5': 793 * _mb}),
       _release(4, {'v3-v4': 137 * _mb, 'v1-v4': 8 * _mb}),
       _release(3, {'v2-v3': 237 * _mb}),
       _release(2, {'v1-v2': 263 * _mb}),
-    ];
-    expect(
-      _edges(withoutJumpPatches(pruned, allowPrerelease: false)),
-      contains('v1-v4'),
-    );
+    ]);
+    expect(edges, contains('v1-v4'));
   });
-
-  test('readable-schema exports keep their jumps', () {
-    final edges = _edges(
-      mirrorReleases(
-        releases,
-        fromVersion: null,
+  test('personal and readable-schema modes skip validation reads', () async {
+    for (final from in [40, null]) {
+      final source = _Source(history);
+      final client = MirrorReleasesClient(
+        source,
+        fromVersion: from,
         allowPrerelease: false,
-        dropJumps: false,
-      ),
-    );
-    expect(edges, contains('v40-v42'));
-  });
-
-  test('a split step is not trusted as a step', () {
-    final split = [
-      LibraryRelease(
-        tag: 'v42-2026',
-        isPrerelease: false,
-        isDraft: false,
-        publishedAt: null,
-        assets: [
-          const ReleaseAsset(
-            name: 'seforim-schema7.db.zst',
-            downloadUrl: 'x',
-            size: 2000 * _mb,
-          ),
-          for (final name in [
-            'patch-v40-v42.db.zst',
-            'patch-v40-v42.db.zst.manifest.json',
-            'patch-v41-v42.db.zst.part000',
-            'patch-v41-v42.db.zst.manifest.json',
-          ])
-            ReleaseAsset(name: name, downloadUrl: 'x', size: 100 * _mb),
-        ],
-      ),
-      _release(41, {'v40-v41': 15 * _mb}, full: true),
-    ];
-    expect(
-      _edges(withoutJumpPatches(split, allowPrerelease: false)),
-      contains('v40-v42'),
-    );
-  });
-
-  test('a jump with a missing step stays', () {
-    final gap = [
-      _release(42, {'v40-v42': 264 * _mb, 'v41-v42': 252 * _mb}, full: true),
-      _release(40, {'v39-v40': 5 * _mb}, full: true),
-    ];
-    final edges = _edges(withoutJumpPatches(gap, allowPrerelease: false));
-    expect(edges, contains('v40-v42'));
-  });
-
-  test('a barrier marker is neither a jump to drop nor a step', () {
-    final edges = _edges(withoutJumpPatches(releases, allowPrerelease: false));
-    expect(edges, contains('v26-v42'));
-    final barrierStep = [
-      _release(42, {'v40-v42': 264 * _mb, 'v41-v42': 346}, full: true),
-      _release(41, {'v40-v41': 15 * _mb}, full: true),
-    ];
-    expect(
-      _edges(withoutJumpPatches(barrierStep, allowPrerelease: false)),
-      contains('v40-v42'),
-    );
-  });
-
-  test('a step outside the history window does not justify a drop', () {
-    final edges = _edges(
-      withoutJumpPatches(releases, allowPrerelease: false, historyDepth: 3),
-    );
-    // 40→41 ו-41→42 בחלון, 38→39 מחוצה לו.
-    expect(edges, isNot(contains('v40-v42')));
-    expect(edges, contains('v38-v42'));
-  });
-
-  test('a prerelease step does not justify dropping a stable jump', () {
-    final mixed = [
-      _release(42, {'v40-v42': 264 * _mb}, full: true),
-      _release(42, {'v41-v42': 252 * _mb}, prerelease: true),
-      _release(41, {'v40-v41': 15 * _mb}, full: true),
-    ];
-    expect(
-      _edges(withoutJumpPatches(mixed, allowPrerelease: false)),
-      contains('v40-v42'),
-    );
-  });
-
-  test('personal mode drops arcs below the version and keeps its jumps', () {
-    final edges = _edges(
-      mirrorReleases(releases, fromVersion: 40, allowPrerelease: false),
-    );
-    expect(edges, containsAll(['v41-v42', 'v40-v41', 'v40-v42']));
-    expect(edges, isNot(contains('v39-v40')));
-    expect(edges, isNot(contains('v38-v42')));
-  });
-
-  test('regular mode drops the same jump personal mode keeps', () {
-    final edges = _edges(
-      mirrorReleases(releases, fromVersion: null, allowPrerelease: false),
-    );
-    expect(edges, isNot(contains('v40-v42')));
-  });
-
-  test('full DBs and release list are kept untouched', () {
-    final out = withoutJumpPatches(releases, allowPrerelease: false);
-    expect(out.map((r) => r.tag), releases.map((r) => r.tag));
-    for (final r in out) {
-      expect(r.assets.where((a) => a.isFullDbArchive), hasLength(1));
+        dropJumps: from != null,
+      );
+      final edges = _edges(await client.fetchReleases());
+      expect(edges, contains('v40-v42'));
+      expect(edges.contains('v38-v42'), from == null);
+      expect(source.reads, isEmpty);
     }
+  });
+  test(
+    'a prerelease step cannot remove a route needed on a stable-only PC',
+    () async {
+      final source = _Source([
+        history.first,
+        _release(41, {'v40-v41': 15 * _mb}, prerelease: true),
+      ]);
+      final client = MirrorReleasesClient(
+        source,
+        fromVersion: null,
+        allowPrerelease: true,
+      );
+      expect(_edges(await client.fetchReleases()), contains('v40-v42'));
+      expect(source.reads, isEmpty);
+    },
+  );
+  test('an advertised full DB with unknown size retains all routes', () async {
+    final r = history[1];
+    final unknown = LibraryRelease(
+      tag: r.tag,
+      isPrerelease: false,
+      isDraft: false,
+      publishedAt: null,
+      assets: [
+        for (final a in r.assets)
+          if (a.isFullDbArchive)
+            ReleaseAsset(name: a.name, downloadUrl: a.downloadUrl, size: 0)
+          else
+            a,
+      ],
+    );
+    expect(await filtered([history.first, unknown]), contains('v40-v42'));
+  });
+  test('cancellation stops before additional manifest reads', () async {
+    final source = _Source(history);
+    final client = MirrorReleasesClient(
+      source,
+      fromVersion: null,
+      allowPrerelease: false,
+      isCancelled: () => true,
+    );
+    await expectLater(
+      client.fetchReleases(),
+      throwsA(isA<PatchDownloadCancelled>()),
+    );
+    expect(source.reads, isEmpty);
   });
 }
