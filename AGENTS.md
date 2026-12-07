@@ -2466,9 +2466,11 @@ a category it did not show is not collected — it recounts instead) and **one**
 still decides *when*, but its `perform` only counts (`recountReportsToCollect`); nothing
 is collected without a click. The upload button appears only while some module's last
 online check succeeded (`onlineState` / `connectionOf`); otherwise only a caption says
-reports are waiting. The same page hosts the launcher's own reports (`AppReportsPanel`:
-queue, history, issue links) and "report a problem with this tool" (`AppReportDialog`);
-Settings keeps only the crash mode, a link to the page and the report form. Paths, table
+reports are waiting. The same page keeps "report a problem with this tool"
+(`AppReportDialog`). The launcher's own queue, history and delete (`AppReportsPanel` behind
+`AppReportsRoute`) live **under Settings**, behind the safer-mode password, and
+the row appears only on a machine whose online check succeeded: an offline
+machine never sees what is waiting to be sent (#390, #392). Paths, table
 layout and the transaction are tabulated in `error_reports_manager/README.md`.
 
 **The report dialog attaches images by file picker or Ctrl+V.** `ImageClipboard` (`image_clipboard.dart`) reads the Windows clipboard by FFI — registered "PNG", `CF_HDROP` image files, `CF_DIB`/`CF_DIBV5` encoded to PNG by `dibToPng` — and goes through the picker's limits. Ctrl+V attaches only when the clipboard holds an image and no text, so pasting text is untouched. macOS has no paste: no plugin, so no button.

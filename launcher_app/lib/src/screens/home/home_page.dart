@@ -2050,9 +2050,7 @@ class _Tiles extends StatelessWidget {
                         )
                       : (
                           StatusKind.updateAvailable,
-                          g.chipReportsToSend(
-                            m.reportsToSend + m.toolReportsPending,
-                          ),
+                          g.chipReportsToSend(m.reportsToSend),
                           FluentIcons.send_16_regular,
                         ),
         ),

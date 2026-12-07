@@ -21,7 +21,6 @@ class AppReportsPanel extends StatefulWidget {
     required this.reports,
     this.openUrl = FileReveal.openGithubUrl,
     this.connection,
-    this.checkConnectionButton,
   });
 
   final AppReportsController reports;
@@ -29,9 +28,6 @@ class AppReportsPanel extends StatefulWidget {
 
   /// שליחה רק כשידוע שיש חיבור — כמו בכרטיס הראשי של הדף.
   final bool? connection;
-
-  /// "בדוק חיבור" של הדף, כשהחיבור עוד לא נבדק.
-  final Widget? checkConnectionButton;
 
   @override
   State<AppReportsPanel> createState() => _AppReportsPanelState();
@@ -260,8 +256,6 @@ class _AppReportsPanelState extends State<AppReportsPanel> {
             trailing: Wrap(
               spacing: 4,
               children: [
-                if (!canSend && widget.checkConnectionButton != null)
-                  widget.checkConnectionButton!,
                 if (canSend)
                   ActionButton.ghost(
                     key: const ValueKey('app-reports-flush'),

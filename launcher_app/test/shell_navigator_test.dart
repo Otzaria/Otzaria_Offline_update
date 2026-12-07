@@ -203,6 +203,15 @@ void main() {
       expect(gated.current, const HomeRoute());
     });
 
+    test('ניהול הדיווחים על הכלי עובר באותו שער של ההגדרות', () async {
+      final entered = gated.push(const AppReportsRoute());
+      expect(asked, [ShellSection.settings]);
+      expect(gated.current, const HomeRoute());
+      answer.complete(false);
+      expect(await entered, isFalse);
+      expect(gated.current, const HomeRoute());
+    });
+
     test('עריכת השאלות עוברת גם בשער ההגדרות — הן במחסנית מתחתיה', () async {
       final entered = gated.push(const FaqEditRoute());
       expect(asked, [ShellSection.settings]);
