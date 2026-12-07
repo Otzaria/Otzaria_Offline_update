@@ -40,6 +40,7 @@ import '../shell/shell_tasks.dart';
 import '../theme/theme_exports.dart';
 import '../widgets/widgets_exports.dart';
 import 'android_update_page.dart';
+import 'app_report/app_report_dialog.dart';
 import 'app_report/app_reports_page.dart';
 import 'app_report/crash_prompt_dialog.dart';
 import 'custom_apps/custom_apps_manage_page.dart';
@@ -218,7 +219,12 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
   }
 
   void _onSessionChange() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (_navigator.section == ShellSection.settings &&
+        onlineState(_session) != true) {
+      _navigator.closeAppReports();
+    }
+    setState(() {});
   }
 
   /// משימה שנפתחה מוצגת מיד בשכבה מעל הגוף, ונעלמת כשהיא נסגרת.
@@ -567,7 +573,6 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
       // מוני הדיווחים והשליחה אינם מעירים את הסשן כולו.
       listenable: Listenable.merge([
         s.errorReports,
-        if (s.appReports != null) s.appReports!,
         s.faq,
       ]),
       builder: (context, _) {
@@ -854,6 +859,9 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
         ),
       ShellSection.help => HelpPage(
           faq: s.faq,
+          onReportProblem: s.appReports == null
+              ? null
+              : () => showAppReportDialog(context, reports: s.appReports!),
           saferMode: s.saferMode,
           editRequests: _faqEditRequest,
           active: _navigator.section == ShellSection.help,

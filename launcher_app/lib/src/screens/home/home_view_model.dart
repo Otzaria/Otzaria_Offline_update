@@ -252,7 +252,6 @@ class HomeViewModel {
   /// הספירה קריאה בלבד, אבל איסוף דורש אוצריא סגורה.
   final bool otzariaRunning;
 
-  /// דיווחים של הכלי עצמו שממתינים בתור — נשלחים מדף הדיווחים.
   final bool reportsSending;
   final bool reportsIntro;
   final bool searchFeedbackCollected;

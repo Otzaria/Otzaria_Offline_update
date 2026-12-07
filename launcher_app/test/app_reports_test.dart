@@ -121,6 +121,7 @@ class _MemoryService extends AppReportService {
   Future<void> clearSentReports() async => history.clear();
   int flushCalls = 0;
   int? lastFlushMax;
+  Completer<void>? flushGate;
   FlushOutcome flushOutcome = const FlushOutcome();
 
   @override
@@ -129,6 +130,7 @@ class _MemoryService extends AppReportService {
   }) async {
     flushCalls++;
     lastFlushMax = maxRequests;
+    await flushGate?.future;
     return flushOutcome;
   }
 
@@ -872,8 +874,62 @@ void main() {
       expect(find.byTooltip(t.deleteButton), findsOneWidget);
     });
 
-    // התור והטופס נכתבים ל-stateDir, שבכונן מוגן עובר למחשב עצמו.
-    testWidgets('כונן מוגן — הדיווחים של הכלי והטופס זמינים כרגיל', (
+    for (final details in [false, true]) {
+      testWidgets('סגירת דף הניהול סוגרת גם את הדו־שיח שלו (פרטים: $details)',
+          (tester) async {
+        final visible = ValueNotifier(true);
+        final service = _MemoryService()..pending.add(_report('p1'));
+        final panel =
+            AppReportsPage(reports: _controller(service), connection: true);
+        await pumpScreen(
+            tester,
+            ValueListenableBuilder<bool>(
+              valueListenable: visible,
+              builder: (context, show, child) =>
+                  show ? panel : const SizedBox(),
+            ));
+        await tester.pumpAndSettle();
+        await tester.tap(details
+            ? find.text(t.detailsButton)
+            : find.byKey(const ValueKey('app-reports-clear-pending')));
+        await tester.pumpAndSettle();
+        final title = find
+            .text(details ? t.detailsPendingTitle : t.clearPendingDialogTitle);
+        expect(title, findsOneWidget);
+        visible.value = false;
+        await tester.pumpAndSettle();
+        expect(title, findsNothing);
+        expect(service.pending, hasLength(1));
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('סיום שליחה אחרי סגירת דף הניהול אינו טוען אותו שוב',
+        (tester) async {
+      final visible = ValueNotifier(true);
+      final service = _MemoryService()
+        ..pending.add(_report('p1'))
+        ..flushGate = Completer<void>();
+      final panel =
+          AppReportsPage(reports: _controller(service), connection: true);
+      await pumpScreen(
+          tester,
+          ValueListenableBuilder<bool>(
+            valueListenable: visible,
+            builder: (context, show, child) => show ? panel : const SizedBox(),
+          ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('app-reports-flush')));
+      expect(service.flushCalls, 1);
+      visible.value = false;
+      await tester.pump();
+      service.flushGate!.complete();
+      await tester.pump();
+      expect(service.pendingListCalls, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('דף הניהול המחובר מציג תור, היסטוריה ופעולות שליחה ומחיקה', (
       tester,
     ) async {
       final service = _MemoryService()

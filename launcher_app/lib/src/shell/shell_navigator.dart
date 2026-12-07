@@ -231,6 +231,11 @@ class ShellNavigator extends ChangeNotifier {
     return true;
   }
 
+  /// גם מתחת לשכבת משימה: חידוש החיבור לא מחזיר דף ניהול שנסגר.
+  void closeAppReports() {
+    if (_stack.remove(const AppReportsRoute())) _changed();
+  }
+
   void showTask() {
     if (showsTask) return;
     _stack.add(TaskRoute(section));

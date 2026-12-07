@@ -42,6 +42,7 @@ class _AppReportsPanelState extends State<AppReportsPanel> {
   bool _isFlushing = false;
   String? _sendingReportId;
   StreamSubscription<void>? _changes;
+  DialogRoute<bool>? _dialog;
 
   @override
   void initState() {
@@ -54,6 +55,12 @@ class _AppReportsPanelState extends State<AppReportsPanel> {
   @override
   void dispose() {
     unawaited(_changes?.cancel());
+    final dialog = _dialog;
+    if (dialog != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (dialog.isActive) dialog.navigator?.removeRoute(dialog);
+      });
+    }
     super.dispose();
   }
 
@@ -85,7 +92,23 @@ class _AppReportsPanelState extends State<AppReportsPanel> {
   /// אחרי כל שינוי: הדף, והמונים שבקונטרולר.
   Future<void> _reload() async {
     await _load();
-    await widget.reports.refresh();
+    if (mounted) await widget.reports.refresh();
+  }
+
+  Future<bool> _showDialog(AppDialog content) async {
+    if (_dialog != null) return false;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final dialog = DialogRoute<bool>(
+      context: context,
+      builder: (_) => content,
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
+    );
+    _dialog = dialog;
+    try {
+      return await navigator.push(dialog) ?? false;
+    } finally {
+      _dialog = null;
+    }
   }
 
   String _summaryLine(AppReportsStrings t, AppReport report) {
@@ -120,12 +143,11 @@ class _AppReportsPanelState extends State<AppReportsPanel> {
         ..writeln(signature.exceptionType)
         ..writeln(signature.frames.join('\n'));
     }
-    await showSingleActionDialog(
-      context: context,
+    await _showDialog(AppDialog.singleAction(
       title: sent ? t.detailsSentTitle : t.detailsPendingTitle,
       content: buffer.toString().trimRight(),
       confirmText: context.strings.common.close,
-    );
+    ));
   }
 
   Future<void> _flush() async {
@@ -136,7 +158,9 @@ class _AppReportsPanelState extends State<AppReportsPanel> {
       final outcome = await _service.flush(
         maxRequests: AppReportService.maxManualFlushPerRun,
       );
+      if (!mounted) return;
       final remaining = await _service.getPendingReportsCount();
+      if (!mounted) return;
       if (outcome.stoppedOnTransientFailure) {
         UiSnack.showError(t.flushFailedSnack(remaining));
       } else if (outcome.failed > 0 && outcome.sent == 0) {
@@ -153,68 +177,79 @@ class _AppReportsPanelState extends State<AppReportsPanel> {
       }
     } catch (error, stack) {
       AppLogger.maybeInstance?.error('שליחת התור נכשלה', error, stack);
-      UiSnack.showError(AppL10n.strings.appReports.sendFailedSnack);
+      if (mounted) {
+        UiSnack.showError(AppL10n.strings.appReports.sendFailedSnack);
+      }
     } finally {
-      if (mounted) setState(() => _isFlushing = false);
-      await _reload();
+      if (mounted) {
+        setState(() => _isFlushing = false);
+        await _reload();
+      }
     }
   }
 
   Future<void> _sendPending(AppReport report) async {
     setState(() => _sendingReportId = report.reportId);
     try {
-      showAppReportResultSnack(await _service.submitPendingReport(report));
+      final result = await _service.submitPendingReport(report);
+      if (mounted) showAppReportResultSnack(result);
     } catch (error, stack) {
       AppLogger.maybeInstance?.error('שליחת דיווח מהתור נכשלה', error, stack);
-      UiSnack.showError(AppL10n.strings.appReports.sendFailedSnack);
+      if (mounted) {
+        UiSnack.showError(AppL10n.strings.appReports.sendFailedSnack);
+      }
     } finally {
-      if (mounted) setState(() => _sendingReportId = null);
-      await _reload();
+      if (mounted) {
+        setState(() => _sendingReportId = null);
+        await _reload();
+      }
     }
   }
 
   Future<void> _deletePending(AppReport report) async {
     await _service.deletePendingReport(report.reportId);
+    if (!mounted) return;
     UiSnack.show(AppL10n.strings.appReports.removedFromQueueSnack);
     await _reload();
   }
 
   Future<void> _deleteSent(AppReport report) async {
     await _service.deleteSentReport(report.reportId);
+    if (!mounted) return;
     UiSnack.show(AppL10n.strings.appReports.deletedFromHistorySnack);
     await _reload();
   }
 
   Future<void> _clearPending() async {
     final t = context.strings.appReports;
-    final approved = await showWarningDialog(
-      context: context,
+    final approved = await _showDialog(AppDialog.warning(
       title: t.clearPendingDialogTitle,
       content: t.clearPendingDialogContent,
       confirmText: t.clearPendingButton,
-    );
-    if (!approved) return;
+    ));
+    if (!mounted || !approved) return;
     await _service.clearPendingReports();
+    if (!mounted) return;
     UiSnack.show(t.pendingClearedSnack);
     await _reload();
   }
 
   Future<void> _clearSent() async {
     final t = context.strings.appReports;
-    final approved = await showWarningDialog(
-      context: context,
+    final approved = await _showDialog(AppDialog.warning(
       title: t.clearSentDialogTitle,
       content: t.clearSentDialogContent,
       confirmText: t.clearSentButton,
-    );
-    if (!approved) return;
+    ));
+    if (!mounted || !approved) return;
     await _service.clearSentReports();
+    if (!mounted) return;
     UiSnack.show(t.historyClearedSnack);
     await _reload();
   }
 
   Future<void> _openIssue(String url) async {
-    if (!await widget.openUrl(url)) {
+    if (!await widget.openUrl(url) && mounted) {
       UiSnack.showError(AppL10n.strings.appReports.cannotOpenIssueSnack);
     }
   }
