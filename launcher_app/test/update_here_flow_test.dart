@@ -235,9 +235,12 @@ class _Host implements UpdateHereHost {
     return consentAnswer;
   }
 
+  Completer<void>? declineGate;
+
   @override
   Future<void> declineSemanticConsent() async {
     declines++;
+    await declineGate?.future;
     log.add('decline');
     consentUnanswered = false;
   }
@@ -1012,6 +1015,20 @@ void main() {
     setUp(() {
       host.consentUnanswered = true;
       library.semanticAwaitsConsent = true;
+    });
+
+    test('עדכון שהתחיל בזמן רישום "המשך בלי" — לא זורק (#384)', () async {
+      host
+        ..consentAnswer = false
+        ..declineGate = Completer<void>();
+      final run = flow.run(const [GuidanceItem.library]);
+      await settle();
+      expect(host.declines, 1);
+      final id = host.tasks.startUpdateHere(const [GuidanceItem.library]);
+      host.declineGate!.complete();
+      expect(await run, isTrue);
+      expect(host.tasks.isCurrentUpdate(id), isTrue);
+      expect(library.applies, 0);
     });
 
     test('ספרייה שנשמטת — ההסכמה אינה נשאלת ואינה נבלעת', () async {

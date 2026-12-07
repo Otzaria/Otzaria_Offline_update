@@ -224,7 +224,8 @@ class UpdateHereFlow {
         !(blocked?.call().contains(GuidanceItem.library) ?? false) &&
         library.semanticAwaitsConsent &&
         await host.semanticConsentUnanswered();
-    if (!host.isActive) return true;
+    // עדכון אחר התחיל בזמן ההמתנה (#384): הוא כבר מציג את המשימה.
+    if (!host.isActive || _tasks.updateInProgress) return true;
     List<GuidanceItem> stagesNow({required bool semantic}) {
       final stages = stagesFor(
         items,
@@ -288,7 +289,10 @@ class UpdateHereFlow {
       } else {
         stages = stagesNow(semantic: false);
       }
-      if (stages.isEmpty || !host.isActive) return true;
+      // גם "המשך בלי" ממתין לכתיבה: עדכון אחר עוד יכול להתחיל בה (#384).
+      if (stages.isEmpty || !host.isActive || _tasks.updateInProgress) {
+        return true;
+      }
     }
     final hasApp = stages.contains(GuidanceItem.app);
     final libraryUpdate = stages.contains(GuidanceItem.library) &&

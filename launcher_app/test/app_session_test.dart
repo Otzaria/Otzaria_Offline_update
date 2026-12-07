@@ -1260,6 +1260,21 @@ void main() {
         expect(s.semanticConsentUnanswered, isTrue);
       });
 
+      test('עדכון שהתחיל בזמן הבדיקה — לא זורק ולא פותח משימה שנייה (#384)',
+          () async {
+        final gate = Completer<void>();
+        final notices = _GatedNoticesStore(gate.future);
+        final s = withPendingConsent(notices);
+        final pending = s.updateHere(const [GuidanceItem.library]);
+        await Future<void>.delayed(Duration.zero);
+        final id = s.tasks.startUpdateHere(const [GuidanceItem.library]);
+        gate.complete();
+        await pending;
+
+        expect(s.tasks.isCurrentUpdate(id), isTrue);
+        expect(prompts.calls, isNot(contains('askSemantic')));
+      });
+
       test('הסכמה שלא נכתבה (אין אוצריא לכתוב אליה) — לא נרשמת', () async {
         final notices = MemoryNoticesStore();
         final s = withPendingConsent(notices);
@@ -3570,6 +3585,39 @@ void main() {
     s.dispose();
     expect(calls, [true, false, true, false]);
   });
+
+  test('מסירת תוספים לאוצריא אינה מורידה עדיפות (#349, #385)', () {
+    final calls = <bool>[];
+    final bg = BackgroundPriority(
+      platformSwitch: (enter) {
+        calls.add(enter);
+        return true;
+      },
+    );
+    final s = session(background: bg);
+
+    s.plugins.updateAllRun = (done: 0, total: 2);
+    s.plugins.notifyListeners();
+    expect(s.longTaskRunning, isTrue);
+    expect(calls, isEmpty);
+
+    s.library.downloadStatus = MirrorDownloadStatus.downloading;
+    s.library.notifyListeners();
+    expect(calls, [true]);
+  });
+}
+
+/// קריאת ההסכמה נתקעת עד [gate] — חלון הזמן שבו משימה אחרת יכולה להתחיל.
+class _GatedNoticesStore extends MemoryNoticesStore {
+  _GatedNoticesStore(this.gate);
+
+  final Future<void> gate;
+
+  @override
+  Future<bool> hasSeen(String key) async {
+    await gate;
+    return super.hasSeen(key);
+  }
 }
 
 /// הורדת לאנצ'ר מדומה: מתקדמת בצעדים, בודקת עצירה בין צעד לצעד, ומסתיימת

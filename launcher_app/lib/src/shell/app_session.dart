@@ -1228,9 +1228,13 @@ class AppSession extends ChangeNotifier {
   /// לפעולה אחרת: לזה משמשים הגטרים שלפי משאב שאחריו.
   bool get longTaskRunning => _downloads.isDownloading || _otherLongTask;
 
-  bool get _otherLongTask =>
+  bool get _otherLongTask => _otherLongTaskBesidesDelivery || _installingHere;
+
+  /// בלי מסירת התוספים לאוצריא: שם העבודה בתהליך אחר והמשגר רק ממתין, ולכן
+  /// אין סיבה להוריד את עדיפות הממשק שלו.
+  bool get _otherLongTaskBesidesDelivery =>
       _android.isBusy ||
-      _installingHere ||
+      _installingHereBesidesDelivery ||
       _customApps.isLearning ||
       _customApps.isDownloadingAll ||
       _plugins.isExporting ||
@@ -1242,11 +1246,13 @@ class AppSession extends ChangeNotifier {
 
   /// התקנה במחשב הזה רצה — אוצריא נסגרת, מוחלפת או נפתחת באמצעה.
   bool get _installingHere =>
+      _installingHereBesidesDelivery || _plugins.isUpdatingAll;
+
+  bool get _installingHereBesidesDelivery =>
       _library.isApplying ||
       _library.status == LibraryModuleStatus.updating ||
       _otzaria.status == OtzariaModuleStatus.installing ||
-      _customApps.isBusy ||
-      _plugins.isUpdatingAll;
+      _customApps.isBusy;
 
   /// אזורי המראה שההורדה עוד עשויה לכתוב. לפני שהתוכנית ידועה ובזמן
   /// הניקוי — כולם.
@@ -1339,13 +1345,14 @@ class AppSession extends ChangeNotifier {
   }
 
   void _syncSleepInhibition() {
-    // חיפוש חכם ודוחות קלים; רק עבודה כבדה מורידה עדיפות.
+    // חיפוש חכם, דוחות ומסירת תוספים לאוצריא קלים. עדיפות נמוכה בזמן שאוצריא
+    // מתקינה מרעיבה את הממשק: עצירות של 4–5 שניות (#349, #385).
     _setBackground(
-      longTaskRunning ||
+      _downloads.isDownloading ||
+          _otherLongTaskBesidesDelivery ||
           _launcherUpdate.isDownloading ||
           _library.downloadStatus == MirrorDownloadStatus.downloading ||
-          _otzaria.downloadStatus == OtzariaDownloadStatus.downloading ||
-          _plugins.isInInstallWindow,
+          _otzaria.downloadStatus == OtzariaDownloadStatus.downloading,
     );
     _syncSleep();
   }
