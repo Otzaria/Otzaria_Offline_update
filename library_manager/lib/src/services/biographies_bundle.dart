@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart' show sha1, sha256;
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_manager/otzaria_manager.dart' show OtzariaCapabilities;
 
+import 'atomic_file.dart' show writeStringAtomically;
 import 'companion_assets.dart';
 
 /// Validates the application gzip without changing the bytes Otzaria will read.
@@ -23,6 +24,21 @@ Future<void> validateBiographiesBundle(String path, String releaseTag) async {
 }
 
 final _numberedRelease = RegExp(r'^[vV]?\d+(?:\.\d+)*$');
+
+final _sha256Hex = RegExp(r'^[0-9a-fA-F]{64}$');
+
+bool validBiographyMirrorEntry(
+  CompanionAsset asset,
+  CompanionMirrorEntry entry,
+) =>
+    entry.size > 0 &&
+    _sha256Hex.hasMatch(entry.sha256 ?? '') &&
+    (asset == CompanionAsset.biographies
+        ? (entry.tag?.trim().isNotEmpty ?? false)
+        : entry.size <= (8 << 20) &&
+              entry.version != null &&
+              entry.version! > 0 &&
+              entry.version! <= 8640000000000);
 
 Future<bool> biographiesUpToDate(
   String path,
@@ -161,10 +177,10 @@ Future<bool> biographyLinksUpToDate(
   if (schema == null || schema <= 0) return false;
   if (schema > 1) return true;
   final stamp = (await _readMarker('$path.version'))?.split('|');
-  if (stamp != null && stamp.length == 2 && stamp[1] == digest) {
-    final recorded = int.tryParse(stamp.first);
-    if (recorded != null) return recorded >= version;
-  }
+  final recorded = stamp != null && stamp.length == 2 && stamp[1] == digest
+      ? int.tryParse(stamp.first)
+      : null;
+  if (recorded != null && recorded != version) return recorded > version;
   final previous = entry.previousBlobSha1;
   if (previous != null) {
     final length = await file.length();
@@ -175,6 +191,7 @@ Future<bool> biographyLinksUpToDate(
 
     if ((await sha1.bind(gitBlob()).first).toString() == previous) return false;
   }
+  if (recorded == version) return true;
   // אוצריא עצמה כותבת את המיפוי בלי תג. תאריך הפרסום שבכונן הוא חסם
   // לעותק מקומי שאיננו יודעים לזהות לפי חתימתו.
   final published = DateTime.fromMillisecondsSinceEpoch(
@@ -210,15 +227,24 @@ Future<bool> keepNewerBiographyInstall(
   final saved = File('${backup.path}/0');
   if (asset == CompanionAsset.biographies) {
     final live = await _readBundle(target);
-    if (live == null || await _readMarker('$target.version') != live.release) {
+    if (live == null ||
+        (!externalWrite &&
+            live.version == 1 &&
+            !_laterRelease(live.release, mirror?.tag))) {
       return false;
     }
-    if (!externalWrite && !_laterRelease(live.release, mirror?.tag)) {
+    final old = await saved.exists() ? await _readBundle(saved.path) : null;
+    if (old != null &&
+        (old.version > live.version ||
+            (old.version == live.version &&
+                !_laterRelease(live.release, old.release)))) {
       return false;
     }
-    if (!await saved.exists()) return true;
-    final old = await _readBundle(saved.path);
-    return old == null || _laterRelease(live.release, old.release);
+    // The app writes the gzip first. Finish its marker before retiring the backup.
+    if (await _readMarker('$target.version') != live.release) {
+      await writeStringAtomically('$target.version', live.release);
+    }
+    return true;
   }
   final currentSchema = await _linksVersion(target);
   if (currentSchema == null || currentSchema < 1) return false;

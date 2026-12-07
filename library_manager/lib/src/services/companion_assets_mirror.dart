@@ -140,6 +140,30 @@ class CompanionAssetsMirror {
     bool Function()? isCancelled,
   }) async {
     await Directory(destDir).create(recursive: true);
+    final manifestPath = p.join(destDir, CompanionMirrorManifest.fileName);
+    return withFileOperationLock(
+      manifestPath,
+      () => _syncLocked(
+        destDir,
+        manifestPath,
+        onStage,
+        onBytesProgress,
+        onWarning,
+        onStorageFailure,
+        isCancelled,
+      ),
+    );
+  }
+
+  Future<CompanionMirrorManifest> _syncLocked(
+    String destDir,
+    String manifestPath,
+    void Function(String? stage)? onStage,
+    void Function(int downloaded, int? total)? onBytesProgress,
+    void Function(String assetName, Object error)? onWarning,
+    void Function(Object error, StackTrace stack)? onStorageFailure,
+    bool Function()? isCancelled,
+  ) async {
     final strings = AppL10n.strings.libraryDomain;
     final previous = await CompanionMirrorManifest.load(destDir);
     final reusable = _takePeekedPlans(destDir);
@@ -333,7 +357,6 @@ class CompanionAssetsMirror {
     ]);
 
     final manifest = CompanionMirrorManifest(entries: entries);
-    final manifestPath = p.join(destDir, CompanionMirrorManifest.fileName);
     await writeStringAtomically(
       manifestPath,
       const JsonEncoder.withIndent('  ').convert(manifest.toJson()),
@@ -342,8 +365,35 @@ class CompanionAssetsMirror {
     if (failure != null) Error.throwWithStackTrace(failure.$1, failure.$2);
     final damaged = corruptFailure;
     if (damaged != null) Error.throwWithStackTrace(damaged.$1, damaged.$2);
+    // Preserve active generations and partial downloads until the manifest is durable.
+    final keep = {
+      for (final entry in entries.values) entry.fileName,
+      for (final plan in plans.values) p.basename(plan.destPath),
+    };
+    try {
+      await for (final file in Directory(destDir).list(followLinks: false)) {
+        if (file is! File) continue;
+        final match = _biographyMirrorFile.firstMatch(p.basename(file.path));
+        if (match == null || keep.contains(match[1])) continue;
+        final asset = match[1]!.startsWith('author-')
+            ? CompanionAsset.biographyLinks
+            : CompanionAsset.biographies;
+        final planned = plans[asset]?.entry.fileName;
+        if (planned != null && entries[asset]?.fileName == planned) {
+          await file.delete();
+        }
+      }
+    } on FileSystemException catch (error) {
+      onWarning?.call(strings.companionBiographiesName, error);
+    }
     return manifest;
   }
+
+  // The downloader's permanent .lock files must never be unlinked.
+  static final _biographyMirrorFile = RegExp(
+    r'^(biographies-[0-9a-f]{64}\.json\.gz|author-biographies-[0-9a-f]{40}\.json)'
+    r'(?:\.new)?(?:\.resume|\.segments(?:\.tmp)?|\.seg-\d+)?$',
+  );
 
   /// כמה יורד בפועל לפי [peekPending] האחרון; null כשגודל אחד הפריטים לא ידוע.
   int? get peekedPendingBytes => _peekedPendingBytes;

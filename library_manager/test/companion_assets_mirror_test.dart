@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:library_manager/library_manager.dart';
+import 'package:library_manager/src/services/atomic_file.dart' as atomic;
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
@@ -342,6 +343,105 @@ void main() {
         biographyBundle('v0.6.0'),
       );
       expect(await next.mirror.peekPending(destDir: destDir), isEmpty);
+    },
+  );
+
+  test(
+    'retires only inactive biography payloads after manifest commit',
+    () async {
+      final first = buildMirror();
+      addTearDown(first.mirror.dispose);
+      final initial = await first.mirror.sync(destDir: destDir);
+      final previous = [
+        initial.entries[CompanionAsset.biographies]!.fileName,
+        initial.entries[CompanionAsset.biographyLinks]!.fileName,
+      ];
+      final unrelated = File(
+        p.join(destDir, 'author-biographies-personal.json'),
+      );
+      await unrelated.writeAsString('personal');
+      final next = buildMirror(
+        biographiesTag: 'v0.6.0',
+        links: const BiographyMapFixture(revision: 2),
+      );
+      addTearDown(next.mirror.dispose);
+      final tempPath = atomic.atomicTempPathFor;
+      atomic.atomicTempPathFor = (path) =>
+          p.basename(path) == CompanionMirrorManifest.fileName
+          ? p.join(destDir, 'missing', 'manifest.tmp')
+          : tempPath(path);
+      try {
+        await expectLater(
+          next.mirror.sync(destDir: destDir),
+          throwsA(isA<FileSystemException>()),
+        );
+      } finally {
+        atomic.atomicTempPathFor = tempPath;
+      }
+      final unpublished = File(
+        p.join(
+          destDir,
+          'biographies-${sha256.convert(biographyBundle('v0.6.0'))}.json.gz',
+        ),
+      );
+      expect(await unpublished.exists(), isTrue);
+      final offline = buildMirror(apiDownFor: {'toldot-gedolei-yisrael'});
+      addTearDown(offline.mirror.dispose);
+      await offline.mirror.sync(destDir: destDir);
+      expect(await unpublished.exists(), isTrue);
+      for (final name in previous) {
+        expect(await File(p.join(destDir, name)).exists(), isTrue);
+      }
+      final published = await next.mirror.sync(destDir: destDir);
+      for (final name in previous) {
+        expect(await File(p.join(destDir, name)).exists(), isFalse);
+        expect(
+          await File(
+            PatchDownloader.resumeSidecarPath(p.join(destDir, name)),
+          ).exists(),
+          isFalse,
+        );
+      }
+      for (final entry in published.entries.values) {
+        expect(await File(p.join(destDir, entry.fileName)).exists(), isTrue);
+      }
+      expect(await unrelated.readAsString(), 'personal');
+    },
+  );
+
+  test(
+    'overlapping synchronizations cannot retire another publisher’s files',
+    () async {
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final active = buildMirror(
+        beforeAsset: (name) async {
+          if (name == 'biographies-app.json.gz') {
+            entered.complete();
+            await release.future;
+          }
+        },
+      );
+      final competing = buildMirror(biographiesTag: 'v0.6.0');
+      addTearDown(active.mirror.dispose);
+      addTearDown(competing.mirror.dispose);
+      final syncing = active.mirror.sync(destDir: destDir);
+      await entered.future;
+      try {
+        await expectLater(
+          competing.mirror.sync(destDir: destDir),
+          throwsA(isA<PatchDownloadException>()),
+        );
+      } finally {
+        release.complete();
+        await syncing;
+      }
+      expect(
+        (await CompanionMirrorManifest.load(
+          destDir,
+        ))!.entries[CompanionAsset.biographies]!.tag,
+        'v0.5.0',
+      );
     },
   );
 

@@ -88,6 +88,60 @@ void main() {
     },
   );
 
+  for (final survivingTag in [null, 'v0.4.0']) {
+    test(
+      'recovers the newer gzip before its app marker ($survivingTag)',
+      () async {
+        final old = biographyBundle('v0.4.0');
+        final newer = biographyBundle('v0.10.0');
+        await writeMirror(biographyBundle(tag));
+        final journal = await Directory(
+          '${installed.path}.offline-backup',
+        ).create();
+        await File(
+          p.join(journal.path, 'state.json'),
+        ).writeAsString('[true,true]');
+        await File(p.join(journal.path, '0')).writeAsBytes(old);
+        await File(p.join(journal.path, '1')).writeAsString('v0.4.0');
+        await installed.writeAsBytes(newer);
+        if (survivingTag != null) await marker.writeAsString(survivingTag);
+        await install();
+        expect(await installed.readAsBytes(), newer);
+        expect(await marker.readAsString(), 'v0.10.0');
+        expect(await journal.exists(), isFalse);
+      },
+    );
+  }
+
+  test(
+    'recovery preserves a newer bundle format with a nonnumeric release',
+    () async {
+      final bundle = gzip.encode(
+        utf8.encode(
+          jsonEncode({
+            'format': 'biographies-app',
+            'version': 2,
+            'release': 'next',
+          }),
+        ),
+      );
+      await writeMirror(biographyBundle(tag));
+      final backup = await Directory(
+        '${installed.path}.offline-backup',
+      ).create();
+      await File(
+        p.join(backup.path, 'state.json'),
+      ).writeAsString('[true,true]');
+      await File(p.join(backup.path, '0')).writeAsBytes(biographyBundle(tag));
+      await File(p.join(backup.path, '1')).writeAsString(tag);
+      await installed.writeAsBytes(bundle);
+      await installed.setLastModified(DateTime.utc(2020));
+      await install();
+      expect(await installed.readAsBytes(), bundle);
+      expect(await marker.readAsString(), 'next');
+    },
+  );
+
   test('a stale journal cannot revert a complete newer app update', () async {
     final old = biographyBundle(tag);
     final newer = biographyBundle('v0.10.0');
@@ -160,6 +214,13 @@ void main() {
       await install();
       expect(await local.readAsString(), legacy);
       await local.writeAsBytes(const BiographyMapFixture().bytes);
+      final priorDigest = sha256.convert(const BiographyMapFixture().bytes);
+      await File(
+        '${local.path}.version',
+      ).writeAsString('${entry.version}|$priorDigest');
+      // Git records commit timestamps with one-second resolution.
+      expect(await pending(), {CompanionAsset.biographyLinks});
+      await File('${local.path}.version').delete();
       await local.setLastModified(when.add(const Duration(days: 1)));
       expect(await pending(), {CompanionAsset.biographyLinks});
       expect(
@@ -192,6 +253,27 @@ void main() {
       expect(await pending(), isEmpty);
     },
   );
+
+  test('a bundle with missing integrity metadata is unavailable', () async {
+    final old = biographyBundle('v0.4.0');
+    await installed.writeAsBytes(old);
+    await writeMirror(biographyBundle(tag));
+    final manifest = File(
+      p.join(mirror.path, CompanionMirrorManifest.fileName),
+    );
+    final json = jsonDecode(await manifest.readAsString()) as Map;
+    (json[asset.name] as Map).remove('sha256');
+    await manifest.writeAsString(jsonEncode(json));
+    final work = await installer.pendingWork(
+      mirrorDir: mirror.path,
+      dbPath: db,
+      dataRoot: app.path,
+    );
+    expect(work.unavailable, {asset});
+    expect(work.pending, isEmpty);
+    expect((await install()).outcomes[asset], CompanionInstallOutcome.failed);
+    expect(await installed.readAsBytes(), old);
+  });
 
   test(
     'invalid mirror and interrupted commit preserve the installed pair',

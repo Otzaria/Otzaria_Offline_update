@@ -245,6 +245,10 @@ class CompanionAssetsInstaller {
         if (directory == null) {
           throw StateError(strings.companionBiographiesDataRootMissing);
         }
+        if (_profileAssets.contains(asset) &&
+            !validBiographyMirrorEntry(asset, entry)) {
+          throw FormatException(strings.companionExtractionFailed(name));
+        }
         final target = _targetForAsset(directory, asset);
         if (!Directory(companionBackupPath(target)).existsSync() &&
             await _wasDelivered(
@@ -378,7 +382,9 @@ class CompanionAssetsInstaller {
     for (final e in manifest.entries.entries) {
       if (pending.contains(e.key)) continue;
       final directory = directoryFor(e.key);
-      if (directory == null) {
+      if (directory == null ||
+          (_profileAssets.contains(e.key) &&
+              !validBiographyMirrorEntry(e.key, e.value))) {
         unavailable.add(e.key);
         continue;
       }
@@ -528,7 +534,8 @@ class CompanionAssetsInstaller {
         );
       case CompanionAsset.biographies:
       case CompanionAsset.biographyLinks:
-        return _isUpToDate(asset, libraryDir, entry);
+        // Profile assets compare the actual payload even after a delivery.
+        return false;
       case CompanionAsset.catalog:
         return File(p.join(libraryDir, catalogDatabaseFileName)).existsSync();
       case CompanionAsset.dictionary:
