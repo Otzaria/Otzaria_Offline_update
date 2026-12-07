@@ -108,7 +108,6 @@ class HomeViewModel {
     this.reportsToSend = 0,
     this.reportsToCollect = 0,
     this.otzariaRunning = false,
-    this.toolReportsPending = 0,
     this.reportsSending = false,
     this.reportsIntro = false,
     this.searchFeedbackCollected = false,
@@ -253,8 +252,6 @@ class HomeViewModel {
   /// הספירה קריאה בלבד, אבל איסוף דורש אוצריא סגורה.
   final bool otzariaRunning;
 
-  /// דיווחים של הכלי עצמו שממתינים בתור — נשלחים מדף הדיווחים.
-  final int toolReportsPending;
   final bool reportsSending;
   final bool reportsIntro;
   final bool searchFeedbackCollected;
@@ -313,10 +310,7 @@ class HomeViewModel {
 
   /// גם בכונן מוגן: הדיווחים שבו נאמרים, אף שאי אפשר לשלוח אותם מכאן.
   bool get showsReportsTile =>
-      reportsToSend > 0 ||
-      reportsToCollect > 0 ||
-      toolReportsPending > 0 ||
-      reportsSending;
+      reportsToSend > 0 || reportsToCollect > 0 || reportsSending;
 
   bool get showsNewPlugins =>
       newPlugins.isNotEmpty &&
@@ -479,7 +473,6 @@ HomeViewModel homeViewModelOf(AppSession s) {
     reportsToSend: s.errorReports.outboxCount,
     reportsToCollect: s.reportsToCollect,
     otzariaRunning: s.otzariaIsRunning,
-    toolReportsPending: s.appReports?.pendingCount ?? 0,
     reportsSending: s.uploadingReports || s.errorReports.isUploading,
     reportsIntro: s.showsReportsIntro,
     searchFeedbackCollected: s.searchFeedback.hasCollected,

@@ -40,6 +40,8 @@ import '../shell/shell_tasks.dart';
 import '../theme/theme_exports.dart';
 import '../widgets/widgets_exports.dart';
 import 'android_update_page.dart';
+import 'app_report/app_report_dialog.dart';
+import 'app_report/app_reports_page.dart';
 import 'app_report/crash_prompt_dialog.dart';
 import 'custom_apps/custom_apps_manage_page.dart';
 import 'custom_apps/custom_apps_screen.dart';
@@ -217,7 +219,12 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
   }
 
   void _onSessionChange() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (_navigator.section == ShellSection.settings &&
+        onlineState(_session) != true) {
+      _navigator.closeAppReports();
+    }
+    setState(() {});
   }
 
   /// משימה שנפתחה מוצגת מיד בשכבה מעל הגוף, ונעלמת כשהיא נסגרת.
@@ -566,7 +573,6 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
       // מוני הדיווחים והשליחה אינם מעירים את הסשן כולו.
       listenable: Listenable.merge([
         s.errorReports,
-        if (s.appReports != null) s.appReports!,
         s.faq,
       ]),
       builder: (context, _) {
@@ -639,6 +645,11 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
       section == ShellSection.settings &&
       _navigator.current is PluginFilterRoute;
 
+  bool _viewsAppReports(ShellSection section) =>
+      section == ShellSection.settings &&
+      _navigator.current is AppReportsRoute &&
+      onlineState(_session) == true;
+
   String? _detailLabel(ShellSection section, String id) => switch (section) {
         ShellSection.plugins => _session.plugins.byId(id)?.name,
         ShellSection.customApps => _session.customApps.apps
@@ -659,7 +670,9 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
             ? context.strings.customApps.manageDialogTitle
             : _filtersPlugins(section)
                 ? context.strings.pluginFilter.pageTitle
-                : null)
+                : _viewsAppReports(section)
+                    ? context.strings.appReports.manageTileTitle
+                    : null)
         : _detailLabel(section, detail);
     return SubPageHeaderScope(
       header: SubPageHeader(
@@ -786,6 +799,12 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           readOnly: widget.readOnly,
           onDone: _navigator.back,
         ),
+      ShellSection.settings
+          when _viewsAppReports(section) && widget.appReports != null =>
+        AppReportsPage(
+          reports: widget.appReports!,
+          connection: onlineState(s),
+        ),
       ShellSection.settings => SettingsScreen(
           controller: widget.settings,
           onOpenLog: s.openLogFolder,
@@ -807,7 +826,10 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           driveFull: widget.driveFull,
           mirrorLocked: widget.mirrorLocked,
           appReports: widget.appReports,
-          onOpenReports: () => unawaited(_goTo(ShellSection.reports)),
+          // רק במחשב המחובר: במנותק אין מה לשלוח, ולכן גם אין מה לנהל.
+          onOpenReports: onlineState(s) == true
+              ? () => unawaited(_navigator.push(const AppReportsRoute()))
+              : null,
           launcherUpdate: s.launcherUpdate,
           onOpenLauncherUpdate: () => unawaited(_goTo(ShellSection.launcher)),
           onEditFaq: () => unawaited(_editFaq()),
@@ -837,6 +859,9 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
         ),
       ShellSection.help => HelpPage(
           faq: s.faq,
+          onReportProblem: s.appReports == null
+              ? null
+              : () => showAppReportDialog(context, reports: s.appReports!),
           saferMode: s.saferMode,
           editRequests: _faqEditRequest,
           active: _navigator.section == ShellSection.help,

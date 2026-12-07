@@ -12,14 +12,19 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:launcher_app/src/app_report/launcher_crash_session.dart';
 import 'package:launcher_app/src/controllers/app_reports_controller.dart';
+import 'package:launcher_app/src/screens/app_report/app_report_dialog.dart';
+import 'package:launcher_app/src/screens/app_report/app_reports_page.dart';
 import 'package:launcher_app/src/screens/app_report/crash_prompt_dialog.dart';
 import 'package:launcher_app/src/screens/app_shell.dart';
 import 'package:launcher_app/src/screens/home/home_page.dart';
 import 'package:launcher_app/src/services/app_logger.dart';
 import 'package:launcher_app/src/services/notices_seen_store.dart';
 import 'package:launcher_app/src/settings/app_settings.dart';
+import 'package:launcher_app/src/settings/safer_mode.dart';
 import 'package:launcher_app/src/settings/settings_controller.dart';
+import 'package:launcher_app/src/shell/app_session.dart';
 import 'package:launcher_app/src/shell/shell_keys.dart';
+import 'package:launcher_app/src/shell/shell_navigator.dart';
 import 'package:launcher_app/src/widgets/ui_snack.dart' show navigatorKey;
 import 'package:otzaria_l10n/otzaria_l10n.dart' show AppL10n;
 import 'package:otzaria_manager/otzaria_manager.dart';
@@ -30,12 +35,13 @@ import 'test_support.dart';
 
 /// שירות שסופר הפעלות, ושואל אם עץ המסך כבר נבנה ברגע ההפעלה.
 class _CountingService extends AppReportService {
-  _CountingService()
+  _CountingService({this.pendingCount = 0})
       : super(
           directory: '',
           client: MockClient((_) async => http.Response('', 500)),
         );
 
+  final int pendingCount;
   int starts = 0;
   bool? homeBuiltAtStart;
 
@@ -46,7 +52,7 @@ class _CountingService extends AppReportService {
   }
 
   @override
-  Future<int> getPendingReportsCount() async => 0;
+  Future<int> getPendingReportsCount() async => pendingCount;
   @override
   Future<int> getSentReportsTotal() async => 0;
 }
@@ -134,6 +140,75 @@ void main() {
     expect(state['pluginDetails'], contains('appVersion'));
     expect(state['pluginDetails'], contains('installed'));
     expect(state['pluginDetails'], contains('inventory'));
+  });
+
+  testWidgets('מנתק בתור: חזרה להגדרות, גם אם פועלת משימה, ללא פתיחה מחודשת',
+      (tester) async {
+    useViewSize(tester, const Size(1400, 2800));
+    await tester.pumpWidget(shell(controller(_CountingService()),
+        MemoryNoticesStore(seen: {NoticesSeenStore.errorReportsIntro})));
+    final state = tester.state(find.byType(AppShell)) as dynamic;
+    final nav = state.navigator as ShellNavigator;
+    final session = state.session as AppSession;
+    void connection(bool online) {
+      session.otzaria
+        ..onlineCheckedAt = DateTime.now()
+        ..onlineCheckError = online ? null : 'offline'
+        // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
+        ..notifyListeners();
+    }
+
+    await nav.select(ShellSection.settings);
+    await tester.pump();
+    final manage = find.byKey(const ValueKey('app-reports-manage'));
+    expect(manage, findsNothing);
+    for (final covered in [false, true]) {
+      connection(true);
+      await tester.pump();
+      await tester.ensureVisible(manage);
+      await tester.tap(manage);
+      await tester.pump();
+      expect(find.byType(AppReportsPage), findsOneWidget);
+      if (covered) nav.showTask();
+      connection(false);
+      await tester.pump();
+      expect(nav.showsTask, covered);
+      expect(nav.stack, isNot(contains(const AppReportsRoute())));
+      expect(manage, findsNothing);
+      connection(true);
+      if (covered) nav.endTask();
+      await tester.pump();
+      expect(nav.current, const SectionRoute(ShellSection.settings));
+      expect(find.byType(AppReportsPage), findsNothing);
+    }
+    nav.back();
+    expect(nav.current, const HomeRoute());
+  });
+
+  testWidgets('העזרה פותחת דיווח חדש גם כשההגדרות נעולות ואין דיווחי אוצריא',
+      (tester) async {
+    useViewSize(tester, const Size(1400, 2800));
+    await tester.runAsync(() => settings.update(settings.settings.copyWith(
+          saferModeEnabled: true,
+          saferModePassword: SaferModePassword.encode('1234'),
+        )));
+    final reports = controller(_CountingService(pendingCount: 1));
+    await tester.pumpWidget(shell(reports,
+        MemoryNoticesStore(seen: {NoticesSeenStore.errorReportsIntro})));
+    final state = tester.state(find.byType(AppShell)) as dynamic;
+    await reports.refresh();
+    await tester.pump();
+    expect(reports.pendingCount, 1);
+    expect(find.text(stringsOf().guide.tileReports), findsNothing);
+    await tester.tap(find.byTooltip(stringsOf().shell.helpTooltip));
+    await tester.pump();
+    final form = find.text(stringsOf().pages.repProblemTitle);
+    await tester.ensureVisible(form);
+    await tester.tap(form);
+    await tester.pump();
+    expect(find.byType(AppReportDialog), findsOneWidget);
+    expect((state.session as AppSession).saferMode.isLocked, isTrue);
+    expect(find.byType(AppReportsPage), findsNothing);
   });
 
   testWidgets('בלי הדיווחים (בדיקות אחרות) — אין הפעלה', (tester) async {

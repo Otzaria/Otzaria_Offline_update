@@ -8,10 +8,9 @@ import '../../theme/theme_exports.dart';
 import '../../widgets/screen_body.dart';
 import '../../widgets/widgets_exports.dart';
 import '../app_report/app_report_dialog.dart';
-import '../app_report/app_reports_panel.dart';
 
-/// דף הדיווחים: הדיווחים של אוצריא (איסוף לכונן ושליחה מהמחשב המחובר),
-/// הדיווחים של הכלי על עצמו (תור והיסטוריה), ודיווח על בעיה בכלי.
+/// דף הדיווחים: הדיווחים של אוצריא (איסוף לכונן ושליחה מהמחשב המחובר)
+/// ודיווח על בעיה בכלי. התור וההיסטוריה של הכלי נעולים בהגדרות.
 class ReportsPage extends StatelessWidget {
   const ReportsPage({
     super.key,
@@ -87,12 +86,6 @@ class ReportsPage extends StatelessWidget {
           listenable: listenable,
           builder: (context, _) => _statusCard(context),
         ),
-        if (reports != null)
-          AppReportsPanel(
-            reports: reports,
-            connection: connection,
-            checkConnectionButton: _checkConnectionButton(context),
-          ),
         if (reports != null) ...[
           SectionLabel(t.repProblemSection),
           RowsCard(
