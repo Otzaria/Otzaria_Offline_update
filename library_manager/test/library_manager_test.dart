@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -15,6 +16,7 @@ import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import 'support/biographies_fixture.dart';
 import 'support/db_fixtures.dart';
 import 'support/semantic_fixtures.dart';
 import 'support/zstd_fixtures.dart';
@@ -276,6 +278,103 @@ void main() {
         expect(sidecar.existsSync(), readOnly);
       });
     }
+
+    test('עדכון ביוגרפיות מהכונן ללא רשת וללא עדכון מסד הספרים', () async {
+      final dbPath = await installExistingDb(27, appliedTag: 'v27');
+      final originalDb = await File(dbPath).readAsBytes();
+      await writeMirror(tag: 'v27');
+      final root = Directory(
+        p.join(tempDir.path, 'home', '.local', 'share', 'otzaria'),
+      );
+      await root.create(recursive: true);
+      final updated = File(p.join(root.path, 'biographies-app.json.gz'));
+      final marker = File('${updated.path}.version');
+      await updated.writeAsBytes(biographyBundle('v0.4.1', id: 'old'));
+      await marker.writeAsString('v0.4.1');
+      final current = biographyBundle('v0.5.0');
+      final digest = crypto.sha256.convert(current).toString();
+      final mirror = Directory(p.join(dataDir, 'mirror', 'companions'));
+      await mirror.create(recursive: true);
+      final entry = CompanionMirrorEntry(
+        fileName: 'biographies-$digest.json.gz',
+        size: current.length,
+        sha256: digest,
+        tag: 'v0.5.0',
+      );
+      await File(p.join(mirror.path, entry.fileName)).writeAsBytes(current);
+      await File(
+        p.join(mirror.path, CompanionMirrorManifest.fileName),
+      ).writeAsString(
+        jsonEncode(
+          CompanionMirrorManifest(
+            entries: {CompanionAsset.biographies: entry},
+          ).toJson(),
+        ),
+      );
+
+      await _withoutNetwork((_) async {
+        final manager = hermeticManager(mirrorReadOnly: true);
+        addTearDown(manager.dispose);
+        final check = await manager.checkForUpdate();
+        expect(check.dbUpdateAvailable, isFalse);
+        expect(check.pendingCompanions, {CompanionAsset.biographies});
+        final warnings = <Object>[];
+        await manager.applyUpdate(
+          check,
+          onCompanionWarning: (_, e) => warnings.add(e),
+        );
+        expect(warnings, isEmpty);
+        expect(await updated.readAsBytes(), current);
+        expect(await marker.readAsString(), 'v0.5.0');
+        expect(await File(dbPath).readAsBytes(), originalDb);
+        expect(
+          File(
+            p.join(p.dirname(dbPath), 'biographies-app.json.gz'),
+          ).existsSync(),
+          isFalse,
+        );
+        expect((await manager.checkForUpdate()).updateAvailable, isFalse);
+
+        // The alias table is maintained in a different repository: a map-only
+        // update must reach an offline machine on the same book and bio versions.
+        const links = BiographyMapFixture();
+        final linkEntry = CompanionMirrorEntry(
+          fileName: 'author-biographies-${links.blob}.json',
+          size: links.bytes.length,
+          sha256: crypto.sha256.convert(links.bytes).toString(),
+          version: DateTime.parse(links.date).millisecondsSinceEpoch ~/ 1000,
+          tag: links.commit,
+        );
+        await File(
+          p.join(mirror.path, linkEntry.fileName),
+        ).writeAsBytes(links.bytes);
+        await File(
+          p.join(mirror.path, CompanionMirrorManifest.fileName),
+        ).writeAsString(
+          jsonEncode(
+            CompanionMirrorManifest(
+              entries: {
+                CompanionAsset.biographies: entry,
+                CompanionAsset.biographyLinks: linkEntry,
+              },
+            ).toJson(),
+          ),
+        );
+        final mapOnly = await manager.checkForUpdate();
+        expect(mapOnly.dbUpdateAvailable, isFalse);
+        expect(mapOnly.pendingCompanions, {CompanionAsset.biographyLinks});
+        await manager.applyUpdate(mapOnly);
+        expect(
+          await File(
+            p.join(root.path, 'author_biographies.json'),
+          ).readAsBytes(),
+          links.bytes,
+        );
+        expect(await updated.readAsBytes(), current);
+        expect(await marker.readAsString(), 'v0.5.0');
+        expect((await manager.checkForUpdate()).updateAvailable, isFalse);
+      });
+    });
 
     test('רשומה שהקובץ שלה חסר במראה אינה הצעה, אבל כן מדווחת', () async {
       await installExistingDb(27, appliedTag: 'v27');

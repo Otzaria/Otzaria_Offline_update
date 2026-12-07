@@ -3783,6 +3783,13 @@ class _LibraryDomain extends LibraryDomainStrings {
   @override
   String get companionDictionaryName => 'Fuzzy-search dictionary';
   @override
+  String get companionBiographiesName => 'Biographies of sages and authors';
+  @override
+  String get companionBiographyLinksName => 'Book links to author biographies';
+  @override
+  String get companionBiographiesDataRootMissing =>
+      'The Otzaria data folder could not be located. The biographies cannot be installed.';
+  @override
   String get companionSemanticName => 'Smart search';
   @override
   String get semanticIncompatibleUpdateTool =>

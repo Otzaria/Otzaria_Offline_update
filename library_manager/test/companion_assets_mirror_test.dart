@@ -8,10 +8,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:library_manager/library_manager.dart';
+import 'package:library_manager/src/services/atomic_file.dart' as atomic;
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
+import 'support/biographies_fixture.dart';
 import 'support/failing_writes.dart';
 
 /// צד ההורדה של הקבצים הנלווים: אותם שלושה מאגרים ואותם כללי בחירת נכס
@@ -30,7 +32,9 @@ void main() {
   });
 
   Uint8List bodyOf(String name, [String revision = '']) =>
-      Uint8List.fromList(utf8.encode('payload:$name$revision'));
+      name == 'biographies-app.json.gz'
+      ? biographyBundle(revision.isEmpty ? 'v0.5.0' : revision)
+      : Uint8List.fromList(utf8.encode('payload:$name$revision'));
 
   Map<String, dynamic> assetJson(
     String name,
@@ -51,6 +55,12 @@ void main() {
     Set<String> omit = const {},
     DownloadScheduler? scheduler,
     Future<void> Function(String assetName)? beforeAsset,
+    String biographiesTag = 'v0.5.0',
+    String? bundleTag,
+    bool missingBioDigest = false,
+    BiographyMapFixture links = const BiographyMapFixture(),
+    bool noLinks = false,
+    bool shortMap = false,
     String dictionaryTag = 'dict-v7',
     String dictionaryRevision = '',
     String talmudTag = 'lib-v9',
@@ -70,7 +80,28 @@ void main() {
       if (apiDownFor.any((repo) => url.contains('/repos/Otzaria/$repo/'))) {
         return http.StreamedResponse(const Stream.empty(), 403);
       }
-      if (url.contains('/repos/Otzaria/otzaria-library/')) {
+      final mapData = links.response(request.url);
+      if (mapData != null) {
+        if (noLinks) return http.StreamedResponse(const Stream.empty(), 503);
+        if (request.url == links.raw) {
+          fetched.add('author_biographies.json');
+          await beforeAsset?.call('author_biographies.json');
+          // Raw GitHub can retain the compressed transfer length after dart:io
+          // decodes the body. Git's blob identifies the uncompressed bytes.
+          return http.StreamedResponse(
+            Stream.value(shortMap ? mapData.sublist(1) : mapData),
+            200,
+            contentLength: mapData.length ~/ 2,
+            headers: {'content-encoding': 'gzip'},
+          );
+        }
+        body = mapData;
+      } else if (request.url.path ==
+          '/repos/Otzaria/otzaria-library/releases') {
+        body = Uint8List.fromList(utf8.encode('[]'));
+      } else if (url.endsWith(
+        '/repos/Otzaria/otzaria-library/releases/latest',
+      )) {
         body = Uint8List.fromList(
           utf8.encode(
             jsonEncode({
@@ -101,6 +132,25 @@ void main() {
             }),
           ),
         );
+      } else if (url ==
+          'https://api.github.com/repos/Otzaria/toldot-gedolei-yisrael/releases/latest') {
+        final gzipAsset = assetJson(
+          'biographies-app.json.gz',
+          'https://x/biographies-app.json.gz',
+          bundleTag ?? biographiesTag,
+        );
+        if (missingBioDigest) gzipAsset.remove('digest');
+        body = Uint8List.fromList(
+          utf8.encode(
+            jsonEncode({
+              'tag_name': biographiesTag,
+              'assets': [
+                assetJson('biographies.json', 'https://x/biographies.json'),
+                if (!omit.contains('biographies')) gzipAsset,
+              ],
+            }),
+          ),
+        );
       } else if (url.contains('/repos/Otzaria/SeforimMagicIndexer/')) {
         body = Uint8List.fromList(
           utf8.encode(
@@ -126,6 +176,7 @@ void main() {
             ? Uint8List.fromList(utf8.encode('55'))
             : bodyOf(name, switch (name) {
                 'lexical.db' => dictionaryRevision,
+                'biographies-app.json.gz' => bundleTag ?? biographiesTag,
                 'talmud_bavli_latest.tar.zst' => talmudRevision,
                 _ => '',
               });
@@ -215,7 +266,7 @@ void main() {
     );
   });
 
-  test('שלושת הפריטים יורדים ונרשמים ב-companions.json', () async {
+  test('הפריטים יורדים ונרשמים ב-companions.json', () async {
     final built = buildMirror();
     addTearDown(built.mirror.dispose);
 
@@ -228,6 +279,7 @@ void main() {
         'talmud_bavli_latest.tar.zst',
         'otzar-HB_catalog.db.zst',
         'lexical.db',
+        'biographies-app.json.gz',
       ]),
     );
     for (final entry in manifest.entries.values) {
@@ -240,11 +292,204 @@ void main() {
     expect(manifest.entries[CompanionAsset.talmud]!.tag, 'lib-v9');
 
     final reloaded = await CompanionMirrorManifest.load(destDir);
-    expect(reloaded!.entries.length, 3);
+    expect(reloaded!.entries.length, 5);
     expect(
       Directory(destDir).listSync().map((e) => p.basename(e.path)),
       isNot(contains(endsWith('.tmp'))),
     );
+  });
+
+  test(
+    'ביוגרפיות יורדות רק כנכס האפליקציה ושומרות על הגרסה הקודמת בכשל',
+    () async {
+      final first = buildMirror();
+      addTearDown(first.mirror.dispose);
+      final original = await first.mirror.sync(destDir: destDir);
+      final entry = original.entries[CompanionAsset.biographies]!;
+      final file = File(p.join(destDir, entry.fileName));
+      final before = await file.readAsBytes();
+      expect(entry.tag, 'v0.5.0');
+      expect(entry.sha256, sha256.convert(before).toString());
+      expect(before, biographyBundle('v0.5.0'));
+      expect(first.fetched, isNot(contains('biographies.json')));
+
+      for (final broken in [
+        buildMirror(apiDownFor: {'toldot-gedolei-yisrael'}),
+        buildMirror(omit: {'biographies'}),
+        buildMirror(biographiesTag: 'v0.6.0', missingBioDigest: true),
+        buildMirror(biographiesTag: 'v0.6.0', bundleTag: 'v0.4.1'),
+      ]) {
+        addTearDown(broken.mirror.dispose);
+        final kept = await broken.mirror.sync(destDir: destDir);
+        expect(
+          kept.entries[CompanionAsset.biographies]!.toJson(),
+          entry.toJson(),
+        );
+        expect(await file.readAsBytes(), before);
+        expect(kept.entries.keys, containsAll(CompanionAsset.values));
+      }
+
+      final next = buildMirror(biographiesTag: 'v0.6.0');
+      addTearDown(next.mirror.dispose);
+      expect(await next.mirror.peekPending(destDir: destDir), {
+        CompanionAsset.biographies,
+      });
+      expect(next.fetched, isNot(contains('biographies-app.json.gz')));
+      final refreshed = await next.mirror.sync(destDir: destDir);
+      final newer = refreshed.entries[CompanionAsset.biographies]!;
+      expect(newer.tag, 'v0.6.0');
+      expect(
+        await File(p.join(destDir, newer.fileName)).readAsBytes(),
+        biographyBundle('v0.6.0'),
+      );
+      expect(await next.mirror.peekPending(destDir: destDir), isEmpty);
+    },
+  );
+
+  test(
+    'retires only inactive biography payloads after manifest commit',
+    () async {
+      final first = buildMirror();
+      addTearDown(first.mirror.dispose);
+      final initial = await first.mirror.sync(destDir: destDir);
+      final previous = [
+        initial.entries[CompanionAsset.biographies]!.fileName,
+        initial.entries[CompanionAsset.biographyLinks]!.fileName,
+      ];
+      final unrelated = File(
+        p.join(destDir, 'author-biographies-personal.json'),
+      );
+      await unrelated.writeAsString('personal');
+      final next = buildMirror(
+        biographiesTag: 'v0.6.0',
+        links: const BiographyMapFixture(revision: 2),
+      );
+      addTearDown(next.mirror.dispose);
+      final tempPath = atomic.atomicTempPathFor;
+      atomic.atomicTempPathFor = (path) =>
+          p.basename(path) == CompanionMirrorManifest.fileName
+          ? p.join(destDir, 'missing', 'manifest.tmp')
+          : tempPath(path);
+      try {
+        await expectLater(
+          next.mirror.sync(destDir: destDir),
+          throwsA(isA<FileSystemException>()),
+        );
+      } finally {
+        atomic.atomicTempPathFor = tempPath;
+      }
+      final unpublished = File(
+        p.join(
+          destDir,
+          'biographies-${sha256.convert(biographyBundle('v0.6.0'))}.json.gz',
+        ),
+      );
+      expect(await unpublished.exists(), isTrue);
+      final offline = buildMirror(apiDownFor: {'toldot-gedolei-yisrael'});
+      addTearDown(offline.mirror.dispose);
+      await offline.mirror.sync(destDir: destDir);
+      expect(await unpublished.exists(), isTrue);
+      for (final name in previous) {
+        expect(await File(p.join(destDir, name)).exists(), isTrue);
+      }
+      final published = await next.mirror.sync(destDir: destDir);
+      for (final name in previous) {
+        expect(await File(p.join(destDir, name)).exists(), isFalse);
+        expect(
+          await File(
+            PatchDownloader.resumeSidecarPath(p.join(destDir, name)),
+          ).exists(),
+          isFalse,
+        );
+      }
+      for (final entry in published.entries.values) {
+        expect(await File(p.join(destDir, entry.fileName)).exists(), isTrue);
+      }
+      expect(await unrelated.readAsString(), 'personal');
+    },
+  );
+
+  test(
+    'overlapping synchronizations cannot retire another publisher’s files',
+    () async {
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final active = buildMirror(
+        beforeAsset: (name) async {
+          if (name == 'biographies-app.json.gz') {
+            entered.complete();
+            await release.future;
+          }
+        },
+      );
+      final competing = buildMirror(biographiesTag: 'v0.6.0');
+      addTearDown(active.mirror.dispose);
+      addTearDown(competing.mirror.dispose);
+      final syncing = active.mirror.sync(destDir: destDir);
+      await entered.future;
+      try {
+        await expectLater(
+          competing.mirror.sync(destDir: destDir),
+          throwsA(isA<PatchDownloadException>()),
+        );
+      } finally {
+        release.complete();
+        await syncing;
+      }
+      expect(
+        (await CompanionMirrorManifest.load(
+          destDir,
+        ))!.entries[CompanionAsset.biographies]!.tag,
+        'v0.5.0',
+      );
+    },
+  );
+
+  test('מפת המחברים מתרעננת בנפרד מכרטיסי הביוגרפיה', () async {
+    final original = buildMirror();
+    addTearDown(original.mirror.dispose);
+    final first = await original.mirror.sync(destDir: destDir);
+    final old = first.entries[CompanionAsset.biographyLinks]!;
+    final previous = File(p.join(destDir, old.fileName));
+    expect(previous.readAsBytesSync(), const BiographyMapFixture().bytes);
+    final cards = first.entries[CompanionAsset.biographies]!.toJson();
+    for (final failing in [
+      buildMirror(noLinks: true),
+      buildMirror(
+        links: const BiographyMapFixture(revision: 2),
+        shortMap: true,
+      ),
+      buildMirror(links: const BiographyMapFixture(revision: 2, invalid: true)),
+    ]) {
+      addTearDown(failing.mirror.dispose);
+      final kept = await failing.mirror.sync(destDir: destDir);
+      expect(
+        kept.entries[CompanionAsset.biographyLinks]!.toJson(),
+        old.toJson(),
+      );
+      expect(previous.readAsBytesSync(), const BiographyMapFixture().bytes);
+      expect(kept.entries[CompanionAsset.biographies]!.toJson(), cards);
+    }
+    const revised = BiographyMapFixture(revision: 3);
+    final next = buildMirror(links: revised);
+    addTearDown(next.mirror.dispose);
+    expect(await next.mirror.peekPending(destDir: destDir), {
+      CompanionAsset.biographyLinks,
+    });
+    expect(next.fetched, isNot(contains('author_biographies.json')));
+    final manifest = await next.mirror.sync(destDir: destDir);
+    final replacement = manifest.entries[CompanionAsset.biographyLinks]!;
+    expect(
+      replacement.previousBlobSha1,
+      const BiographyMapFixture(revision: 2).blob,
+    );
+    expect(
+      File(p.join(destDir, replacement.fileName)).readAsBytesSync(),
+      revised.bytes,
+    );
+    expect(replacement.sha256, sha256.convert(revised.bytes).toString());
+    expect(next.fetched, isNot(contains('biographies-app.json.gz')));
+    expect(manifest.entries[CompanionAsset.biographies]!.toJson(), cards);
   });
 
   test('נכס חסר ב-release אינו מפיל את השאר', () async {
@@ -281,7 +526,7 @@ void main() {
     expect(File(p.join(destDir, talmud.fileName)).existsSync(), isTrue);
 
     final reloaded = await CompanionMirrorManifest.load(destDir);
-    expect(reloaded!.entries.length, 3);
+    expect(reloaded!.entries.length, 5);
   });
 
   test('רשומה קודמת שקובצה נעלם מהמראה אינה נשמרת', () async {
@@ -703,7 +948,7 @@ void main() {
   // issue #33: הנלווים מתעדכנים בלי קשר למסד, ובלי בדיקה קלה משלהם כונן
   // שלא קיבל אותם פעם אחת לא הציע את ההורדה שמביאה אותם לעולם.
   group('peekPending — הבדיקה הקלה של הנלווים', () {
-    test('מראה ריקה: שלושתם ממתינים, ואף נכס אינו יורד', () async {
+    test('מראה ריקה: כל הנלווים ממתינים, ואף נכס אינו יורד', () async {
       final built = buildMirror();
       addTearDown(built.mirror.dispose);
 
@@ -758,6 +1003,8 @@ void main() {
       expect(await built.mirror.peekPending(destDir: destDir), {
         CompanionAsset.catalog,
         CompanionAsset.dictionary,
+        CompanionAsset.biographies,
+        CompanionAsset.biographyLinks,
       });
     });
 
@@ -791,10 +1038,11 @@ void main() {
 
       expect(await built.mirror.peekPending(destDir: destDir), {
         CompanionAsset.talmud,
+        CompanionAsset.biographyLinks,
       });
     });
 
-    test('כשל של שלושתם נזרק — "אין רשת" אינו "אין מה להוריד"', () async {
+    test('כשל של כל המקורות נזרק — "אין רשת" אינו "אין מה להוריד"', () async {
       final built = buildMirror(apiDown: true);
       addTearDown(built.mirror.dispose);
 

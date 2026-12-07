@@ -1067,6 +1067,8 @@ class LibraryModuleController extends ChangeNotifier
               CompanionAsset.talmud => t.companionTalmudName,
               CompanionAsset.catalog => t.companionCatalogName,
               CompanionAsset.dictionary => t.companionDictionaryName,
+              CompanionAsset.biographies => t.companionBiographiesName,
+              CompanionAsset.biographyLinks => t.companionBiographyLinksName,
             })
         .join(', ');
   }

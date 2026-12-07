@@ -3,14 +3,11 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-/// שלושת הקבצים הנלווים לספרייה שאוצריא מרעננת בכל עדכון
-/// (`CompanionAssetsService.verifyAndUpdate`). בלעדיהם מחשב לא-מקוון מקבל
-/// מסד מעודכן אבל תלמוד/קטלוג/מילון ישנים.
-enum CompanionAsset { talmud, catalog, dictionary }
+/// הקבצים הנלווים שאפשר לעדכן מהמראה גם כאשר מסד הספרים כבר מעודכן.
+enum CompanionAsset { talmud, catalog, dictionary, biographies, biographyLinks }
 
 /// רשומה אחת ב-`companions.json` של המראה: הקובץ שהורד ומה שמזהה את
-/// הגרסה שלו. [version] מאוכלס לקטלוג בלבד (מספר מתוך `version.txt`),
-/// [tag]/[sha256] לשני האחרים.
+/// הגרסה שלו. [version] הוא מספר גרסת הקטלוג או זמן שינוי מפת המחברים.
 class CompanionMirrorEntry {
   const CompanionMirrorEntry({
     required this.fileName,
@@ -18,6 +15,7 @@ class CompanionMirrorEntry {
     this.tag,
     this.sha256,
     this.version,
+    this.previousBlobSha1,
     this.compressed = false,
   });
 
@@ -26,6 +24,9 @@ class CompanionMirrorEntry {
   final String? tag;
   final String? sha256;
   final int? version;
+
+  /// Git blob ID of the preceding author map, for app caches with no marker.
+  final String? previousBlobSha1;
 
   /// `true` כשהקובץ במראה דחוס ב-zstd ויש לחלץ אותו בהתקנה.
   final bool compressed;
@@ -40,6 +41,7 @@ class CompanionMirrorEntry {
     if (tag != null) 'tag': tag,
     if (sha256 != null) 'sha256': sha256,
     if (version != null) 'version': version,
+    if (previousBlobSha1 != null) 'previousBlobSha1': previousBlobSha1,
     if (compressed) 'compressed': true,
   };
 
@@ -50,6 +52,7 @@ class CompanionMirrorEntry {
       tag: json['tag'] as String?,
       sha256: json['sha256'] as String?,
       version: (json['version'] as num?)?.toInt(),
+      previousBlobSha1: json['previousBlobSha1'] as String?,
       compressed: (json['compressed'] as bool?) ?? false,
     );
   }
