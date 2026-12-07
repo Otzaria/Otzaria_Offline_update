@@ -1079,6 +1079,20 @@ class PluginsModuleController extends ChangeNotifier
         ],
       };
 
+  /// פרטי השירות של תוסף כפי שירדו למראה, או `null`. מקומי בלבד.
+  Future<PluginServiceInfo?> serviceInfoOf(StorePlugin plugin) =>
+      _manager.loadServiceInfo(plugin.id);
+
+  Future<ServiceDetection> detectService(PluginServiceInfo info) =>
+      _manager.detectService(info);
+
+  Future<bool> serviceInstallerOnDrive(PluginServiceInfo info) async =>
+      await _manager.serviceInstallerFor(info) != null;
+
+  /// מריץ את מתקין השירות; זורק [PluginServiceInstallException].
+  Future<void> installService(PluginServiceInfo info) =>
+      _manager.installService(info);
+
   bool canDirectInstall(StorePlugin plugin) =>
       targetOf(plugin)?.supportsDirectInstall ?? plugin.supportsDirectInstall;
 

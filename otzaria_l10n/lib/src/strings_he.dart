@@ -2371,6 +2371,75 @@ class _Plugins extends PluginsStrings {
   @override
   String get networkChip => 'דורש אינטרנט';
   @override
+  String get serviceChip => 'דורש שירות חיצוני';
+  @override
+  String get serviceSectionTitle => 'שירות חיצוני';
+  @override
+  String get serviceWarning =>
+      'התוכנה החיצונית פועלת ברקע גם כשאוצריא סגורה. התחזוקה, האיכות וצריכת '
+      'המשאבים תלויות במפתח. הסרת התוסף אינה מסירה את השירות. בדיקות החנות '
+      'אינן מבטיחות היעדר תקלות או סיכוני אבטחה.';
+  @override
+  String get serviceInstallButton => 'התקנת השירות (כולל התוסף)';
+  @override
+  String get serviceInstallConfirmTitle => 'התקנת שירות חיצוני';
+  @override
+  String get serviceInstallConfirmButton => 'המשך להתקנה';
+  @override
+  String get serviceChecking => 'בודק אם השירות כבר מותקן במחשב הזה…';
+  @override
+  String serviceDetectedCompatible(String version) =>
+      'השירות מותקן במחשב הזה (גרסה ${_ltr(version)}) ותואם לתוסף. מספיק '
+      'להתקין את התוסף.';
+  @override
+  String serviceDetectedIncompatible(String version, String range) =>
+      'במחשב הזה מותקנת גרסה ${_ltr(version)} של השירות, והתוסף דורש גרסה '
+      '${_ltr(range)}. התקן את המתקין העדכני — הוא כולל גם את התוסף.';
+  @override
+  String get serviceNotDetected =>
+      'השירות אינו מותקן במחשב הזה, או שלא הצלחנו לזהות אותו. אם הוא כבר '
+      'מותקן בגרסה תואמת, מספיק התוסף; אחרת התקן את השירות — המתקין כולל גם '
+      'את התוסף.';
+  @override
+  String get serviceNotOnDrive =>
+      'מתקין השירות למחשב הזה אינו בכונן. יש להוריד אותו במחשב שמחובר '
+      'לאינטרנט.';
+  @override
+  String serviceVersionsLine(String service, String plugin, String range) =>
+      'גרסת השירות: ${_ltr(service)} · גרסת התוסף: ${_ltr(plugin)} · התוסף '
+      'עובד עם השירות בגרסה ${_ltr(range)}';
+  @override
+  String get serviceInstallDoneSnack => 'מתקין השירות הסתיים';
+  @override
+  String get serviceInstallOpenedSnack =>
+      'מתקין השירות נפתח. השלם אותו כדי להתקין את השירות והתוסף.';
+  @override
+  String serviceInstallFailedSnack(String error) =>
+      'התקנת השירות נכשלה: $error';
+  @override
+  String get serviceOptionsButton => 'אפשרויות התקנה';
+  @override
+  String get servicePluginOnlyTitle => 'התוסף בלבד';
+  @override
+  String servicePluginOnlyBody(String range) =>
+      'מתאים כשהשירות כבר מותקן במחשב בגרסה ${_ltr(range)}.';
+  @override
+  String get serviceInfoUnavailable =>
+      'פרטי ההתקנה של השירות אינם בכונן. אפשר להתקין כעת רק את התוסף — הוא '
+      'יפעל רק כשהשירות כבר מותקן במחשב.';
+  @override
+  String serviceCpu(String arch) => 'מעבד: ${_ltr(switch (arch) {
+        'x64' => 'x64 (Intel / AMD)',
+        'arm64' => 'ARM64',
+        'x86' => 'x86 (32 ביט)',
+        'universal' => 'אוניברסלי',
+        _ => arch,
+      })}';
+  @override
+  String serviceMinOs(String os) => 'מערכת מינימלית: ${_ltr(os)}';
+  @override
+  String get serviceInstallerButton => 'התקנת השירות';
+  @override
   String get installInOtzariaButton => 'התקנה באוצריא';
   @override
   String updateToButton(String version) => 'עדכון ל-${_ltr(version)}';
@@ -4013,6 +4082,33 @@ class _PluginsDomain extends PluginsDomainStrings {
   String get whatStoreStructure => 'מבנה החנות';
   @override
   String whatCategory(String slug) => 'הקטגוריה $slug';
+  @override
+  String get whatServiceInfo => 'פרטי השירות של התוסף';
+  @override
+  String serviceInfoUnreadable(String plugin) =>
+      'פרטי השירות של התוסף $plugin אינם תקינים, והשירות לא ירד';
+  @override
+  String serviceDownloadFailed(String plugin, String error) =>
+      'השירות של התוסף $plugin לא ירד: $error';
+  @override
+  String serviceInstallerMissing(String name) =>
+      'קובץ המתקין ${_ltr(name)} אינו בכונן';
+  @override
+  String serviceInstallerUnsupported(String name) =>
+      'סוג הקובץ של ${_ltr(name)} אינו נתמך להתקנה';
+  @override
+  String serviceInstallerExit(int code) =>
+      'מתקין השירות הסתיים בקוד ${_ltr('$code')}';
+  @override
+  String serviceInstallerStartFailed(String error) =>
+      'לא ניתן להפעיל את מתקין השירות: $error';
+  @override
+  String get serviceElevationDeclined =>
+      'ההתקנה דורשת הרשאת מנהל, והיא לא ניתנה';
+  @override
+  String get serviceInstallCancelled => 'התקנת השירות בוטלה';
+  @override
+  String get serviceInstallerNotOnDrive => 'מתקין השירות למחשב הזה אינו בכונן';
   @override
   String get responseNotPluginList => 'תשובת האתר אינה רשימת תוספים תקינה';
   @override

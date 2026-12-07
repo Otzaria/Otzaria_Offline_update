@@ -132,6 +132,7 @@ class StorePlugin extends Equatable {
     this.publishedAt = '',
     this.fileUpdatedAt = '',
     this.filteredOut = false,
+    this.hasService = false,
   });
 
   /// מזהה מסד-הנתונים של האתר. **אינו** המזהה שאוצריא משתמשת בו לתיקיית
@@ -221,6 +222,9 @@ class StorePlugin extends Equatable {
   /// הרשומה נשמרת בקטלוג, אבל התוסף אינו בכונן (בלי קבצים ובלי תמונות)
   /// בגלל סינון ההורדה. ראו `PluginDownloadFilter`.
   final bool filteredOut;
+
+  /// התוסף תלוי בתוכנה חיצונית שרצה ברקע ("דורש שירות חיצוני" באתר).
+  final bool hasService;
   // Unlike manifestId, this comes only from the website, never from an archive.
   final String? pluginUid;
 
@@ -363,6 +367,7 @@ class StorePlugin extends Equatable {
       publishedAt: publishedAt,
       fileUpdatedAt: fileUpdatedAt,
       filteredOut: filteredOut ?? this.filteredOut,
+      hasService: hasService,
     );
   }
 
@@ -411,6 +416,7 @@ class StorePlugin extends Equatable {
       )),
       manifestId: _nonEmpty(json['pluginUid']),
       pluginUid: _nonEmpty(json['pluginUid']),
+      hasService: json['hasService'] == true,
       // כמו שהאתר שלח, בלי להפוך למוחלט: הן נשמרות כדי להשוות מול התשובה
       // הבאה, וההורדה עצמה כבר יודעת להשלים כתובת יחסית.
       remoteImageUrl: _string(json['image']),
@@ -463,6 +469,7 @@ class StorePlugin extends Equatable {
         'manifestId': manifestId,
         if (pluginUid != null) 'pluginUid': pluginUid,
         if (filteredOut) 'filteredOut': true,
+        if (hasService) 'hasService': true,
       };
 
   /// קורא רשומה מהקטלוג השמור. שדה חסר או פגום נופל לברירת המחדל שלו,
@@ -510,6 +517,7 @@ class StorePlugin extends Equatable {
       manifestId: _nonEmpty(json['manifestId']),
       pluginUid: _nonEmpty(json['pluginUid']),
       filteredOut: json['filteredOut'] == true,
+      hasService: json['hasService'] == true,
     );
   }
 
@@ -622,5 +630,6 @@ class StorePlugin extends Equatable {
         categorySlugs,
         versions,
         filteredOut,
+        hasService,
       ];
 }

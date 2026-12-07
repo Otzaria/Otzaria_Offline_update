@@ -8,6 +8,7 @@ import 'models/plugin_catalog.dart';
 import 'models/plugin_download_filter.dart';
 import 'models/plugin_filter_impact.dart';
 import 'models/plugin_selection_snapshot.dart';
+import 'models/plugin_service.dart';
 import 'models/plugin_sync_outcome.dart';
 import 'models/plugin_sync_progress.dart';
 import 'models/plugin_version_entry.dart';
@@ -23,6 +24,9 @@ import 'services/plugin_manifest_reader.dart';
 import 'services/plugin_mirror_store.dart';
 import 'services/plugin_mirror_sync.dart';
 import 'services/plugin_online_peek.dart';
+import 'services/plugin_service_detector.dart';
+import 'services/plugin_service_installer.dart';
+import 'services/plugin_service_mirror.dart';
 import 'services/plugin_store_client.dart';
 import 'services/store_app_exporter.dart';
 import 'services/store_app_mirror.dart';
@@ -165,12 +169,75 @@ class PluginsManager {
       store: store,
       catalogGuard: _withCatalogLock,
     );
-    return sync.sync(
+    final outcome = await sync.sync(
       appVersions: appVersions,
       onProgress: onProgress,
       isCancelled: isCancelled,
       filter: await _loadFilter(store),
     );
+    if (outcome.cancelled || outcome.hasStorageFailure) return outcome;
+
+    final PluginServiceSyncOutcome services;
+    try {
+      services = await PluginServiceSync(
+        client: _client,
+        mirror: PluginServiceMirror(store),
+      ).sync(
+        outcome.catalog.plugins,
+        isCancelled: isCancelled,
+        onWarning: (message) => onProgress?.call(
+          PluginSyncProgress(phase: PluginSyncPhase.warning, message: message),
+        ),
+      );
+    } on PluginStoreShabbatException {
+      return outcome;
+    }
+    return PluginSyncOutcome(
+      catalog: outcome.catalog,
+      fetched: outcome.fetched,
+      skipped: outcome.skipped,
+      failed: outcome.failed,
+      incompleteMedia: outcome.incompleteMedia,
+      storageFailure: outcome.storageFailure ?? services.storageFailure,
+      incompatible: outcome.incompatible,
+      versionMismatches: outcome.versionMismatches,
+      cancelled: outcome.cancelled || services.cancelled,
+      filteredOut: outcome.filteredOut,
+    );
+  }
+
+  /// פרטי השירות של תוסף כפי שנשמרו במראה, או `null`. מקומי בלבד.
+  Future<PluginServiceInfo?> loadServiceInfo(String pluginId) async =>
+      StorePlugin.isValidId(pluginId)
+          ? PluginServiceMirror(await _store()).load(pluginId)
+          : null;
+
+  /// הקובץ של מתקין השירות שמתאים למחשב הזה ושקיים במראה, או `null`.
+  Future<File?> serviceInstallerFor(PluginServiceInfo info) async {
+    final mirror = PluginServiceMirror(await _store());
+    final os = Platform.operatingSystem;
+    final candidates = [
+      for (final file in info.current.forOs(os))
+        if (await mirror.existingFile(file) != null) file,
+    ];
+    final picked = PluginServiceInstaller.pick(candidates, os);
+    return picked == null ? null : mirror.existingFile(picked);
+  }
+
+  Future<ServiceDetection> detectService(PluginServiceInfo info) {
+    final detector = PluginServiceDetector();
+    return detector.detect(info).whenComplete(detector.dispose);
+  }
+
+  /// מריץ את מתקין השירות. זורק [PluginServiceInstallException].
+  Future<void> installService(PluginServiceInfo info) async {
+    final file = await serviceInstallerFor(info);
+    if (file == null) {
+      throw PluginServiceInstallException(
+        AppL10n.strings.pluginsDomain.serviceInstallerNotOnDrive,
+      );
+    }
+    await PluginServiceInstaller().install(file);
   }
 
   /// בודק ברשת אם יש בחנות תוסף חדש או גרסה חדשה — **בקשה קלה אחת**, בלי

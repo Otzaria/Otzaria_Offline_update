@@ -1305,6 +1305,28 @@ abstract class PluginsStrings {
   String installSentSnack(String pluginName);
   String get newChip;
   String get networkChip;
+  String get serviceChip;
+  String get serviceSectionTitle;
+  String get serviceWarning;
+  String get serviceInstallButton;
+  String get serviceInstallConfirmTitle;
+  String get serviceInstallConfirmButton;
+  String get serviceChecking;
+  String serviceDetectedCompatible(String version);
+  String serviceDetectedIncompatible(String version, String range);
+  String get serviceNotDetected;
+  String get serviceNotOnDrive;
+  String serviceVersionsLine(String service, String plugin, String range);
+  String get serviceInstallDoneSnack;
+  String get serviceInstallOpenedSnack;
+  String serviceInstallFailedSnack(String error);
+  String get serviceOptionsButton;
+  String get servicePluginOnlyTitle;
+  String servicePluginOnlyBody(String range);
+  String get serviceInfoUnavailable;
+  String serviceCpu(String arch);
+  String serviceMinOs(String os);
+  String get serviceInstallerButton;
   String get installInOtzariaButton;
   String updateToButton(String version);
   String get saveFileButton;
@@ -2144,6 +2166,17 @@ abstract class PluginsDomainStrings {
   String get whatStoreStructure;
   String whatCategory(String slug);
   String get responseNotPluginList;
+
+  String get whatServiceInfo;
+  String serviceInfoUnreadable(String plugin);
+  String serviceDownloadFailed(String plugin, String error);
+  String serviceInstallerMissing(String name);
+  String serviceInstallerUnsupported(String name);
+  String serviceInstallerExit(int code);
+  String serviceInstallerStartFailed(String error);
+  String get serviceElevationDeclined;
+  String get serviceInstallCancelled;
+  String get serviceInstallerNotOnDrive;
 
   /// מחליפה את הטקסט הגולמי של `TimeoutException` בכל דיווח כשל רשת —
   /// "Future not completed" אינו אומר למשתמש דבר.

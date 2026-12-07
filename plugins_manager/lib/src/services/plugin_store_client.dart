@@ -81,6 +81,34 @@ class PluginStoreClient {
         ),
       );
 
+  /// פרטי השירות של תוסף. `null` = האתר אינו מכיר שירות לתוסף הזה (404) —
+  /// מצב תקין, לא כשל.
+  Future<Map<String, dynamic>?> fetchServiceInfo(String pluginId) async {
+    final strings = AppL10n.strings.pluginsDomain;
+    final what = strings.whatServiceInfo;
+    late final http.Response response;
+    try {
+      response = await _client
+          .get(Uri.parse(
+              '$baseUrl/api/service-plugins/${Uri.encodeComponent(pluginId)}'))
+          .timeout(timeout);
+    } catch (e) {
+      throw PluginStoreException(strings.siteUnreachable(describeError(e)));
+    }
+    if (isShabbatResponse(response.statusCode, response.bodyBytes)) {
+      throw PluginStoreShabbatException(strings.siteClosedForShabbat);
+    }
+    if (response.statusCode == 404) return null;
+    if (response.statusCode != 200) {
+      throw PluginStoreException(strings.loadFailed(what, response.statusCode));
+    }
+    try {
+      return _asMap(jsonDecode(utf8.decode(response.bodyBytes)));
+    } on FormatException {
+      throw PluginStoreException(strings.responseNotJson(what));
+    }
+  }
+
   /// GET + פענוח JSON עם הודעות שגיאה למשתמש. [what] נכנס להודעה.
   Future<Object?> _getJson(String path, String what) async {
     final strings = AppL10n.strings.pluginsDomain;
