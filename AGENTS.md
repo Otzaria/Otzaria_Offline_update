@@ -847,8 +847,9 @@ full DB included.
 - **Drop a mirror jump only when verified steps preserve its offline routes.**
   Overlapping v42 patches cost about 1.4 GB for a 252 MB update (#386).
   `MirrorReleasesClient` checks actual manifest compatibility, DB content hashes
-  and planner outcomes for each full DB in the exporter's window. Ambiguous
-  metadata, personal mode and readable-schema exports retain the jumps.
+  and planner outcomes for each full DB. Jumps readable on older schemas than
+  the routes being compared stay. Ambiguous, personal and limited exports keep
+  their jumps.
   The cheap size bound covers the unfiltered case. The exact probe shares the
   export filter and each export reuses its validated manifests.
 

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:library_manager/src/services/personal_releases_client.dart';
+import 'package:library_manager/src/services/readable_schema_limit.dart';
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
 const _mb = 1 << 20;
@@ -11,6 +12,7 @@ LibraryRelease _release(
   bool full = false,
   bool prerelease = false,
   String tagSuffix = '2026',
+  int fullSchema = 7,
 }) {
   ReleaseAsset asset(String name, int bytes) => ReleaseAsset(
     name: name,
@@ -23,7 +25,7 @@ LibraryRelease _release(
     isDraft: false,
     publishedAt: null,
     assets: [
-      if (full) asset('seforim-schema7.db.zst', 2000 * _mb),
+      if (full) asset('seforim-schema$fullSchema.db.zst', 2000 * _mb),
       for (final entry in patches.entries) ...[
         asset('patch-${entry.key}.db.zst', entry.value),
         asset('patch-${entry.key}.db.zst.manifest.json', 500),
@@ -285,6 +287,56 @@ void main() {
     );
     expect(await filtered([history.first, unknown]), contains('v40-v42'));
   });
+  test(
+    'a schema-6 PC keeps its direct route across a schema-7 intermediate',
+    () async {
+      final releases = [
+        _release(
+          42,
+          {'v40-v42': 8 * _mb, 'v41-v42': 3 * _mb},
+          full: true,
+          fullSchema: 6,
+        ),
+        _release(41, {'v40-v41': 2 * _mb}, full: true),
+      ];
+      final source = _Source(
+        releases,
+        alter: (_, manifest) {
+          manifest['fromSchemaVersion'] = manifest['fromVersion'] == 41 ? 7 : 6;
+          manifest['toSchemaVersion'] = manifest['toVersion'] == 41 ? 7 : 6;
+        },
+      );
+      final client = MirrorReleasesClient(
+        source,
+        fromVersion: null,
+        allowPrerelease: false,
+      );
+      final kept = await client.fetchReleases();
+      final discovery = await OfflineLibraryUpdateDiscovery(
+        client: client,
+        supportedDbSchemaVersion: kSupportedDbSchemaVersion,
+      ).discover(allowPrerelease: false);
+      final route = ReadableSchemaRoute.limit(
+        discovery: discovery,
+        releases: kept,
+        allowPrerelease: false,
+        readableSchema: 6,
+      );
+      final plan = const OfflineLibraryUpdatePlanner().plan(
+        localVersion: 40,
+        hasLocalVersionMeta: true,
+        latestVersion: discovery.latestVersion,
+        edges: route.edges,
+        latestFullDbAsset: route.latestFullDbAsset,
+        latestFullDbVersion: route.latestFullDbVersion,
+        fullDbReleaseTag: route.fullDbReleaseTag,
+      );
+      expect(plan.kind, LibraryUpdatePlanKind.delta);
+      expect(plan.deltaSteps.map((s) => (s.fromVersion, s.toVersion)), [
+        (40, 42),
+      ]);
+    },
+  );
   test('cancellation stops before additional manifest reads', () async {
     final source = _Source(history);
     final client = MirrorReleasesClient(

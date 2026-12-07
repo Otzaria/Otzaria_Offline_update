@@ -1,4 +1,5 @@
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:collection/collection.dart';
 import 'package:http/http.dart' as http;
@@ -38,6 +39,7 @@ Set<(int, int)> _redundantJumps(
   final markers = <(int, int)>{};
   final metadataBytes = <(int, int), int>{};
   final states = <int, (int, String)>{};
+  var highestRouteSchema = 0;
   final carriers = <({int version, int bytes})>[];
   for (final release in window) {
     final version = LibraryUpdateDiscovery.releaseVersionOf(release);
@@ -95,6 +97,10 @@ Set<(int, int)> _redundantJumps(
           states.putIfAbsent(to, () => target) != target) {
         return {};
       }
+      highestRouteSchema = math.max(
+        highestRouteSchema,
+        math.max(source.$1, target.$1),
+      );
       steps[key] = edge;
     }
     final full = release.fullDbAssetFor(
@@ -105,15 +111,23 @@ Set<(int, int)> _redundantJumps(
           ? splits[full.downloadUrl]!
           : full;
       if (resolved.size <= 0) return {};
+      final schema = ReleaseAsset.fullDbSchemaOfName(resolved.name);
+      if (schema == null) return {};
+      highestRouteSchema = math.max(highestRouteSchema, schema);
       carriers.add((version: version, bytes: resolved.size));
     }
   }
   if (carriers.isEmpty) return {};
 
   final keys = steps.keys.toSet();
+  // A USB mirror is shared between PCs. The simulation includes all these
+  // schemas, so use it only for jumps whose own endpoints require that same
+  // capability. An older reader may depend on a jump across a newer schema.
   final candidates = [
     for (final (from, to) in steps.keys)
-      if (_chained(keys, from, to)) (from, to),
+      if (math.max(states[from]!.$1, states[to]!.$1) == highestRouteSchema &&
+          _chained(keys, from, to))
+        (from, to),
   ]..sort((a, b) => a.$2 != b.$2 ? b.$2.compareTo(a.$2) : a.$1.compareTo(b.$1));
   if (candidates.isEmpty) return {};
 
