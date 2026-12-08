@@ -328,6 +328,7 @@ class StorePlugin extends Equatable {
     String? manifestId,
     List<PluginVersionEntry>? versions,
     bool? filteredOut,
+    bool? supportsDirectInstall,
   }) {
     return StorePlugin(
       id: id,
@@ -345,7 +346,8 @@ class StorePlugin extends Equatable {
       tags: tags,
       homepage: homepage,
       downloadCount: downloadCount,
-      supportsDirectInstall: supportsDirectInstall,
+      supportsDirectInstall:
+          supportsDirectInstall ?? this.supportsDirectInstall,
       isFeatured: isFeatured,
       remoteDownloadUrl: remoteDownloadUrl,
       remoteImageUrl: remoteImageUrl ?? this.remoteImageUrl,

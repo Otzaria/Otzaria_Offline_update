@@ -1327,6 +1327,9 @@ abstract class PluginsStrings {
   String serviceCpu(String arch);
   String serviceMinOs(String os);
   String get serviceInstallerButton;
+  String get serviceOpenArchive;
+  String get serviceArchiveOpened;
+  String get serviceNeedsManualInstall;
   String get installInOtzariaButton;
   String updateToButton(String version);
   String get saveFileButton;

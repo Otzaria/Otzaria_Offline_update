@@ -222,15 +222,21 @@ class PluginAction extends StatelessWidget {
                 onPressed: blocked ? null : onPressed,
               );
 
+    final canInstallPlugin =
+        state == PluginCardState.install || state == PluginCardState.update;
     if (plugin.hasService &&
-        (state == PluginCardState.install || state == PluginCardState.update)) {
+        (canInstallPlugin ||
+            primary &&
+                (state == PluginCardState.installed ||
+                    state == PluginCardState.disabled ||
+                    state == PluginCardState.missingOffline))) {
       return button(
         t.serviceOptionsButton,
         () => showPluginServiceDialog(
           context: context,
           controller: controller,
           plugin: plugin,
-          onInstallPlugin: onInstall,
+          onInstallPlugin: canInstallPlugin ? onInstall : null,
         ),
         icon: FluentIcons.arrow_download_20_regular,
       );

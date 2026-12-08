@@ -1,5 +1,12 @@
 /// שלב בדיווח ההתקדמות של סנכרון הקטלוג.
-enum PluginSyncPhase { start, plugin, pluginFinished, warning, done }
+enum PluginSyncPhase {
+  start,
+  plugin,
+  pluginFinished,
+  serviceDownload,
+  warning,
+  done
+}
 
 /// אירוע התקדמות בודד. [warning] אינו עוצר את הסנכרון — קובץ בודד שנכשל
 /// פשוט חסר לתוסף, והשאר ממשיך. [PluginSyncPhase.pluginFinished] הוא ליומן

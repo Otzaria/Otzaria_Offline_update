@@ -157,6 +157,73 @@ void main() {
       expect(catalog.lastSync, DateTime.utc(2026, 9, 1));
     });
 
+    test('standalone store keeps service files saveable without direct install',
+        () async {
+      final (:store, :appMirror) = _mirrors(temp);
+      await _seedApp(appMirror);
+      const versions = ['2.0.0', '1.0.0'];
+      final plugins = <StorePlugin>[];
+      for (final id in ['service', 'regular']) {
+        final local = <String, PluginLocalFile>{};
+        for (final version in versions) {
+          final relative = 'files/$id/$version.otzplugin';
+          final file = File(store.absolutePath(relative));
+          await file.parent.create(recursive: true);
+          await file.writeAsString(version);
+          local[version] = PluginLocalFile(
+              relativePath: relative,
+              fileName: '$version.otzplugin',
+              ext: '.otzplugin',
+              size: version.length);
+        }
+        plugins.add(StorePlugin.fromApi({
+          'id': id,
+          'name': id,
+          'version': versions.first,
+          'hasService': id == 'service',
+          'supportsDirectInstall': true,
+          'versions': [
+            for (final version in versions)
+              {
+                'version': version,
+                'supportsDirectInstall':
+                    id == 'service' || version == versions.first
+              },
+          ],
+        }, 'https://otzaria.test')
+            .copyWith(localFiles: local));
+      }
+      await store.save(PluginCatalog(plugins: plugins, categories: const [
+        PluginStoreCategory(
+            slug: 'study', name: 'Study', pluginIds: ['service', 'regular'])
+      ]));
+      final original = await store.load();
+      final dest = p.join(temp.path, 'dest');
+      final outcome = await StoreAppExporter(store: store, appMirror: appMirror)
+          .exportTo(dest);
+      expect(outcome.skipped, isEmpty);
+      final exported = PluginCatalog.fromJson(jsonDecode(
+              await File(p.join(dest, 'Data', 'catalog.json')).readAsString())
+          as Map<String, dynamic>);
+      expect(exported.categories.single.pluginIds, ['service', 'regular']);
+      expect(exported.plugins.map((p) => p.id), ['service', 'regular']);
+      for (final plugin in exported.plugins) {
+        final direct = plugin.id == 'regular';
+        expect(plugin.supportsDirectInstall, direct);
+        expect(plugin.versions.map((v) => v.version), versions);
+        expect(plugin.versions.map((v) => v.supportsDirectInstall),
+            [direct, false]);
+        for (final version in versions) {
+          final file = plugin.localFileFor(version)!;
+          expect(
+              await File(p.join(dest, 'Data', 'plugins', file.relativePath))
+                  .readAsString(),
+              version);
+        }
+      }
+      expect((await store.load()).toJson(), original.toJson());
+    });
+
     test('תוסף שסוכם כמסונן אינו מיוצא ואינו נספר', () async {
       final (:store, :appMirror) = _mirrors(temp);
       await _seedApp(appMirror);

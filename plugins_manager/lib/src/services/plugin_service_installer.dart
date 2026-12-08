@@ -1,8 +1,10 @@
 import 'dart:ffi' show Abi;
 import 'dart:io';
 
-import 'package:otzaria_downloads/otzaria_downloads.dart' show ElevatedProcess;
+import 'package:otzaria_downloads/otzaria_downloads.dart'
+    show ElevatedProcess, aroundChildStart;
 import 'package:otzaria_l10n/otzaria_l10n.dart';
+import 'package:otzaria_manager/otzaria_manager.dart' show WindowsArch;
 import 'package:path/path.dart' as p;
 
 import '../models/plugin_service.dart';
@@ -34,7 +36,7 @@ class PluginServiceInstaller {
     ServiceProcessRunner? processRunner,
     ServiceElevatedRunner? elevatedRunner,
     String? hostOs,
-  })  : _run = processRunner ?? Process.run,
+  })  : _run = processRunner ?? _runProcess,
         _runElevated = elevatedRunner ?? ElevatedProcess.run,
         _hostOs = hostOs ?? Platform.operatingSystem;
 
@@ -42,12 +44,25 @@ class PluginServiceInstaller {
   final ServiceElevatedRunner _runElevated;
   final String _hostOs;
 
+  static Future<ProcessResult> _runProcess(
+      String executable, List<String> arguments) async {
+    final child =
+        await aroundChildStart(() => Process.start(executable, arguments));
+    // Drain both pipes without retaining unbounded installer output.
+    final (_, _, code) = await (
+      child.stdout.drain<void>(),
+      child.stderr.drain<void>(),
+      child.exitCode
+    ).wait;
+    return ProcessResult(child.pid, code, '', '');
+  }
+
   /// הארכיטקטורה של המחשב הזה בשמות של האתר.
   static String? hostArch() {
+    if (Platform.isWindows) return WindowsArch.machine().name;
     final abi = Abi.current();
-    if (abi == Abi.windowsX64 || abi == Abi.macosX64) return 'x64';
-    if (abi == Abi.windowsArm64 || abi == Abi.macosArm64) return 'arm64';
-    if (abi == Abi.windowsIA32) return 'x86';
+    if (abi == Abi.macosX64) return 'x64';
+    if (abi == Abi.macosArm64) return 'arm64';
     return null;
   }
 
@@ -63,7 +78,12 @@ class PluginServiceInstaller {
         if (file.os == os) file,
     ];
     final host = arch ?? hostArch();
-    for (final wanted in [host, 'universal', if (host == 'arm64') 'x64']) {
+    for (final wanted in [
+      host,
+      'universal',
+      if (host == 'arm64') 'x64',
+      if (os == 'windows' && (host == 'x64' || host == 'arm64')) 'x86'
+    ]) {
       for (final file in mine) {
         if (file.arch == wanted) return file;
       }
@@ -73,6 +93,7 @@ class PluginServiceInstaller {
 
   static bool supportsFile(String name, String os) {
     final ext = p.extension(name).toLowerCase();
+    if (ext == '.zip') return os == 'windows' || os == 'macos';
     return os == 'windows'
         ? ext == '.exe' || ext == '.msi'
         : os == 'macos' && (ext == '.dmg' || ext == '.pkg');
@@ -87,9 +108,12 @@ class PluginServiceInstaller {
     if (!supportsFile(name, _hostOs)) {
       throw PluginServiceInstallException(t.serviceInstallerUnsupported(name));
     }
-    if (_hostOs == 'macos') {
-      final result = await _run('open', [installer.path]);
-      if (result.exitCode != 0) {
+    if (_hostOs == 'macos' || p.extension(name).toLowerCase() == '.zip') {
+      final result = await _run(
+        _hostOs == 'macos' ? '/usr/bin/open' : 'explorer.exe',
+        [installer.path],
+      );
+      if (result.exitCode != 0 && _hostOs == 'macos') {
         throw PluginServiceInstallException(
           t.serviceInstallerExit(result.exitCode),
         );

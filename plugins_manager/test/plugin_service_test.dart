@@ -21,6 +21,8 @@ Map<String, dynamic> _platform(
       'arch': arch,
       'name': name,
       'size': size,
+      'sha256':
+          '5994471abb01112afcc18159f6cc74b4f511b99806da59b3caf5a9c173cacfc5',
       'minOs': '10',
       'port': port,
       'downloadUrl': '/svc/$name',
@@ -105,6 +107,42 @@ void main() {
           isNull);
     });
 
+    test('Windows x64 and ARM64 can use an x86 installer', () {
+      final x86 = ServiceInstallerFile.fromJson(
+          _platform('windows', 'x86', 'svc.exe'))!;
+      for (final host in ['x64', 'arm64']) {
+        expect(PluginServiceInstaller.pick([x86], 'windows', arch: host), x86);
+        expect(PluginServiceInstaller.pick([x86], 'macos', arch: host), isNull);
+      }
+    });
+
+    test('a ZIP opens in the host file manager and an MSI runs interactively',
+        () async {
+      for (final os in ['windows', 'macos']) {
+        final calls = <(String, List<String>)>[];
+        final installer = PluginServiceInstaller(
+            hostOs: os,
+            processRunner: (exe, args) async {
+              calls.add((exe, args));
+              return ProcessResult(
+                  0, os == 'windows' && exe == 'explorer.exe' ? 1 : 0, '', '');
+            });
+        final zip = File(p.join(temp.path, 'service archive.zip'))
+          ..writeAsStringSync('fixture');
+        await installer.install(zip);
+        expect(calls.single.$1,
+            os == 'windows' ? 'explorer.exe' : '/usr/bin/open');
+        expect(calls.single.$2, [zip.path]);
+        if (os == 'windows') {
+          final msi = File(p.join(temp.path, 'service.msi'))
+            ..writeAsStringSync('fixture');
+          await installer.install(msi);
+          expect(calls.last.$1, 'msiexec');
+          expect(calls.last.$2, ['/i', msi.path]);
+        }
+      }
+    });
+
     test('סוגי קבצים לפי מערכת', () {
       expect(PluginServiceInstaller.supportsFile('a.exe', 'windows'), isTrue);
       expect(PluginServiceInstaller.supportsFile('a.dmg', 'windows'), isFalse);
@@ -153,9 +191,14 @@ void main() {
 
       final info = (await mirror.load('p1'))!;
       expect(info.serviceId, 'acme.svc');
-      expect(info.current.installers.map((f) => f.os).toSet(), {'windows'});
-      for (final file in info.current.installers) {
-        expect(await mirror.existingFile(file), isNotNull);
+      expect(
+          info.current.installers
+              .where((f) => f.localPath != null)
+              .map((f) => f.os)
+              .toSet(),
+          {'windows'});
+      for (final file in info.current.forOs('windows')) {
+        expect(await mirror.existingFile('p1', file), isNotNull);
       }
     });
 
@@ -164,7 +207,7 @@ void main() {
       expect(requested, contains('/svc/svc-mac.dmg'));
       expect(requested.where((r) => r.contains('win')), isEmpty);
       final info = (await mirror.load('p1'))!;
-      expect(info.current.installers.single.name, 'svc-mac.dmg');
+      expect(info.current.forOs('macos').single.name, 'svc-mac.dmg');
     });
 
     test('סנכרון שני אינו מוריד שוב קובץ שקיים', () async {
@@ -219,9 +262,11 @@ void main() {
 
     test('כשל בהורדה חדשה משאיר את המתקין הקודם', () async {
       await run('windows');
-      final before = (await mirror.load('p1'))!.current.installers;
+      final before = (await mirror.load('p1'))!;
       final json = _serviceJson();
+      json['current']['serviceVersion'] = '2.0.0';
       for (final platform in (json['current'] as Map)['platforms'] as List) {
+        platform['sha256'] = 'b' * 64;
         (platform as Map)['downloadUrl'] = '/svc/v2-${platform['name']}';
       }
       client = PluginStoreClient(
@@ -235,10 +280,10 @@ void main() {
       );
       final outcome = await run('windows');
       expect(outcome.failed, ['תוסף']);
-      final after = (await mirror.load('p1'))!.current.installers;
-      expect(after.map((f) => f.localPath), before.map((f) => f.localPath));
-      for (final file in after) {
-        expect(await mirror.existingFile(file), isNotNull);
+      final after = (await mirror.load('p1'))!;
+      expect(after, before);
+      for (final file in after.current.forOs('windows')) {
+        expect(await mirror.existingFile('p1', file), isNotNull);
       }
     });
 
@@ -261,6 +306,58 @@ void main() {
       expect(requested.where((r) => r.contains('evil')), isEmpty);
     });
 
+    test('wrong hash is reported and never published as executable', () async {
+      client = PluginStoreClient(
+          baseUrl: 'https://otzaria.test',
+          client: MockClient((request) async =>
+              request.url.path.contains('/api/')
+                  ? jsonResponse(_serviceJson())
+                  : http.Response('abcde', 200)));
+      final outcome = await run('windows');
+      expect(outcome.failed, ['תוסף']);
+      final info = (await mirror.load('p1'))!;
+      expect(info.current.forOs('windows').every((f) => f.localPath == null),
+          isTrue);
+      expect(info.current.forOs('windows').map((f) => f.port),
+          everyElement(41234));
+    });
+
+    test('same-size local change is rejected and repaired on sync', () async {
+      await run('windows');
+      final descriptor =
+          (await mirror.load('p1'))!.current.forOs('windows').first;
+      final file = (await mirror.existingFile('p1', descriptor))!;
+      await file.writeAsString('abcde');
+      await file.setLastModified(DateTime(2020));
+      expect(
+          await PluginServiceMirror.matchesDigest(file, descriptor), isFalse);
+      expect((await run('windows')).fetched, 1);
+      expect(await file.readAsString(), '12345');
+    });
+
+    test(
+        'changing online operating systems keeps verified files of the same release',
+        () async {
+      await run('windows');
+      await run('macos');
+      final info = (await mirror.load('p1'))!;
+      for (final file in info.current.installers) {
+        expect(await mirror.existingFile('p1', file), isNotNull);
+      }
+    });
+
+    test('withdrawn or filtered service removes old installers', () async {
+      await run('windows');
+      await run('windows', plugin: _plugin().copyWith(filteredOut: true));
+      expect(await mirror.load('p1'), isNull);
+      await run('windows');
+      client = PluginStoreClient(
+          baseUrl: 'https://otzaria.test',
+          client: MockClient((_) async => http.Response('', 404)));
+      await run('windows');
+      expect(await mirror.load('p1'), isNull);
+    });
+
     test('ביטול עוצר לפני הורדה', () async {
       final outcome = await PluginServiceSync(
         client: client,
@@ -270,6 +367,36 @@ void main() {
       expect(outcome.cancelled, isTrue);
       expect(requested, isEmpty);
     });
+  });
+
+  test(
+      'full sync propagates service failure and emits done after the service step',
+      () async {
+    final client = MockClient((request) async {
+      if (request.url.path == '/api/plugins') {
+        return jsonResponse([
+          {'id': 'p1', 'name': 'Acme', 'hasService': true, 'version': '1.0.0'}
+        ]);
+      }
+      if (request.url.path == '/api/service-plugins/p1') {
+        return jsonResponse({'current': {}});
+      }
+      if (request.url.path.contains('download')) {
+        return http.Response.bytes(
+            pluginBytes('{"id":"p1","version":"1.0.0"}'), 200);
+      }
+      return jsonResponse({});
+    });
+    final manager = PluginsManager(
+        resolveMirrorDir: () async => temp.path, httpClient: client);
+    final phases = <PluginSyncPhase>[];
+    final outcome = await manager.sync(
+        onProgress: (progress) => phases.add(progress.phase));
+    expect(outcome.failed, contains('Acme'));
+    expect(outcome.hasIncompleteSync, isTrue);
+    expect(phases.indexOf(PluginSyncPhase.serviceDownload),
+        greaterThanOrEqualTo(0));
+    expect(phases.last, PluginSyncPhase.done);
   });
 
   group('זיהוי מקומי', () {

@@ -41,10 +41,14 @@ class ServiceRange extends Equatable {
     final min = json['min'];
     if (parseServiceVersion(min) == null) return null;
     final max = json['max'];
-    return ServiceRange(
-      min: min as String,
-      max: parseServiceVersion(max) == null ? null : max as String,
-    );
+    if (!json.containsKey('max') ||
+        (max != null &&
+            (parseServiceVersion(max) == null ||
+                _compare(parseServiceVersion(min)!, parseServiceVersion(max)!) >
+                    0))) {
+      return null;
+    }
+    return ServiceRange(min: min as String, max: max as String?);
   }
 
   Map<String, dynamic> toJson() => {'min': min, 'max': max};
@@ -61,9 +65,11 @@ class ServiceInstallerFile extends Equatable {
     required this.name,
     required this.size,
     required this.downloadUrl,
+    required this.sha256,
     this.minOs = '',
     this.port,
     this.localPath,
+    this.verifiedModified,
   });
 
   final String os;
@@ -71,6 +77,7 @@ class ServiceInstallerFile extends Equatable {
   final String name;
   final int size;
   final String downloadUrl;
+  final String sha256;
   final String minOs;
 
   /// הפורט שהשירות מצהיר עליו ב-`127.0.0.1` לזיהוי.
@@ -78,16 +85,20 @@ class ServiceInstallerFile extends Equatable {
 
   /// יחסי ל-`plugins/services/`, עם `/`. `null` = לא ירד.
   final String? localPath;
+  final int? verifiedModified;
 
-  ServiceInstallerFile withLocalPath(String? path) => ServiceInstallerFile(
+  ServiceInstallerFile withLocalPath(String? path, {int? verifiedModified}) =>
+      ServiceInstallerFile(
         os: os,
         arch: arch,
         name: name,
         size: size,
         downloadUrl: downloadUrl,
+        sha256: sha256,
         minOs: minOs,
         port: port,
         localPath: path,
+        verifiedModified: verifiedModified,
       );
 
   static ServiceInstallerFile? fromJson(Object? json) {
@@ -97,16 +108,31 @@ class ServiceInstallerFile extends Equatable {
     final url = json['downloadUrl'];
     if (os is! String || name is! String || url is! String) return null;
     if (name.isEmpty || url.isEmpty) return null;
+    final arch = json['arch'];
+    final digest = json['sha256'];
+    final size = json['size'];
+    if (!const {'windows', 'macos', 'linux', 'android'}.contains(os) ||
+        !const {'x64', 'arm64', 'x86', 'universal'}.contains(arch) ||
+        digest is! String ||
+        !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(digest) ||
+        size is! int ||
+        size <= 0) {
+      return null;
+    }
     final port = json['port'];
     final local = json['localPath'];
     return ServiceInstallerFile(
       os: os,
-      arch: json['arch'] is String ? json['arch'] as String : '',
+      arch: arch as String,
       name: name,
-      size: json['size'] is int ? json['size'] as int : 0,
+      size: size,
+      sha256: digest.toLowerCase(),
       downloadUrl: url,
       minOs: json['minOs'] is String ? json['minOs'] as String : '',
       port: port is int && port >= 1024 && port <= 65535 ? port : null,
+      verifiedModified: json['verifiedModified'] is int
+          ? json['verifiedModified'] as int
+          : null,
       localPath: local is String && local.isNotEmpty ? local : null,
     );
   }
@@ -117,14 +143,26 @@ class ServiceInstallerFile extends Equatable {
         'name': name,
         'size': size,
         'downloadUrl': downloadUrl,
+        'sha256': sha256,
         'minOs': minOs,
         if (port != null) 'port': port,
+        if (verifiedModified != null) 'verifiedModified': verifiedModified,
         if (localPath != null) 'localPath': localPath,
       };
 
   @override
-  List<Object?> get props =>
-      [os, arch, name, size, downloadUrl, minOs, port, localPath];
+  List<Object?> get props => [
+        os,
+        arch,
+        name,
+        size,
+        downloadUrl,
+        sha256,
+        minOs,
+        port,
+        localPath,
+        verifiedModified
+      ];
 }
 
 /// גרסה אחת של השירות: המתקינים שלה והטווח שהתוסף מצפה לו.
@@ -159,17 +197,16 @@ class ServiceBuild extends Equatable {
     final version = json['serviceVersion'];
     if (parseServiceVersion(version) == null) return null;
     final raw = json['platforms'] ?? json['installers'];
+    if (raw is! List || raw.length > 8) return null;
+    final files = raw.map(ServiceInstallerFile.fromJson).toList();
+    if (files.any((file) => file == null)) return null;
     return ServiceBuild(
       serviceVersion: version as String,
       pluginVersion: json['pluginVersion'] is String
           ? json['pluginVersion'] as String
           : '',
       range: ServiceRange.fromJson(json['serviceRange']),
-      installers: [
-        if (raw is List)
-          for (final item in raw)
-            if (ServiceInstallerFile.fromJson(item) case final file?) file,
-      ],
+      installers: files.cast<ServiceInstallerFile>(),
     );
   }
 
@@ -209,6 +246,7 @@ class PluginServiceInfo extends Equatable {
     if (json is! Map) return null;
     final current = ServiceBuild.fromJson(json['current']);
     if (current == null) return null;
+    if (json['pluginId'] != null && json['pluginId'] != pluginId) return null;
     final detection = json['detection'];
     final id =
         (detection is Map ? detection['serviceId'] : null) ?? json['pluginUid'];

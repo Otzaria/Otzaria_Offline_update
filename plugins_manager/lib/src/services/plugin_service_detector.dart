@@ -56,37 +56,52 @@ class PluginServiceDetector {
   }
 
   Future<ServiceDetection> _probe(int port, PluginServiceInfo info) async {
+    final abort = Completer<void>();
     try {
-      final request = http.Request(
-        'GET',
-        Uri.parse('http://127.0.0.1:$port/.well-known/otzaria-service'),
-      )..followRedirects = false;
-      final streamed = await _client.send(request).timeout(timeout);
-      if (streamed.statusCode != 200) return ServiceDetection.unknown;
-      final bytes = <int>[];
-      await for (final chunk in streamed.stream.timeout(timeout)) {
-        bytes.addAll(chunk);
-        if (bytes.length > maxBodyBytes) return ServiceDetection.unknown;
-      }
-      final json = jsonDecode(utf8.decode(bytes));
-      if (json is! Map ||
-          json['protocolVersion'] != protocolVersion ||
-          json['serviceId'] != info.serviceId) {
-        return ServiceDetection.unknown;
-      }
-      final version = json['serviceVersion'];
-      if (parseServiceVersion(version) == null) return ServiceDetection.unknown;
-      final range = info.current.range;
-      final ok = range != null && range.contains(version as String);
-      return ServiceDetection(
-        ok
-            ? ServiceDetectionStatus.compatible
-            : ServiceDetectionStatus.incompatible,
-        version as String,
-      );
+      return await _readPort(port, info, abort.future).timeout(timeout);
     } catch (_) {
       return ServiceDetection.unknown;
+    } finally {
+      abort.complete();
     }
+  }
+
+  Future<ServiceDetection> _readPort(
+      int port, PluginServiceInfo info, Future<void> abort) async {
+    final request = http.AbortableRequest(
+      'GET',
+      Uri.parse('http://127.0.0.1:$port/.well-known/otzaria-service'),
+      abortTrigger: abort,
+    )..followRedirects = false;
+    final streamed = await _client.send(request).timeout(timeout);
+    if (streamed.statusCode != 200 ||
+        (streamed.contentLength ?? 0) > maxBodyBytes) {
+      await streamed.stream.listen((_) {}).cancel();
+      return ServiceDetection.unknown;
+    }
+    final bytes = <int>[];
+    await for (final chunk in streamed.stream.timeout(timeout)) {
+      if (bytes.length + chunk.length > maxBodyBytes) {
+        return ServiceDetection.unknown;
+      }
+      bytes.addAll(chunk);
+    }
+    final json = jsonDecode(utf8.decode(bytes));
+    if (json is! Map ||
+        json['protocolVersion'] != protocolVersion ||
+        json['serviceId'] != info.serviceId) {
+      return ServiceDetection.unknown;
+    }
+    final version = json['serviceVersion'];
+    if (parseServiceVersion(version) == null) return ServiceDetection.unknown;
+    final range = info.current.range;
+    final ok = range != null && range.contains(version as String);
+    return ServiceDetection(
+      ok
+          ? ServiceDetectionStatus.compatible
+          : ServiceDetectionStatus.incompatible,
+      version as String,
+    );
   }
 
   void dispose() => _client.close();

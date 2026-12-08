@@ -2406,7 +2406,7 @@ class _Plugins extends PluginsStrings {
       'לאינטרנט.';
   @override
   String serviceVersionsLine(String service, String plugin, String range) =>
-      'גרסת השירות: ${_ltr(service)} · גרסת התוסף: ${_ltr(plugin)} · התוסף '
+      'גרסת השירות: ${_ltr(service)} · גרסת התוסף בחנות: ${_ltr(plugin)} · התוסף '
       'עובד עם השירות בגרסה ${_ltr(range)}';
   @override
   String get serviceInstallDoneSnack => 'מתקין השירות הסתיים';
@@ -2425,8 +2425,7 @@ class _Plugins extends PluginsStrings {
       'מתאים כשהשירות כבר מותקן במחשב בגרסה ${_ltr(range)}.';
   @override
   String get serviceInfoUnavailable =>
-      'פרטי ההתקנה של השירות אינם בכונן. אפשר להתקין כעת רק את התוסף — הוא '
-      'יפעל רק כשהשירות כבר מותקן במחשב.';
+      'בכונן אין פרטי שירות שמתאימים לגרסת התוסף שנבחרה למחשב הזה.';
   @override
   String serviceCpu(String arch) => 'מעבד: ${_ltr(switch (arch) {
         'x64' => 'x64 (Intel / AMD)',
@@ -2437,6 +2436,13 @@ class _Plugins extends PluginsStrings {
       })}';
   @override
   String serviceMinOs(String os) => 'מערכת מינימלית: ${_ltr(os)}';
+  @override
+  String get serviceOpenArchive => 'פתיחת ארכיון ההתקנה';
+  @override
+  String get serviceArchiveOpened =>
+      'ארכיון ההתקנה נפתח. חלץ את הקבצים והפעל את המתקין לפי הוראות המפתח.';
+  @override
+  String get serviceNeedsManualInstall => 'יש לבחור אפשרות התקנה בדף התוסף.';
   @override
   String get serviceInstallerButton => 'התקנת השירות';
   @override

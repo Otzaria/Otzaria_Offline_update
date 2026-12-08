@@ -2513,7 +2513,7 @@ class _Plugins extends PluginsStrings {
       'computer with internet access.';
   @override
   String serviceVersionsLine(String service, String plugin, String range) =>
-      'Service version: $service · Plugin version: $plugin · The plugin '
+      'Service version: $service · Store Store plugin version: $plugin · The plugin '
       'works with service version $range';
   @override
   String get serviceInstallDoneSnack => 'The service installer finished';
@@ -2534,9 +2534,7 @@ class _Plugins extends PluginsStrings {
       'version $range.';
   @override
   String get serviceInfoUnavailable =>
-      'The service install details are not on the drive. Only the plugin can '
-      'be installed now — it works only when the service is already installed '
-      'on this computer.';
+      'The drive has no service details for the plugin version selected for this computer.';
   @override
   String serviceCpu(String arch) => 'Processor: ${switch (arch) {
         'x64' => 'x64 (Intel / AMD)',
@@ -2547,6 +2545,14 @@ class _Plugins extends PluginsStrings {
       }}';
   @override
   String serviceMinOs(String os) => 'Minimum system: $os';
+  @override
+  String get serviceOpenArchive => 'Open installer archive';
+  @override
+  String get serviceArchiveOpened =>
+      'The archive opened. Extract the files and follow the developer’s installation instructions.';
+  @override
+  String get serviceNeedsManualInstall =>
+      'Choose an installation option on the plugin page.';
   @override
   String get serviceInstallerButton => 'Install the service';
   @override

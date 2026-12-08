@@ -1,12 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:otzaria_downloads/otzaria_downloads.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/plugin_service.dart';
+import '../models/plugin_sync_progress.dart';
 import '../models/store_plugin.dart';
+import 'plugin_build_check.dart';
 import 'plugin_mirror_store.dart';
 import 'plugin_service_installer.dart';
 import 'plugin_store_client.dart';
@@ -36,7 +39,9 @@ class PluginServiceMirror {
     try {
       final file = File(p.join(dirFor(pluginId), manifestFileName));
       if (!await file.exists()) return null;
-      return PluginServiceInfo.fromJson(jsonDecode(await file.readAsString()));
+      final info =
+          PluginServiceInfo.fromJson(jsonDecode(await file.readAsString()));
+      return info?.pluginId == pluginId ? info : null;
     } catch (_) {
       return null;
     }
@@ -52,17 +57,42 @@ class PluginServiceMirror {
 
   Future<void> remove(String pluginId) async {
     final dir = Directory(dirFor(pluginId));
-    if (await dir.exists()) await dir.delete(recursive: true);
+    if (!await FileSystemEntity.isLink(servicesDir) &&
+        !await FileSystemEntity.isLink(dir.path) &&
+        await dir.exists()) {
+      await dir.delete(recursive: true);
+    }
   }
 
-  /// הקובץ שירד וקיים בפועל בגודל הנכון, או `null`.
-  Future<File?> existingFile(ServiceInstallerFile installer) async {
-    final path = installer.localPath;
-    if (path == null || !PluginMirrorStore.isSafeRelative(path)) return null;
-    final file = File(absolutePath(path));
-    final stat = await file.stat();
-    if (stat.type != FileSystemEntityType.file) return null;
-    return installer.size <= 0 || stat.size == installer.size ? file : null;
+  static String fileName(ServiceInstallerFile f) =>
+      '${f.os}-${f.arch}-${f.sha256}${p.extension(f.name).toLowerCase()}';
+
+  /// Only the content-addressed file belonging to this plugin can be opened.
+  Future<File?> existingFile(String id, ServiceInstallerFile installer) async {
+    final relative = installer.localPath;
+    if (!StorePlugin.isValidId(id) ||
+        !PluginServiceInstaller.supportsFile(installer.name, installer.os) ||
+        relative == null ||
+        relative != '$id/${fileName(installer)}') {
+      return null;
+    }
+    final path = absolutePath(relative);
+    if (await FileSystemEntity.isLink(servicesDir) ||
+        await FileSystemEntity.isLink(dirFor(id)) ||
+        await FileSystemEntity.isLink(path)) {
+      return null;
+    }
+    final stat = await File(path).stat();
+    return stat.type == FileSystemEntityType.file && stat.size == installer.size
+        ? File(path)
+        : null;
+  }
+
+  static Future<bool> matchesDigest(File file, ServiceInstallerFile installer) {
+    final path = file.path;
+    final expected = installer.sha256;
+    return Isolate.run(
+        () async => await PluginBuildCheck.sha256Of(path) == expected);
   }
 }
 
@@ -102,6 +132,7 @@ class PluginServiceSync {
     Iterable<StorePlugin> plugins, {
     bool Function()? isCancelled,
     void Function(String message)? onWarning,
+    void Function(PluginSyncProgress progress)? onProgress,
   }) async {
     bool cancelled() => isCancelled?.call() ?? false;
     final strings = AppL10n.strings.pluginsDomain;
@@ -109,25 +140,53 @@ class PluginServiceSync {
     final failed = <String>[];
     StorageFullException? storageFailure;
 
-    for (final plugin in plugins) {
-      if (cancelled()) break;
-      if (!plugin.hasValidId || plugin.filteredOut) continue;
-      if (!plugin.hasService) {
-        await _removeStale(plugin.id);
-        continue;
+    final byId = {
+      for (final plugin in plugins)
+        if (plugin.hasValidId && plugin.hasService && !plugin.filteredOut)
+          plugin.id: plugin,
+    };
+    if (plugins.isNotEmpty && !cancelled()) {
+      final root = Directory(mirror.servicesDir);
+      if (await root.exists() && !await FileSystemEntity.isLink(root.path)) {
+        final obsolete = await root
+            .list(followLinks: false)
+            .where(
+                (e) => e is Directory && !byId.containsKey(p.basename(e.path)))
+            .toList();
+        for (final entry in obsolete) {
+          if (cancelled()) break;
+          try {
+            await entry.delete(recursive: true);
+          } on FileSystemException {/* retry next sync */}
+        }
       }
+    }
+    for (final plugin in byId.values) {
+      if (cancelled()) break;
       try {
+        onProgress?.call(PluginSyncProgress(
+            phase: PluginSyncPhase.serviceDownload,
+            message: strings.whatServiceInfo));
         final raw = await client.fetchServiceInfo(plugin.id);
-        if (raw == null) continue;
+        if (raw == null) {
+          await mirror.remove(plugin.id);
+          continue;
+        }
         final remote = PluginServiceInfo.fromApi(plugin.id, raw);
-        if (remote == null) {
+        if (remote == null ||
+            (plugin.pluginUid != null &&
+                plugin.pluginUid != remote.serviceId)) {
           failed.add(plugin.name);
           onWarning?.call(strings.serviceInfoUnreadable(plugin.name));
           continue;
         }
-        final result = await _syncOne(remote, cancelled);
+        final result = await _syncOne(remote, cancelled, onProgress);
         fetched += result.fetched;
-        if (!result.complete && !cancelled()) failed.add(plugin.name);
+        if (result.error != null && !cancelled()) {
+          failed.add(plugin.name);
+          onWarning
+              ?.call(strings.serviceDownloadFailed(plugin.name, result.error!));
+        }
       } on PluginStoreShabbatException {
         rethrow;
       } catch (e) {
@@ -138,12 +197,8 @@ class PluginServiceSync {
         }
         if (cancelled()) break;
         failed.add(plugin.name);
-        onWarning?.call(
-          strings.serviceDownloadFailed(
-            plugin.name,
-            PluginStoreClient.describeError(e),
-          ),
-        );
+        onWarning?.call(strings.serviceDownloadFailed(
+            plugin.name, PluginStoreClient.describeError(e)));
       }
     }
     return PluginServiceSyncOutcome(
@@ -154,101 +209,119 @@ class PluginServiceSync {
     );
   }
 
-  /// תוסף שאינו עוד "דורש שירות" לא משאיר מתקינים על הכונן.
-  Future<void> _removeStale(String pluginId) async {
-    try {
-      await mirror.remove(pluginId);
-    } catch (_) {}
-  }
-
-  Future<({int fetched, bool complete})> _syncOne(
+  Future<({int fetched, String? error})> _syncOne(
     PluginServiceInfo remote,
     bool Function() cancelled,
+    void Function(PluginSyncProgress progress)? onProgress,
   ) async {
-    final previous = await mirror.load(remote.pluginId);
-    final wanted = remote.current.forOs(hostOs);
-    final dir = mirror.dirFor(remote.pluginId);
-    await Directory(dir).create(recursive: true);
-
+    final id = remote.pluginId;
+    final previous = await mirror.load(id);
+    final dir = mirror.dirFor(id);
+    if (await FileSystemEntity.isLink(mirror.servicesDir) ||
+        await FileSystemEntity.isLink(dir)) {
+      throw FileSystemException('Invalid service directory', dir);
+    }
     final result = <ServiceInstallerFile>[];
     var fetched = 0;
-    var complete = true;
-    for (final installer in wanted) {
-      if (cancelled()) {
-        complete = false;
-        break;
+    String? error;
+    for (final installer in remote.current.installers) {
+      if (cancelled()) return (fetched: fetched, error: null);
+      // Keep the declared detection ports even without local installer bytes.
+      final descriptor = installer.withLocalPath(null);
+      final name = PluginServiceMirror.fileName(installer);
+      final target = installer.withLocalPath('$id/$name');
+      final file = await mirror.existingFile(id, target);
+      if (file != null) {
+        final modified = (await file.lastModified()).microsecondsSinceEpoch;
+        final known = previous?.current.installers
+            .where((f) =>
+                f.localPath == target.localPath &&
+                f.sha256 == target.sha256 &&
+                f.verifiedModified == modified)
+            .firstOrNull;
+        if (known != null ||
+            await PluginServiceMirror.matchesDigest(file, target)) {
+          result.add(target.withLocalPath(target.localPath,
+              verifiedModified: modified));
+          continue;
+        }
       }
-      final name = _safeName(installer);
-      final relative = '${remote.pluginId}/$name';
-      final target = installer.withLocalPath(relative);
-
-      final known = previous?.current.installers
-          .where((f) => f.os == installer.os && f.arch == installer.arch)
-          .firstOrNull;
-      final reusable = known != null &&
-          known.name == installer.name &&
-          known.downloadUrl == installer.downloadUrl &&
-          known.size == installer.size &&
-          await mirror.existingFile(known.withLocalPath(relative)) != null;
-      if (reusable) {
-        result.add(target);
+      if (installer.os != hostOs) {
+        result.add(descriptor);
         continue;
       }
-
-      if (!PluginServiceInstaller.supportsFile(name, hostOs)) {
-        complete = false;
-        continue;
-      }
-      final ext = p.extension(name).toLowerCase();
-      final destNoExt = p.join(dir, p.basenameWithoutExtension(name));
       try {
+        if (!PluginServiceInstaller.supportsFile(installer.name, hostOs)) {
+          throw PluginServiceInstallException(AppL10n.strings.pluginsDomain
+              .serviceInstallerUnsupported(installer.name));
+        }
+        final watch = Stopwatch()..start();
+        var bytes = 0;
+        final ext = p.extension(name);
+        await Directory(dir).create(recursive: true);
+        final dest = p.join(dir, p.basenameWithoutExtension(name));
         await client.downloadAsset(
           installer.downloadUrl,
-          destNoExt,
+          dest,
           preferredExt: ext,
           requiredExt: ext,
-          expectedSize: installer.size > 0 ? installer.size : null,
+          expectedSize: installer.size,
+          expectedSha256: installer.sha256,
+          onBytesReceived: (count) {
+            bytes += count;
+            onProgress?.call(PluginSyncProgress(
+                phase: PluginSyncPhase.serviceDownload,
+                message: installer.name,
+                current: bytes.clamp(0, installer.size),
+                total: installer.size));
+          },
           checkCancelled: () {
             if (cancelled()) {
               throw PluginStoreException(
-                AppL10n.strings.appDomain.downloadCancelled,
-              );
+                  AppL10n.strings.appDomain.downloadCancelled);
             }
           },
         );
+        onProgress?.call(PluginSyncProgress(
+            phase: PluginSyncPhase.pluginFinished,
+            message: installer.name,
+            bytes: bytes,
+            elapsed: watch.elapsed));
+        final modified =
+            (await File(mirror.absolutePath(target.localPath!)).lastModified())
+                .microsecondsSinceEpoch;
         fetched++;
-        result.add(target);
+        result.add(
+            target.withLocalPath(target.localPath, verifiedModified: modified));
+      } on PluginStoreShabbatException {
+        rethrow;
       } catch (e) {
         if (isStorageFull(e)) rethrow;
-        complete = false;
-        if (cancelled()) break;
+        error = PluginStoreClient.describeError(e);
+        result.add(descriptor);
       }
     }
-
-    // כשל או ביטול לא מוחקים מתקין תקין שכבר היה בכונן.
-    for (final old
-        in previous?.current.forOs(hostOs) ?? const <ServiceInstallerFile>[]) {
-      final covered = result.any((f) => f.os == old.os && f.arch == old.arch);
-      if (!covered && await mirror.existingFile(old) != null) result.add(old);
+    if (cancelled()) return (fetched: fetched, error: null);
+    // Do not give an older installer the version/compatibility of a newer build.
+    // Successfully staged files are content-addressed and reusable on retry.
+    if (error == null ||
+        previous == null ||
+        previous.current.installers.every((f) => f.localPath == null)) {
+      final next =
+          remote.withCurrent(remote.current.copyWith(installers: result));
+      if (previous != next) await mirror.save(next);
+      if (error == null) {
+        await _prune(dir, {
+          for (final f in result)
+            if (f.localPath != null) p.basename(f.localPath!),
+        });
+      }
     }
-    await mirror.save(
-      remote.withCurrent(remote.current.copyWith(installers: result)),
-    );
-    if (complete) {
-      await _prune(dir, {for (final f in result) p.basename(f.localPath!)});
-    }
-    return (fetched: fetched, complete: complete);
-  }
-
-  /// שם קובץ בטוח: מערכת ומעבד בראשו, ושם מהאתר שנוקה ממה שאינו שם קובץ.
-  static String _safeName(ServiceInstallerFile f) {
-    final base = p.basename(f.name.replaceAll('\\', '/'));
-    final clean = base.replaceAll(RegExp(r'[^A-Za-z0-9._+-]'), '_');
-    return '${f.os}-${f.arch}-$clean';
+    return (fetched: fetched, error: error);
   }
 
   Future<void> _prune(String dir, Set<String> keep) async {
-    await for (final entry in Directory(dir).list()) {
+    await for (final entry in Directory(dir).list(followLinks: false)) {
       if (entry is! File) continue;
       final name = p.basename(entry.path);
       if (name == PluginServiceMirror.manifestFileName || keep.contains(name)) {

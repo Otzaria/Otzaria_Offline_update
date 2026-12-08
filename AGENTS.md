@@ -1921,8 +1921,8 @@ per OS/arch at `/api/service-plugins/<id>`. `PluginServiceSync` (after the
 plugin sync, never fatal) fetches only `Platform.operatingSystem`'s files into
 `plugins/services/<id>/`, outside `files/` so `pruneUnusedFiles` ignores them
 (maintainer decision 2026-12-08: a Windows-filled drive has no macOS installer).
-The site publishes no sha256, so install is a warning dialog and then the
-vendor's own interactive installer, never silent. Detection is the site's probe
+Each installer has a site-supplied SHA-256. Verify it during download and
+before opening the explicitly confirmed installer (or ZIP archive). Detection is the site's probe
 `127.0.0.1:<port>/.well-known/otzaria-service`, which works offline.
 `PluginServiceMirror`, `PluginServiceDetector`, `PluginServiceInstaller`,
 `screens/plugins/plugin_service_dialog.dart`.
