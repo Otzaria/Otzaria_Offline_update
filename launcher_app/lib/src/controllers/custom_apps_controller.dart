@@ -659,6 +659,19 @@ class CustomAppsController extends ChangeNotifier
   int? downloadAllTotal;
   bool get isDownloadingAll =>
       _activeDownload?.all == true || downloadAllTotal != null;
+
+  /// התקדמות הסבב כולו, כולל החלק של ההורדה שבדרכה — אחרת הפס נשאר
+  /// בהתחלה כל עוד התוכנה הראשונה (או היחידה) יורדת.
+  double? get downloadAllFraction {
+    final total = downloadAllTotal;
+    if (total == null || total <= 0) return null;
+    final bytes = downloadTotal ?? 0;
+    final current = bytes > 0 && downloadReceived != null
+        ? (downloadReceived! / bytes).clamp(0.0, 1.0)
+        : 0.0;
+    return (((downloadAllDone ?? 0) + current) / total).clamp(0.0, 1.0);
+  }
+
   bool get canDownloadAll =>
       !isDisposed && !isCheckingAll && !isDownloadActive && checkingIds.isEmpty;
 
