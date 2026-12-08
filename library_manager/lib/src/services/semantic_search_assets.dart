@@ -724,6 +724,8 @@ class SemanticSearchAssets {
           () async {
             _cancel(isCancelled);
             final slot = slots[index];
+            var existing = 0;
+            var receiving = false;
             try {
               await downloaders[index].downloadToFile(
                 url: job.url,
@@ -731,17 +733,24 @@ class SemanticSearchAssets {
                 expectedSize: job.file.size,
                 expectedSha256: job.file.sha256,
                 resumeToken: job.file.sha256,
-                // The engine verifies a prefix before resuming: bytes arriving
-                // end that asset's local-work stage.
+                // A resumed prefix is hashed while the rest downloads: once
+                // network bytes arrive, verification no longer owns the stage.
                 onProgress: (done, total) {
+                  if (done > existing) receiving = true;
                   showLocalWork(job.dest, null);
                   slot.report(done, total);
                 },
-                onExistingBytes: slot.markExisting,
-                onVerifyProgress: (done, total) => showLocalWork(
-                  job.dest,
-                  total > 0 ? (done * 100 ~/ total).clamp(0, 100) : 0,
-                ),
+                onExistingBytes: (bytes) {
+                  existing = bytes;
+                  slot.markExisting(bytes);
+                },
+                onVerifyProgress: (done, total) {
+                  if (receiving) return;
+                  showLocalWork(
+                    job.dest,
+                    total > 0 ? (done * 100 ~/ total).clamp(0, 100) : 0,
+                  );
+                },
                 onAssembleProgress: (done, total) => showLocalWork(
                   job.dest,
                   total > 0 ? (done * 100 ~/ total).clamp(0, 100) : 0,
