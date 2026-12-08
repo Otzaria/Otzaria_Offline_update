@@ -13,10 +13,11 @@ import 'support/semantic_fixtures.dart';
 /// One vectors file over loopback, with Range + If-Range on a fixed ETag. A
 /// chunk delay keeps the body in flight while other assets work.
 class _Server {
-  _Server(this.body, {this.chunkDelay = Duration.zero});
+  _Server(this.body, {this.chunkDelay = Duration.zero, this.interruptAt});
 
   final Uint8List body;
   final Duration chunkDelay;
+  final int? interruptAt;
   final ranges = <String?>[];
   late final HttpServer _server;
 
@@ -42,6 +43,13 @@ class _Server {
           'content-range',
           'bytes $from-${body.length - 1}/${body.length}',
         );
+      }
+      if (ranges.length == 1 && interruptAt != null) {
+        // Keep the advertised length and ETag so the retry resumes from disk.
+        final socket = await response.detachSocket();
+        socket.add(chunk.sublist(0, interruptAt));
+        await socket.close();
+        return;
       }
       for (var at = 0; at < chunk.length; at += 50) {
         response.add(chunk.sublist(at, (at + 50).clamp(0, chunk.length)));
@@ -98,7 +106,11 @@ class _ObservedDownloader extends PatchDownloader {
   _ObservedDownloader({
     required super.httpClient,
     required this.onAssetProgress,
-  }) : super(decompress: (_) async => null, maxConnections: 1);
+  }) : super(
+         decompress: (_) async => null,
+         maxConnections: 1,
+         networkRetryDelays: const [Duration.zero],
+       );
 
   final void Function(String url) onAssetProgress;
 
@@ -239,6 +251,40 @@ void main() {
       expect(File(vectorDest()).readAsBytesSync(), segment);
     },
   );
+
+  test('a retry finishes with a visible full-file verification', () async {
+    server = _Server(segment, interruptAt: 50);
+    await server.start();
+    await models();
+
+    final run = await sync();
+
+    expect(server.ranges, [null, 'bytes=50-']);
+    expect(run.atVectorBytes, isNotEmpty);
+    expect(run.atVectorBytes, everyElement(downloading));
+    expect(
+      run.stages,
+      contains(
+        AppL10n.strings.libraryDomain.exportVerifying(tag, segmentName, 100),
+      ),
+    );
+    expect(run.stages.last, downloading);
+    expect(File(vectorDest()).readAsBytesSync(), segment);
+  });
+
+  test('a corrupt prefix triggers one clean download', () async {
+    server = _Server(segment);
+    await server.start();
+    final corrupt = Uint8List.fromList(segment.sublist(0, 10))..[3] ^= 0xff;
+    await leave(vectorDest(), corrupt, Sha256Stream.ofBytes(segment));
+    await models();
+
+    final run = await sync();
+
+    expect(server.ranges, ['bytes=10-', null]);
+    expect(run.atBytes, everyElement(downloading));
+    expect(File(vectorDest()).readAsBytesSync(), segment);
+  });
 
   test('a corrupt whole file: verified, dropped, then downloaded', () async {
     server = _Server(segment);
