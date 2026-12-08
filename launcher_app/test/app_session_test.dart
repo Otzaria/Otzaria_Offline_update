@@ -1275,6 +1275,21 @@ void main() {
         expect(prompts.calls, isNot(contains('askSemantic')));
       });
 
+      test('שתי לחיצות בזמן קריאת ההסכמה שואלות ורושמות תשובה פעם אחת',
+          () async {
+        final gate = Completer<void>();
+        final notices = _GatedNoticesStore(gate.future);
+        final s = withPendingConsent(notices);
+        final first = s.updateHere(const [GuidanceItem.library]);
+        final second = s.answerSemanticConsent();
+        gate.complete();
+        await Future.wait([first, second]);
+
+        expect(
+            prompts.calls.where((call) => call == 'askSemantic'), hasLength(1));
+        expect(notices.marked, [answered]);
+      });
+
       test('הסכמה שלא נכתבה (אין אוצריא לכתוב אליה) — לא נרשמת', () async {
         final notices = MemoryNoticesStore();
         final s = withPendingConsent(notices);
@@ -3594,16 +3609,30 @@ void main() {
         return true;
       },
     );
-    final s = session(background: bg);
+    final sleep = SleepInhibitor(acquire: () => () {});
+    final s = session(background: bg, sleep: sleep);
 
     s.plugins.updateAllRun = (done: 0, total: 2);
     s.plugins.notifyListeners();
     expect(s.longTaskRunning, isTrue);
     expect(calls, isEmpty);
 
+    s.plugins.updateAllRun = null;
+    s.plugins.watchForInstall(
+      StorePlugin.fromApi({'id': 'a', 'name': 'a'}, 'https://example.invalid')
+          .copyWith(manifestId: 'a'),
+    );
+    expect(s.plugins.isInInstallWindow, isTrue);
+    expect(sleep.isActive, isTrue);
+    expect(calls, isEmpty);
+
     s.library.downloadStatus = MirrorDownloadStatus.downloading;
     s.library.notifyListeners();
     expect(calls, [true]);
+    s.library.downloadStatus = MirrorDownloadStatus.done;
+    s.library.notifyListeners();
+    expect(calls, [true, false]);
+    expect(sleep.isActive, isTrue);
   });
 }
 

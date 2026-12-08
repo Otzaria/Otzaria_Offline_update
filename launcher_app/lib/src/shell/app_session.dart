@@ -1228,7 +1228,8 @@ class AppSession extends ChangeNotifier {
   /// לפעולה אחרת: לזה משמשים הגטרים שלפי משאב שאחריו.
   bool get longTaskRunning => _downloads.isDownloading || _otherLongTask;
 
-  bool get _otherLongTask => _otherLongTaskBesidesDelivery || _installingHere;
+  bool get _otherLongTask =>
+      _otherLongTaskBesidesDelivery || _plugins.isUpdatingAll;
 
   /// בלי מסירת התוספים לאוצריא: שם העבודה בתהליך אחר והמשגר רק ממתין, ולכן
   /// אין סיבה להוריד את עדיפות הממשק שלו.

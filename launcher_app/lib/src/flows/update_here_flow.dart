@@ -199,12 +199,37 @@ class UpdateHereFlow {
   /// בודק את הספרייה שוב במקום לחשוב שאין מה להתקין.
   bool _libraryRecheckFailed = false;
 
+  bool _running = false;
+
   Future<bool> _start(
     List<GuidanceItem> items, {
     required bool reinstallApp,
     required bool fullLibrary,
     Set<GuidanceItem> Function()? blocked,
     bool recheckLibrary = false,
+  }) async {
+    // גם בזמן קריאת ההסכמה והצגת השאלה, לפני שקיימת משימה במסך.
+    if (_running) return true;
+    _running = true;
+    try {
+      return await _performUpdate(
+        items,
+        reinstallApp: reinstallApp,
+        fullLibrary: fullLibrary,
+        blocked: blocked,
+        recheckLibrary: recheckLibrary,
+      );
+    } finally {
+      _running = false;
+    }
+  }
+
+  Future<bool> _performUpdate(
+    List<GuidanceItem> items, {
+    required bool reinstallApp,
+    required bool fullLibrary,
+    required Set<GuidanceItem> Function()? blocked,
+    required bool recheckLibrary,
   }) async {
     _libraryRecheckFailed = false;
     // ספרייה מלאה שממתינה לתוכנה רצה אחריה, כמו העדכון הרגיל.
