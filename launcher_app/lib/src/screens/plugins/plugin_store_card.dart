@@ -3,6 +3,7 @@ import 'package:plugins_manager/plugins_manager.dart';
 
 import '../../controllers/plugins_module_controller.dart';
 import '../store_kit/store_kit.dart';
+import 'plugin_selection_bar.dart';
 import 'plugin_visuals.dart';
 
 /// כרטיס תוסף ברשת החנות — כמו `PluginCard` שבאתר: סמל, שם, מטא, שתי שורות
@@ -19,6 +20,8 @@ class PluginStoreCard extends StatelessWidget {
     this.isNew = false,
     this.blocked = false,
     this.online,
+    this.selected = false,
+    this.onSelectedChanged,
   });
 
   final StorePlugin plugin;
@@ -35,6 +38,10 @@ class PluginStoreCard extends StatelessWidget {
   /// `true` — יש אינטרנט, וקובץ חסר יירד מיד בהתקנה.
   final bool? online;
 
+  /// הסימון להתקנה מרובה; בלי [onSelectedChanged] אין תיבה בכרטיס.
+  final bool selected;
+  final ValueChanged<bool>? onSelectedChanged;
+
   @override
   Widget build(BuildContext context) {
     return StoreItemCard(
@@ -43,6 +50,13 @@ class PluginStoreCard extends StatelessWidget {
       meta: PluginMeta(controller: controller, plugin: plugin, isNew: isNew),
       description: plugin.shortDescription,
       onTap: onOpenDetail,
+      selection: onSelectedChanged == null
+          ? null
+          : PluginSelectBox(
+              name: plugin.name,
+              selected: selected,
+              onChanged: onSelectedChanged!,
+            ),
       action: PluginAction(
         controller: controller,
         plugin: plugin,

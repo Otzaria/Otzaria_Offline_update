@@ -132,6 +132,8 @@ class AppSession extends ChangeNotifier {
     _plugins = PluginsModuleController(
       mirrorRootDir: p.join(dataDir, 'mirror'),
       stateDir: stateFilesDir,
+      prefsDir: readOnly ? dataDir : this.prefsDir,
+      groupsReadOnly: readOnly,
       otzariaLaunchPath: () async => _otzaria.launchPath,
       locatePluginsDb: PluginsModuleController.locateOtzariaPluginsDb,
       mirroredAppVersions: () async => [

@@ -123,6 +123,7 @@ const _sameInBothLanguages = {
   'settings.languageEnglish',
   'plugins.localFileDescription', // מחרוזת פורמט טהורה: "קובץ (גודל)"
   'plugins.ratingBadge', // מחרוזת פורמט טהורה: "4.5 (128)"
+  'plugins.groupChipLabel', // שם הקבוצה שהמשתמש בחר, ולצידו מונה
   // מחרוזת פורמט טהורה: שם שלב (כבר מתורגם) ולצידו mm:ss.
   'libraryDomain.applyStageElapsed',
 };
@@ -152,6 +153,7 @@ const _noHebrewLettersInHebrew = {
   'settings.languageEnglish',
   'plugins.localFileDescription',
   'plugins.ratingBadge',
+  'plugins.groupChipLabel',
 };
 
 /// מונים שהיחיד שלהם מנוסח במילים ("תוסף אחד"), לפי `plural`. ב-1 הפלט חייב
@@ -176,6 +178,10 @@ const _spelledOne = {
   'plugins.updatesSentSnack#0',
   'plugins.updateAllPartlySentSnack#0',
   'plugins.updateAllStoppedSnack#0',
+  'plugins.selectedCount#0',
+  'plugins.installSelectedSentSnack#0',
+  'plugins.installSelectedPartlySentSnack#0',
+  'plugins.installSelectedStoppedSnack#0',
   'libraryScreen.personalCardThisAndOthers#0',
   'libraryScreen.personalCardOthers#0',
   'libraryScreen.personalDownloadItem#0',

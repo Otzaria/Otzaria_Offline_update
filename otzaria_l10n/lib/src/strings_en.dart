@@ -2458,6 +2458,76 @@ class _Plugins extends PluginsStrings {
   String get actionsBlockedDelivering =>
       'Plugins are being sent to Otzaria. You can continue when sending finishes.';
   @override
+  String selectPluginTooltip(String name) => 'Select $name';
+  @override
+  String selectedCount(int count) => plural(count,
+      one: 'One plugin selected', many: '$count plugins selected');
+  @override
+  String get installSelectedButton => 'Install all selected';
+  @override
+  String selectedInstallableBody(int installable, int skipped) => skipped == 0
+      ? 'To install: $installable · sent to Otzaria, where you approve each one'
+      : 'To install: $installable · not sent from here (already installed, or cannot be '
+          'installed from here): $skipped';
+  @override
+  String get selectedNothingToInstallBody =>
+      'None of the selected plugins can be installed or updated from here.';
+  @override
+  String filterSelected(int count) => 'Selected ($count)';
+  @override
+  String get clearSelectionButton => 'Clear selection';
+  @override
+  String get selectAllShownButton => 'Select all shown';
+  @override
+  String get saveGroupButton => 'Save as group';
+  @override
+  String get saveGroupTitle => 'Save the selection as a group';
+  @override
+  String get saveGroupIntro =>
+      'The group is saved in your settings and will be here next time, so you '
+      'can select the same plugins in one click. A name that already exists '
+      'replaces that group.';
+  @override
+  String get groupNameLabel => 'Group name';
+  @override
+  String get groupNameRequired => 'Enter a name for the group';
+  @override
+  String get saveGroupConfirm => 'Save';
+  @override
+  String groupSavedSnack(String name) => 'The group "$name" was saved';
+  @override
+  String get groupsLabel => 'Saved groups';
+  @override
+  String groupChipLabel(String name, int count) => '$name ($count)';
+  @override
+  String deleteGroupTooltip(String name) => 'Delete the group "$name"';
+  @override
+  String deleteGroupPrompt(String name) =>
+      'Delete the group "$name"? The plugins themselves are not affected.';
+  @override
+  String get deleteGroupConfirm => 'Delete';
+  @override
+  String installSelectedSentSnack(int count) => plural(count,
+      one: 'The plugin was sent to Otzaria — approve it there',
+      many: '$count plugins were sent to Otzaria — approve them there');
+  @override
+  String installSelectedPartlySentSnack(int sent, String names) => plural(sent,
+      one: 'One plugin was sent to Otzaria — approve it there. '
+          'Not sent: $names',
+      many: '$sent plugins were sent to Otzaria — approve them there. '
+          'Not sent: $names');
+  @override
+  String installSelectedStoppedSnack(int sent) => plural(sent,
+      one: 'Installation stopped. One plugin was sent to Otzaria — approve it '
+          'there',
+      many: 'Installation stopped. $sent plugins were sent to Otzaria — '
+          'approve them there');
+  @override
+  String get installSelectedStoppedNoneSnack =>
+      'Installation stopped. Nothing was sent to Otzaria.';
+  @override
+  String get installSelectedStoppedPrefix => 'Installation stopped.';
+  @override
   String get howItWorksButton => 'How does this work?';
   @override
   String get updatesSentTitle =>
