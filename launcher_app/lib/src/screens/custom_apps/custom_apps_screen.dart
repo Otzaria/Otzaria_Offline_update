@@ -237,9 +237,7 @@ class _CustomAppsScreenState extends State<CustomAppsScreen> {
               _c.downloadAllDone ?? 0,
               _c.downloadAllTotal ?? 0,
             ),
-            progress: (_c.downloadAllTotal ?? 0) > 0
-                ? (_c.downloadAllDone ?? 0) / _c.downloadAllTotal!
-                : null,
+            progress: _c.downloadAllFraction,
             detail: formatBytesProgress(_c.downloadReceived, _c.downloadTotal),
           ),
         ),
