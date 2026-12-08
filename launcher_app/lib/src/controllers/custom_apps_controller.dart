@@ -666,9 +666,9 @@ class CustomAppsController extends ChangeNotifier
     final total = downloadAllTotal;
     if (total == null || total <= 0) return null;
     final bytes = downloadTotal ?? 0;
-    final current = bytes > 0 && downloadReceived != null
-        ? (downloadReceived! / bytes).clamp(0.0, 1.0)
-        : 0.0;
+    final received = downloadReceived;
+    if (received != null && bytes <= 0) return null;
+    final current = received == null ? 0.0 : (received / bytes).clamp(0.0, 1.0);
     return (((downloadAllDone ?? 0) + current) / total).clamp(0.0, 1.0);
   }
 

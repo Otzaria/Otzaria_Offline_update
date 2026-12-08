@@ -425,6 +425,24 @@ void main() {
 
       expect(find.text('50%'), findsOneWidget);
     });
+
+    testWidgets('הורדה ללא גודל ידוע מציגה פעילות ואת הבייטים שהתקבלו', (
+      tester,
+    ) async {
+      await addApp(tester, id: 'gh', source: AppSourceKind.github);
+      controller.downloadAllTotal = 1;
+      controller.downloadAllDone = 0;
+      controller.downloadReceived = 2048;
+      controller.downloadTotal = 0;
+
+      await pumpScreen(tester, CustomAppsScreen(controller: controller));
+
+      final row = tester.widget<InfoProgressRow>(find.byType(InfoProgressRow));
+      expect(row.progress, isNull);
+      expect(find.text(formatBytesProgress(2048, 0)!), findsOneWidget);
+      expect(find.text(stringsOf().customApps.downloadingAllLabel(0, 1)),
+          findsOneWidget);
+    });
   });
 
   /// חלק ג': הטופס אינו שואל "לאן זה מותקן" ו"איך נקרא ה-exe" — שתי שאלות
