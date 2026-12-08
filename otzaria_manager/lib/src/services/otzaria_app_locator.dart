@@ -83,7 +83,17 @@ class OtzariaAppLocator {
   /// האם הטקסט מזכיר את אוצריא — גם `DisplayName` מהרג'יסטרי נבדק כך.
   static bool mentionsOtzaria(String text) {
     final lower = text.toLowerCase();
+    if (isDownloadAssistant(lower)) return false;
     return lower.contains('otzaria') || lower.contains('אוצריא');
+  }
+
+  /// מסייע הורדה אינו התקנת אוצריא. מקבל שם קובץ בלבד כדי לא לפסול
+  /// התקנה אמיתית בגלל שם תיקיית האב שלה.
+  static bool isDownloadAssistant(String name) {
+    final lower = name.toLowerCase();
+    return lower.contains('download-assistant') ||
+        lower.contains('download assistant') ||
+        lower.contains('download_assistant');
   }
 
   /// מחזיר את הנתיב להפעלה שנמצא ב-[directory], או null אם אין שם התקנה.
@@ -114,7 +124,7 @@ class OtzariaAppLocator {
       OtzariaTargetPlatform.windows => _findWindowsExe(
           directory,
           accept,
-          nameMatches ?? nameLooksLikeOtzaria,
+          nameMatches,
           windowsMaxDepth,
         ),
       OtzariaTargetPlatform.macos =>
@@ -129,10 +139,11 @@ class OtzariaAppLocator {
   Future<String?> _findWindowsExe(
     String directory,
     bool Function(String candidatePath)? accept,
-    bool Function(String candidatePath) nameMatches,
+    bool Function(String candidatePath)? nameMatches,
     int maxDepth,
   ) async {
     var level = <Directory>[Directory(directory)];
+    final matchesName = nameMatches ?? nameLooksLikeOtzaria;
     String? fallback;
 
     for (var depth = 0; depth < maxDepth && level.isNotEmpty; depth++) {
@@ -162,10 +173,12 @@ class OtzariaAppLocator {
           if (name.startsWith('unins')) continue;
           final base = p.basenameWithoutExtension(name);
           if (isOurOwnExe(name)) continue;
+          // תוכנה נוספת רשאית להיות מסייע הורדה; רק זיהוי אוצריא פוסל אותו.
+          if (nameMatches == null && isDownloadAssistant(name)) continue;
           if (p.equals(entity.path, Platform.resolvedExecutable)) continue;
           if (accept != null && !accept(entity.path)) continue;
 
-          if (nameMatches(entity.path)) {
+          if (matchesName(entity.path)) {
             named.add(entity.path);
           } else if (!_windowsHelperExeNames.contains(base)) {
             others.add(entity.path);
