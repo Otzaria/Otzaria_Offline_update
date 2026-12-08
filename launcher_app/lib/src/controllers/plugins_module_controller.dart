@@ -789,7 +789,8 @@ class PluginsModuleController extends ChangeNotifier
           }
           if (progress.phase == PluginSyncPhase.warning) {
             syncWarnings.add(progress.message);
-          } else if (progress.fraction != null) {
+          } else if (progress.phase == PluginSyncPhase.serviceDownload ||
+              progress.fraction != null) {
             syncProgress = progress.fraction;
           }
           // הסנכרון מדווח פעמים רבות בשנייה (נכס אחר נכס) — מדולל, כמו
@@ -803,6 +804,10 @@ class PluginsModuleController extends ChangeNotifier
           _pluginTimingParts(syncedBytes, clock.elapsed);
       final warnings =
           syncWarnings.isEmpty ? '' : ':\n${syncWarnings.join('\n')}';
+      if (outcome.serviceInstallersFetched > 0) {
+        AppLogger.instance
+            .info('מתקיני שירות שירדו: ${outcome.serviceInstallersFetched}');
+      }
       AppLogger.instance.info(
         'סנכרון התוספים: ${outcome.fetched} ירדו, ${outcome.skipped} דולגו, ${syncWarnings.length} אזהרות, $size ב־$seconds שנ׳$rate$warnings',
       );
@@ -1079,6 +1084,38 @@ class PluginsModuleController extends ChangeNotifier
         ],
       };
 
+  /// פרטי השירות של תוסף כפי שירדו למראה, או `null`. מקומי בלבד.
+  Future<PluginServiceInfo?> serviceInfoOf(StorePlugin plugin) async {
+    final info = await _manager.loadServiceInfo(plugin.id);
+    return info != null && info.current.pluginVersion == versionOf(plugin)
+        ? info
+        : null;
+  }
+
+  Future<ServiceDetection> detectService(PluginServiceInfo info) =>
+      _manager.detectService(info);
+
+  Future<ServiceInstallerFile?> serviceInstallerOnDrive(
+          PluginServiceInfo info) =>
+      _manager.serviceInstallerFor(info);
+
+  Future<void> installService(
+      PluginServiceInfo info, ServiceInstallerFile file) async {
+    final t = AppL10n.strings.plugins;
+    final blocked = mirrorReadBlockedReason ??
+        (isReadingMirror || _closing ? t.actionsBlockedDelivering : null);
+    if (blocked != null) throw PluginServiceInstallException(blocked);
+    _deliveryRuns++;
+    notifyListeners();
+    try {
+      await _manager.installService(info, file);
+    } finally {
+      _deliveryRuns--;
+      _signalIdle();
+      if (!isDisposed) notifyListeners();
+    }
+  }
+
   bool canDirectInstall(StorePlugin plugin) =>
       targetOf(plugin)?.supportsDirectInstall ?? plugin.supportsDirectInstall;
 
@@ -1275,7 +1312,18 @@ class PluginsModuleController extends ChangeNotifier
         first = false;
         if (isDisposed || _closing || (isCancelled?.call() ?? false)) break;
         onDelivering?.call(plugin);
-        final result = await deliver(plugin);
+        var canDeliver = true;
+        if (plugin.hasService) {
+          final info = await serviceInfoOf(plugin);
+          canDeliver = info != null &&
+              (await detectService(info)).status ==
+                  ServiceDetectionStatus.compatible;
+          if (isDisposed || _closing || (isCancelled?.call() ?? false)) break;
+        }
+        final result = canDeliver
+            ? await deliver(plugin)
+            : PluginInstallResult.failure(
+                AppL10n.strings.plugins.serviceNeedsManualInstall);
         if (result.success) sent.add(plugin);
         onDelivered?.call(plugin, result);
       }

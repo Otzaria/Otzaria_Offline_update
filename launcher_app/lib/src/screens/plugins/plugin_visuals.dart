@@ -7,6 +7,7 @@ import '../../controllers/plugins_module_controller.dart';
 import '../../theme/theme_exports.dart';
 import '../../widgets/widgets_exports.dart';
 import '../store_kit/store_kit.dart';
+import 'plugin_service_dialog.dart';
 
 /// רכיבי התצוגה **של התוספים בלבד**: מטא, מצב מול ההתקנה והפעולה שנגזרת
 /// ממנו. מה שמשותף לשתי החנויות יושב ב-`screens/store_kit/`.
@@ -221,6 +222,26 @@ class PluginAction extends StatelessWidget {
                 onPressed: blocked ? null : onPressed,
               );
 
+    final canInstallPlugin =
+        state == PluginCardState.install || state == PluginCardState.update;
+    if (plugin.hasService &&
+        (canInstallPlugin ||
+            primary &&
+                (state == PluginCardState.installed ||
+                    state == PluginCardState.disabled ||
+                    state == PluginCardState.missingOffline))) {
+      return button(
+        t.serviceOptionsButton,
+        () => showPluginServiceDialog(
+          context: context,
+          controller: controller,
+          plugin: plugin,
+          onInstallPlugin: canInstallPlugin ? onInstall : null,
+        ),
+        icon: FluentIcons.arrow_download_20_regular,
+      );
+    }
+
     return switch (state) {
       PluginCardState.sending => ActionButton.neutral(
           text: t.sendingLabel, isLoading: true, onPressed: null),
@@ -301,6 +322,12 @@ class PluginMeta extends StatelessWidget {
         StoreMetaItem(t.pluginVersionBadge(controller.versionOf(plugin))),
         if (isExperimentalPluginStatus(status))
           StoreMetaChip(pluginStatusLabel(status)),
+        if (plugin.hasService)
+          StoreMetaChip(
+            t.serviceChip,
+            icon: FluentIcons.developer_board_16_regular,
+            tonal: true,
+          ),
         if (network)
           StoreMetaChip(
             t.networkChip,

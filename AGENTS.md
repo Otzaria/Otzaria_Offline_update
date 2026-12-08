@@ -1915,6 +1915,18 @@ the plugins tile and a bar at the top of the store with "update all" (one delive
 time, `pluginUpdateDeliverySpacing` apart). `PluginsModuleController.newPlugins`,
 `newPluginsForHome`, `AppSession.newPluginsForHome`, `PluginMeta(isNew:)`.
 
+**A plugin that needs an external service brings its installers on the drive,
+for the host OS only.** The site marks it `hasService` and lists installers
+per OS/arch at `/api/service-plugins/<id>`. `PluginServiceSync` (after the
+plugin sync, never fatal) fetches only `Platform.operatingSystem`'s files into
+`plugins/services/<id>/`, outside `files/` so `pruneUnusedFiles` ignores them
+(maintainer decision 2026-12-08: a Windows-filled drive has no macOS installer).
+Each installer has a site-supplied SHA-256. Verify it during download and
+before opening the explicitly confirmed installer (or ZIP archive). Detection is the site's probe
+`127.0.0.1:<port>/.well-known/otzaria-service`, which works offline.
+`PluginServiceMirror`, `PluginServiceDetector`, `PluginServiceInstaller`,
+`screens/plugins/plugin_service_dialog.dart`.
+
 ### 5.7 Custom apps
 
 **A custom app learns how to detect itself.** The form cannot ask "where will this

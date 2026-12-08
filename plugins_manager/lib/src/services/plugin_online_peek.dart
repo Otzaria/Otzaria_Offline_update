@@ -1,10 +1,16 @@
+import 'dart:io';
+
+import 'package:otzaria_l10n/otzaria_l10n.dart';
+
 import '../models/plugin_catalog.dart';
 import '../models/plugin_download_filter.dart';
+import '../models/plugin_service.dart';
 import '../models/plugin_version_entry.dart';
 import '../models/plugins_online_status.dart';
 import '../models/store_plugin.dart';
 import 'plugin_mirror_store.dart';
 import 'plugin_mirror_sync.dart';
+import 'plugin_service_mirror.dart';
 import 'plugin_store_client.dart';
 
 typedef _PluginTargets = ({
@@ -12,14 +18,16 @@ typedef _PluginTargets = ({
   List<PluginVersionEntry> builds,
 });
 
-/// "יש משהו חדש בחנות?" — קריאת מטא-דאטה אחת מול הקטלוג שכבר במראה, בלי
+/// "יש משהו חדש בחנות?" — קריאת הקטלוג ופרטי השירות של תוספים נבחרים, בלי
 /// להוריד נכס ובלי לכתוב דבר. המקבילה של `peekLatestOnlineVersion` בספרייה,
 /// והיא זו שמזינה את הנדנוד "יש עדכונים ברשת" שבדף הבית.
 class PluginOnlinePeek {
-  const PluginOnlinePeek({required this.client, required this.store});
+  const PluginOnlinePeek(
+      {required this.client, required this.store, this.hostOs});
 
   final PluginStoreClient client;
   final PluginMirrorStore store;
+  final String? hostOs;
 
   /// [appVersions] — אותן גרסאות אוצריא שהסנכרון יקבל. חובה שיהיו זהות:
   /// ההצצה אמורה לדווח בדיוק על מה שסנכרון היה מביא.
@@ -35,7 +43,9 @@ class PluginOnlinePeek {
     final local = await store.load();
     final present = <String, Set<String>>{};
     final checked = <(String, String)>{};
-    final pendingMedia = <String>{};
+    final pendingAssets = <String>{};
+    var serviceBytes = 0;
+    final serviceMirror = PluginServiceMirror(store);
     final mirrored = {for (final plugin in local.plugins) plugin.id: plugin};
     final sync = PluginMirrorSync(client: client, store: store);
     final categoriesOf = await _unknownCategories(sync, remote, local, filter);
@@ -57,7 +67,17 @@ class PluginOnlinePeek {
         }
       }
       if (await sync.hasPendingMedia(plugin, known)) {
-        pendingMedia.add(plugin.id);
+        pendingAssets.add(plugin.id);
+      }
+      if (plugin.hasService) {
+        final bytes = await _pendingServiceBytes(plugin, serviceMirror);
+        if (bytes != null) {
+          pendingAssets.add(plugin.id);
+          serviceBytes += bytes;
+        }
+      }
+      if (known != null && known.hasService != plugin.hasService) {
+        pendingAssets.add(plugin.id);
       }
     }
 
@@ -65,10 +85,48 @@ class PluginOnlinePeek {
       remote: remote,
       local: local,
       presentBuilds: present,
-      pendingMedia: pendingMedia,
+      pendingAssets: pendingAssets,
+      serviceBytes: serviceBytes,
       categoriesOf: categoriesOf,
       filter: filter,
     );
+  }
+
+  /// A zero-byte change still needs a sync to publish or remove its manifest.
+  Future<int?> _pendingServiceBytes(
+      StorePlugin plugin, PluginServiceMirror mirror) async {
+    final raw = await client.fetchServiceInfo(plugin.id);
+    final local = await mirror.load(plugin.id);
+    if (raw == null) return local == null ? null : 0;
+    final remote = PluginServiceInfo.fromApi(plugin.id, raw);
+    if (remote == null) {
+      throw PluginStoreException(
+          AppL10n.strings.pluginsDomain.serviceInfoUnreadable(plugin.name));
+    }
+    final recorded =
+        local?.current.installers ?? const <ServiceInstallerFile>[];
+    final published = local?.withCurrent(local.current.copyWith(
+      installers: [for (final file in recorded) file.withLocalPath(null)],
+    ));
+    var pending = published != remote;
+    var bytes = 0;
+    for (final file
+        in remote.current.forOs(hostOs ?? Platform.operatingSystem)) {
+      final path = '${plugin.id}/${PluginServiceMirror.fileName(file)}';
+      final cached =
+          await mirror.existingFile(plugin.id, file.withLocalPath(path));
+      if (cached == null) {
+        pending = true;
+        bytes += file.size;
+      } else {
+        final stamp = (await cached.lastModified()).microsecondsSinceEpoch;
+        if (!recorded
+            .any((f) => f.localPath == path && f.verifiedModified == stamp)) {
+          pending = true;
+        }
+      }
+    }
+    return pending ? bytes : null;
   }
 
   static List<_PluginTargets> _prepare(
@@ -108,7 +166,7 @@ class PluginOnlinePeek {
         remote: _prepare(remote, baseUrl, appVersions),
         local: local,
         presentBuilds: presentBuilds,
-        pendingMedia: pendingMedia,
+        pendingAssets: pendingMedia,
         categoriesOf: categoriesOf,
         filter: filter,
       );
@@ -144,7 +202,8 @@ class PluginOnlinePeek {
     required List<_PluginTargets> remote,
     required PluginCatalog local,
     required Map<String, Set<String>> presentBuilds,
-    required Set<String> pendingMedia,
+    required Set<String> pendingAssets,
+    int serviceBytes = 0,
     required Map<String, List<String>> categoriesOf,
     required PluginDownloadFilter filter,
   }) {
@@ -153,7 +212,7 @@ class PluginOnlinePeek {
     final updated = <String>[];
     final missing = <String>[];
     final remoteIds = <String>{};
-    int? bytes = 0;
+    int? bytes = serviceBytes;
     void fetches(Iterable<PluginVersionEntry> builds) {
       for (final build in builds) {
         final size = build.fileSize;
@@ -182,7 +241,7 @@ class PluginOnlinePeek {
         // יביא לו כלום, וההצצה חייבת לומר את מה שהסנכרון יעשה.
         if (targets.isNotEmpty ||
             plugin.remoteDownloadUrl.isEmpty ||
-            pendingMedia.contains(plugin.id)) {
+            pendingAssets.contains(plugin.id)) {
           fresh.add(plugin.name);
           fetches(targets);
         }
@@ -194,7 +253,7 @@ class PluginOnlinePeek {
         for (final target in targets)
           if (_needsFetch(target, known, have)) target,
       ];
-      if (stale.isEmpty && !pendingMedia.contains(plugin.id)) continue;
+      if (stale.isEmpty && !pendingAssets.contains(plugin.id)) continue;
       fetches(stale);
 
       // **גרסה חדשה** באתר לעומת **קובץ שחסר** מהכונן. השניים נראים אחרת

@@ -78,16 +78,21 @@ class PluginVersionEntry extends Equatable {
     return _sha256Pattern.hasMatch(hex) ? hex : null;
   }
 
-  PluginVersionEntry withDownloadUrl(String url) => PluginVersionEntry(
+  PluginVersionEntry withDownloadUrl(String url) => copyWith(downloadUrl: url);
+
+  PluginVersionEntry copyWith(
+          {String? downloadUrl, bool? supportsDirectInstall}) =>
+      PluginVersionEntry(
         version: version,
         status: status,
         compatibleWith: compatibleWith,
         maxAppVersion: maxAppVersion,
-        downloadUrl: url,
+        downloadUrl: downloadUrl ?? this.downloadUrl,
         requiresNetwork: requiresNetwork,
         fileSize: fileSize,
         releasedAt: releasedAt,
-        supportsDirectInstall: supportsDirectInstall,
+        supportsDirectInstall:
+            supportsDirectInstall ?? this.supportsDirectInstall,
         isLatest: isLatest,
         sha256: sha256,
       );

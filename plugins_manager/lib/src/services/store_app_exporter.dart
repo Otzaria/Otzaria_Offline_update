@@ -243,6 +243,14 @@ class StoreAppExporter {
           clearImagePath: imagePath == null,
           screenshotPaths: screenshots,
           localFiles: localFiles,
+          // The standalone store picks any compatible build without checking the service.
+          supportsDirectInstall: plugin.hasService ? false : null,
+          versions: plugin.hasService
+              ? [
+                  for (final build in plugin.versions)
+                    build.copyWith(supportsDirectInstall: false)
+                ]
+              : null,
         ),
       );
     }

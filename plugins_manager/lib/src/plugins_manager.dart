@@ -8,6 +8,7 @@ import 'models/plugin_catalog.dart';
 import 'models/plugin_download_filter.dart';
 import 'models/plugin_filter_impact.dart';
 import 'models/plugin_selection_snapshot.dart';
+import 'models/plugin_service.dart';
 import 'models/plugin_sync_outcome.dart';
 import 'models/plugin_sync_progress.dart';
 import 'models/plugin_version_entry.dart';
@@ -23,6 +24,9 @@ import 'services/plugin_manifest_reader.dart';
 import 'services/plugin_mirror_store.dart';
 import 'services/plugin_mirror_sync.dart';
 import 'services/plugin_online_peek.dart';
+import 'services/plugin_service_detector.dart';
+import 'services/plugin_service_installer.dart';
+import 'services/plugin_service_mirror.dart';
 import 'services/plugin_store_client.dart';
 import 'services/store_app_exporter.dart';
 import 'services/store_app_mirror.dart';
@@ -165,12 +169,96 @@ class PluginsManager {
       store: store,
       catalogGuard: _withCatalogLock,
     );
-    return sync.sync(
+    PluginSyncProgress? done;
+    final outcome = await sync.sync(
       appVersions: appVersions,
-      onProgress: onProgress,
+      onProgress: (progress) {
+        if (progress.phase == PluginSyncPhase.done) {
+          done = progress;
+        } else {
+          onProgress?.call(progress);
+        }
+      },
       isCancelled: isCancelled,
       filter: await _loadFilter(store),
     );
+    if (outcome.cancelled || outcome.hasStorageFailure) {
+      if (done case final progress?) onProgress?.call(progress);
+      return outcome;
+    }
+
+    final services = await PluginServiceSync(
+      client: _client,
+      mirror: PluginServiceMirror(store),
+    ).sync(
+      outcome.catalog.plugins,
+      isCancelled: isCancelled,
+      onProgress: onProgress,
+      onWarning: (message) => onProgress?.call(
+        PluginSyncProgress(phase: PluginSyncPhase.warning, message: message),
+      ),
+    );
+    if (!services.cancelled && services.storageFailure == null) {
+      if (done case final progress?) onProgress?.call(progress);
+    }
+    return PluginSyncOutcome(
+      catalog: outcome.catalog,
+      fetched: outcome.fetched,
+      skipped: outcome.skipped,
+      failed: {...outcome.failed, ...services.failed}.toList(),
+      serviceInstallersFetched: services.fetched,
+      incompleteMedia: outcome.incompleteMedia,
+      storageFailure: outcome.storageFailure ?? services.storageFailure,
+      incompatible: outcome.incompatible,
+      versionMismatches: outcome.versionMismatches,
+      cancelled: outcome.cancelled || services.cancelled,
+      filteredOut: outcome.filteredOut,
+    );
+  }
+
+  /// פרטי השירות של תוסף כפי שנשמרו במראה, או `null`. מקומי בלבד.
+  Future<PluginServiceInfo?> loadServiceInfo(String pluginId) async =>
+      StorePlugin.isValidId(pluginId)
+          ? PluginServiceMirror(await _store()).load(pluginId)
+          : null;
+
+  /// הקובץ של מתקין השירות שמתאים למחשב הזה ושקיים במראה, או `null`.
+  Future<ServiceInstallerFile?> serviceInstallerFor(
+      PluginServiceInfo info) async {
+    final mirror = PluginServiceMirror(await _store());
+    final os = Platform.operatingSystem;
+    final candidates = [
+      for (final file in info.current.forOs(os))
+        if (await mirror.existingFile(info.pluginId, file) != null) file,
+    ];
+    return PluginServiceInstaller.pick(candidates, os);
+  }
+
+  Future<ServiceDetection> detectService(PluginServiceInfo info) {
+    final detector = PluginServiceDetector();
+    return detector.detect(info).whenComplete(detector.dispose);
+  }
+
+  /// מריץ את מתקין השירות. זורק [PluginServiceInstallException].
+  Future<void> installService(
+      PluginServiceInfo info, ServiceInstallerFile selected) async {
+    final t = AppL10n.strings.pluginsDomain;
+    final mirror = PluginServiceMirror(await _store());
+    final latest = await mirror.load(info.pluginId);
+    if (latest != info ||
+        !info.current.installers.contains(selected) ||
+        PluginServiceInstaller.pick([selected], Platform.operatingSystem) ==
+            null) {
+      throw PluginServiceInstallException(t.serviceInstallerNotOnDrive);
+    }
+    final file = await mirror.existingFile(info.pluginId, selected);
+    if (file == null) {
+      throw PluginServiceInstallException(t.serviceInstallerNotOnDrive);
+    }
+    if (!await PluginServiceMirror.matchesDigest(file, selected)) {
+      throw PluginServiceInstallException(t.downloadedFileHashMismatch);
+    }
+    await PluginServiceInstaller().install(file);
   }
 
   /// בודק ברשת אם יש בחנות תוסף חדש או גרסה חדשה — **בקשה קלה אחת**, בלי
@@ -265,7 +353,9 @@ class PluginsManager {
       if (!plugin.hasValidId || next.allows(plugin.id, plugin.categorySlugs)) {
         continue;
       }
-      final bytes = await _dirBytes(Directory(store.pluginDir(plugin.id)));
+      final bytes = await _dirBytes(Directory(store.pluginDir(plugin.id))) +
+          await _dirBytes(
+              Directory(PluginServiceMirror(store).dirFor(plugin.id)));
       if (bytes > 0 || _hasRecordedFiles(plugin)) {
         removed.add((id: plugin.id, name: plugin.name, bytes: bytes));
       }
@@ -282,7 +372,7 @@ class PluginsManager {
     var total = 0;
     try {
       if (!await dir.exists()) return 0;
-      await for (final entry in dir.list(recursive: true)) {
+      await for (final entry in dir.list(recursive: true, followLinks: false)) {
         if (entry is File) total += await entry.length();
       }
     } on FileSystemException {
@@ -345,6 +435,7 @@ class PluginsManager {
         try {
           final dir = Directory(store.pluginDir(entry.id));
           if (await dir.exists()) await dir.delete(recursive: true);
+          await PluginServiceMirror(store).remove(entry.id);
         } catch (_) {
           // קובץ נעול — נשאר, והסנכרון הבא מנקה אותו.
         }
