@@ -1260,6 +1260,36 @@ void main() {
         expect(s.semanticConsentUnanswered, isTrue);
       });
 
+      test('עדכון שהתחיל בזמן הבדיקה — לא זורק ולא פותח משימה שנייה (#384)',
+          () async {
+        final gate = Completer<void>();
+        final notices = _GatedNoticesStore(gate.future);
+        final s = withPendingConsent(notices);
+        final pending = s.updateHere(const [GuidanceItem.library]);
+        await Future<void>.delayed(Duration.zero);
+        final id = s.tasks.startUpdateHere(const [GuidanceItem.library]);
+        gate.complete();
+        await pending;
+
+        expect(s.tasks.isCurrentUpdate(id), isTrue);
+        expect(prompts.calls, isNot(contains('askSemantic')));
+      });
+
+      test('שתי לחיצות בזמן קריאת ההסכמה שואלות ורושמות תשובה פעם אחת',
+          () async {
+        final gate = Completer<void>();
+        final notices = _GatedNoticesStore(gate.future);
+        final s = withPendingConsent(notices);
+        final first = s.updateHere(const [GuidanceItem.library]);
+        final second = s.answerSemanticConsent();
+        gate.complete();
+        await Future.wait([first, second]);
+
+        expect(
+            prompts.calls.where((call) => call == 'askSemantic'), hasLength(1));
+        expect(notices.marked, [answered]);
+      });
+
       test('הסכמה שלא נכתבה (אין אוצריא לכתוב אליה) — לא נרשמת', () async {
         final notices = MemoryNoticesStore();
         final s = withPendingConsent(notices);
@@ -3570,6 +3600,53 @@ void main() {
     s.dispose();
     expect(calls, [true, false, true, false]);
   });
+
+  test('מסירת תוספים לאוצריא אינה מורידה עדיפות (#349, #385)', () {
+    final calls = <bool>[];
+    final bg = BackgroundPriority(
+      platformSwitch: (enter) {
+        calls.add(enter);
+        return true;
+      },
+    );
+    final sleep = SleepInhibitor(acquire: () => () {});
+    final s = session(background: bg, sleep: sleep);
+
+    s.plugins.updateAllRun = (done: 0, total: 2);
+    s.plugins.notifyListeners();
+    expect(s.longTaskRunning, isTrue);
+    expect(calls, isEmpty);
+
+    s.plugins.updateAllRun = null;
+    s.plugins.watchForInstall(
+      StorePlugin.fromApi({'id': 'a', 'name': 'a'}, 'https://example.invalid')
+          .copyWith(manifestId: 'a'),
+    );
+    expect(s.plugins.isInInstallWindow, isTrue);
+    expect(sleep.isActive, isTrue);
+    expect(calls, isEmpty);
+
+    s.library.downloadStatus = MirrorDownloadStatus.downloading;
+    s.library.notifyListeners();
+    expect(calls, [true]);
+    s.library.downloadStatus = MirrorDownloadStatus.done;
+    s.library.notifyListeners();
+    expect(calls, [true, false]);
+    expect(sleep.isActive, isTrue);
+  });
+}
+
+/// קריאת ההסכמה נתקעת עד [gate] — חלון הזמן שבו משימה אחרת יכולה להתחיל.
+class _GatedNoticesStore extends MemoryNoticesStore {
+  _GatedNoticesStore(this.gate);
+
+  final Future<void> gate;
+
+  @override
+  Future<bool> hasSeen(String key) async {
+    await gate;
+    return super.hasSeen(key);
+  }
 }
 
 /// הורדת לאנצ'ר מדומה: מתקדמת בצעדים, בודקת עצירה בין צעד לצעד, ומסתיימת

@@ -199,12 +199,37 @@ class UpdateHereFlow {
   /// בודק את הספרייה שוב במקום לחשוב שאין מה להתקין.
   bool _libraryRecheckFailed = false;
 
+  bool _running = false;
+
   Future<bool> _start(
     List<GuidanceItem> items, {
     required bool reinstallApp,
     required bool fullLibrary,
     Set<GuidanceItem> Function()? blocked,
     bool recheckLibrary = false,
+  }) async {
+    // גם בזמן קריאת ההסכמה והצגת השאלה, לפני שקיימת משימה במסך.
+    if (_running) return true;
+    _running = true;
+    try {
+      return await _performUpdate(
+        items,
+        reinstallApp: reinstallApp,
+        fullLibrary: fullLibrary,
+        blocked: blocked,
+        recheckLibrary: recheckLibrary,
+      );
+    } finally {
+      _running = false;
+    }
+  }
+
+  Future<bool> _performUpdate(
+    List<GuidanceItem> items, {
+    required bool reinstallApp,
+    required bool fullLibrary,
+    required Set<GuidanceItem> Function()? blocked,
+    required bool recheckLibrary,
   }) async {
     _libraryRecheckFailed = false;
     // ספרייה מלאה שממתינה לתוכנה רצה אחריה, כמו העדכון הרגיל.
@@ -224,7 +249,8 @@ class UpdateHereFlow {
         !(blocked?.call().contains(GuidanceItem.library) ?? false) &&
         library.semanticAwaitsConsent &&
         await host.semanticConsentUnanswered();
-    if (!host.isActive) return true;
+    // עדכון אחר התחיל בזמן ההמתנה (#384): הוא כבר מציג את המשימה.
+    if (!host.isActive || _tasks.updateInProgress) return true;
     List<GuidanceItem> stagesNow({required bool semantic}) {
       final stages = stagesFor(
         items,
@@ -288,7 +314,10 @@ class UpdateHereFlow {
       } else {
         stages = stagesNow(semantic: false);
       }
-      if (stages.isEmpty || !host.isActive) return true;
+      // גם "המשך בלי" ממתין לכתיבה: עדכון אחר עוד יכול להתחיל בה (#384).
+      if (stages.isEmpty || !host.isActive || _tasks.updateInProgress) {
+        return true;
+      }
     }
     final hasApp = stages.contains(GuidanceItem.app);
     final libraryUpdate = stages.contains(GuidanceItem.library) &&
