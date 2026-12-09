@@ -1932,7 +1932,7 @@ before opening the explicitly confirmed installer (or ZIP archive). Detection is
 **A custom app learns how to detect itself.** The form cannot ask "where will this
 install" or "what is the exe called" — on the online machine, where the record is
 created, the program is not installed. `InstallLearner` snapshots the uninstall
-registry *before* running the installer and looks for the key that was born. Five
+registry *before* running the installer and looks for the key that was born. Six
 load-bearing details:
 
 - **A re-install does not create a new key**, and that is the common case. The first
@@ -1958,6 +1958,14 @@ load-bearing details:
   the single-fresh guess, and the poll then gives up rather than adopt it. A scan that
   throws mid-poll learns nothing: the held candidate has not settled yet. "No entry
   appeared" is normal — a portable program registers none.
+- **A wrong learned pattern heals only on unambiguous evidence (#203).** `learn`
+  requires one distinct app across all hint matches in born/changed entries, plus
+  its full name: descriptor, repo, or installer product stem (trailing noise removed).
+  No born/changed entry may support the saved pattern; an update alone is insufficient.
+  Unchanged entries and failed snapshots (`before` empty) are never evidence; no polls.
+  With a saved `exeName`, defer the whole repair unless the registry directory's
+  exe lookup returns normally; a half-repair would prevent retrying. A null result
+  clears the saved exe; a missing/throwing lookup keeps all old rules.
 - **The learned directory is never written to the record.** `descriptor.json` travels
   on the drive, so an absolute path in it is exactly the `otzaria_install_state.json`
   disease (§5.3). It goes to the per-host `locations.json` — for free, because
