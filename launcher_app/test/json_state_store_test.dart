@@ -60,6 +60,20 @@ void main() {
     expect(directory.listSync().map((entry) => entry.path), [file.path]);
   });
 
+  test('required writes report failure without poisoning the queue', () async {
+    final original = atomicTempPathFor;
+    addTearDown(() => atomicTempPathFor = original);
+    atomicTempPathFor = (_) => p.join(directory.path, 'missing', 'state.tmp');
+    final store = JsonStateStore(file.path);
+    await expectLater(
+      store.update((_) => {'pending': true}, requiredWrite: true),
+      throwsA(isA<FileSystemException>()),
+    );
+    atomicTempPathFor = original;
+    await store.update((_) => {'saved': true}, requiredWrite: true);
+    expect(await store.load(), {'saved': true});
+  });
+
   test('an unchanged update does not create a file or a directory', () async {
     final nested = p.join(directory.path, 'missing', 'state.json');
     await JsonStateStore(nested).update((json) => null);

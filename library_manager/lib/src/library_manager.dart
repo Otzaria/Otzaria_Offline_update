@@ -23,6 +23,7 @@ import 'services/library_db_locator.dart';
 import 'services/library_state_store.dart';
 import 'services/library_update_applier.dart';
 import 'services/library_updater_l10n.dart';
+import 'services/mirror_api_index.dart';
 import 'services/mirror_download_bound.dart';
 import 'services/otzaria_instance_lock.dart';
 import 'services/otzaria_process_guard.dart';
@@ -141,6 +142,7 @@ class LibraryManager {
     this.allowPrerelease = false,
     this.personalUpdateMode = false,
     this.mirrorReadOnly = false,
+    void Function(String message)? onLog,
     Future<String?> Function()? otzariaLaunchPath,
     Future<String?> Function()? otzariaAppVersion,
     Future<int?> Function()? mirroredReadableDbSchema,
@@ -175,6 +177,7 @@ class LibraryManager {
        _writeProbe = writeProbe,
        _freeBytesFor = freeBytesFor ?? DiskSpaceProbe.freeBytesFor,
        _segmentThresholdBytes = segmentThresholdBytes,
+       _log = onLog,
        _cloudClient = releaseClient ?? RecentLibraryReleasesClient(),
        _applier =
            applier ??
@@ -259,6 +262,7 @@ class LibraryManager {
   final WriteSpeedProbe? _writeProbe;
   final int? Function(String path) _freeBytesFor;
   final int _segmentThresholdBytes;
+  final void Function(String message)? _log;
 
   /// הקבצים הנלווים לספרייה (תלמוד, קטלוג, מילון). אוצריא מרעננת אותם
   /// **מהרשת** בכל עדכון ספרייה; כאן הם נוסעים במראה ומותקנים אופליין.
@@ -342,6 +346,10 @@ class LibraryManager {
   LibraryDbLocator _snapshotLocator() => _locator.withSettingsReader(
     OtzariaSettingsSnapshot(_locator.settingsReader),
   );
+
+  /// מסירה לאוצריא מותרת רק למסד שבמיקום הנוכחי בהגדרות שלה.
+  Future<bool> isActiveOtzariaDb(String dbPath, {String? dataRoot}) =>
+      _snapshotLocator().isActiveOtzariaDb(dbPath, dataRoot: dataRoot);
 
   Future<OtzariaSettings?> _semanticSettings([
     LibraryDbLocator? locator,
@@ -444,6 +452,21 @@ class LibraryManager {
   /// אך ורק על ידי [downloadToMirror], וכשהתוכנה על כונן נייד היא נוסעת
   /// יחד איתה למחשב הלא־מקוון בלי שום צעד העתקה נוסף.
   String get mirrorDir => p.join(dataDir, 'mirror', 'library');
+
+  /// מכתיב מחדש את תיאור ה-API של המראה (`otzaria-mirror-api.json`) לפי מה
+  /// שיושב עכשיו ב-[mirrorDir]. נקרא אחרי ייצוא ואחרי ביטול שהחזיר את המראה
+  /// לאחור. כונן נעול אינו נכתב, וכשל אינו זורק — ההורדה אינה תלויה בו.
+  Future<void> writeMirrorApiIndex() async {
+    if (mirrorReadOnly) return;
+    try {
+      final writer = MirrorApiIndexWriter(
+        mirrorRoot: p.join(dataDir, 'mirror'),
+      );
+      await writer.write([await writer.libraryRepository()]);
+    } catch (e) {
+      _log?.call('mirror API index not written: $e');
+    }
+  }
 
   /// `true` אם כבר בוצעה הורדה מוצלחת אחת לפחות. בודק ספציפית את
   /// `releases.json`, שנכתב רק בסוף הורדה מוצלחת — התיקייה עצמה נוצרת מיד
@@ -707,6 +730,7 @@ class LibraryManager {
       storageFailure = (error, stack);
     }
     if (!exported) exportBytes.report(0, 0);
+    await writeMirrorApiIndex();
     if (storageFailure == null && !(isCancelled?.call() ?? false)) {
       await _syncChangesNotes(
         onWarning: onCompanionWarning,
@@ -2558,6 +2582,48 @@ class LibraryManager {
       return check.latestContentTag ?? plan?.fullDbReleaseTag;
     }
     return plan?.fullDbReleaseTag;
+  }
+
+  /// אוצריא עדכנה את המסד מהכונן: הרישומים של החלה כאן, בלי סימון לאינדקס.
+  /// tag נרשם רק כשהגרסה שנקראה היא [latestVersion]; אחרת אינו ודאי.
+  Future<int?> recordExternalDbUpdate({
+    required String dbPath,
+    int? fromVersion,
+    int? latestVersion,
+    String? latestContentTag,
+    void Function(Object error)? onStateWarning,
+  }) async {
+    final LocalDbVersion reached;
+    try {
+      reached = await _versionReader.readInIsolate(dbPath);
+    } catch (e) {
+      onStateWarning?.call(e);
+      return null;
+    }
+    final version = reached.dbVersion;
+    if (!reached.hasVersionMeta || version <= 0) return null;
+    if (fromVersion != null && version < fromVersion) return version;
+    Future<void> record(Future<void> Function() write) async {
+      try {
+        await write();
+      } catch (e) {
+        onStateWarning?.call(e);
+      }
+    }
+
+    if (version == latestVersion && latestContentTag != null) {
+      await record(
+        () => _stateStore.saveAppliedRelease(
+          tag: latestContentTag,
+          dbVersion: version,
+        ),
+      );
+    }
+    await record(() => _stateStore.recordOwnDbVersion(version));
+    if (fromVersion != null && version > fromVersion) {
+      await record(() => _handOffChangesNotes(fromVersion, version));
+    }
+    return version;
   }
 
   /// רישומי הסיום של עדכון מסד שהצליח: state מקומי + הסימון לאוצריא.

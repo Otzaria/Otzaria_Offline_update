@@ -531,6 +531,18 @@ void main() {
     expect(exists('reports/outbox/r1.json'), isTrue);
   });
 
+  test('תיאור ה-API של המראה אינו זבל', () async {
+    libraryManifest();
+    file('mirror/library/assets/v27/patch.db.zst');
+    file('mirror/otzaria-mirror-api.json');
+    file('mirror/api/Otzaria/SeforimLibrary/releases.json');
+
+    await sweep();
+
+    expect(exists('mirror/otzaria-mirror-api.json'), isTrue);
+    expect(exists('mirror/api/Otzaria/SeforimLibrary/releases.json'), isTrue);
+  });
+
   test('תיקיית נתונים ריקה אינה שגיאה', () async {
     expect(await sweep(), 0);
   });

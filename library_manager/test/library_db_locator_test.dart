@@ -300,6 +300,99 @@ void main() {
       expect(await locator().resolveDbPath(), picked);
     });
 
+    test(
+      'מסירה מוכיחה את המסד מההגדרות ולא מבחירה מפורשת או capability',
+      () async {
+        final active = await createDb(p.join(tempDir.path, 'active'));
+        final picked = await createDb(p.join(tempDir.path, 'picked'));
+        await stateStore.saveCustomDbPath(picked, explicit: true);
+        await writeSettings({
+          OtzariaSettingsReader.keyLibraryPath: p.dirname(active),
+        });
+        await File(
+          p.join(dataRoot, OtzariaCapabilities.fileName),
+        ).writeAsString(jsonEncode({'libraryDbPath': picked}));
+        expect(await locator().resolveDbPath(), picked);
+        expect(await locator().isActiveOtzariaDb(picked), isFalse);
+        expect(await locator().isActiveOtzariaDb(active), isTrue);
+        expect(
+          await locator().isActiveOtzariaDb(
+            p.join(p.dirname(active), '..', 'active', 'seforim.db'),
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test('שורש שנבחר למסירה גובר על ההתקנה שנשמרה בזמן הבדיקה', () async {
+      final firstRoot = dataRoot;
+      final firstDb = await createDb(p.join(tempDir.path, 'first-library'));
+      await writeSettings({
+        OtzariaSettingsReader.keyLibraryPath: p.dirname(firstDb),
+      });
+      dataRoot = p.join(tempDir.path, 'rediscovered-otzaria');
+      await Directory(dataRoot).create();
+      final secondDb = await createDb(p.join(tempDir.path, 'second-library'));
+      await writeSettings({
+        OtzariaSettingsReader.keyLibraryPath: p.dirname(secondDb),
+      });
+      expect(await locator().isActiveOtzariaDb(firstDb), isTrue);
+      expect(
+        await locator().isActiveOtzariaDb(firstDb, dataRoot: dataRoot),
+        isFalse,
+      );
+      expect(
+        await locator().isActiveOtzariaDb(secondDb, dataRoot: dataRoot),
+        isTrue,
+      );
+      expect(
+        await locator().isActiveOtzariaDb(secondDb, dataRoot: firstRoot),
+        isFalse,
+      );
+    });
+
+    test('אין הוכחה בלי הגדרה מוחלטת וקובץ פעיל נגיש', () async {
+      final db = await createDb(p.join(dataRoot, 'books'));
+      expect(await locator().isActiveOtzariaDb(db), isFalse);
+      await writeSettings({OtzariaSettingsReader.keyLibraryPath: 'books'});
+      expect(await locator().isActiveOtzariaDb(db), isFalse);
+      await writeSettings({
+        OtzariaSettingsReader.keyLibraryPath: p.dirname(db),
+      });
+      await File(db).delete();
+      expect(await locator().isActiveOtzariaDb(db), isFalse);
+    });
+
+    test('זהות מסד נבדקת בשורש ההגדרות של ההתקנה הניידת', () async {
+      final roamingDb = await createDb(p.join(tempDir.path, 'roaming-library'));
+      await writeSettings({
+        OtzariaSettingsReader.keyLibraryPath: p.dirname(roamingDb),
+      });
+      final exeDir = p.join(tempDir.path, 'portable');
+      final launchPath = Platform.isWindows
+          ? p.join(exeDir, 'otzaria.exe')
+          : p.join(exeDir, 'Otzaria.app', 'Contents', 'MacOS', 'Otzaria');
+      final binaryDir = p.dirname(launchPath);
+      await Directory(binaryDir).create(recursive: true);
+      await File(p.join(binaryDir, 'portable.marker')).writeAsString('');
+      dataRoot = p.join(binaryDir, 'otzaria_data');
+      await Directory(dataRoot).create();
+      final portableDb = await createDb(
+        p.join(tempDir.path, 'portable-library'),
+      );
+      await writeSettings({
+        OtzariaSettingsReader.keyLibraryPath: p.dirname(portableDb),
+      });
+      expect(
+        await locator(launchPath: launchPath).isActiveOtzariaDb(roamingDb),
+        isFalse,
+      );
+      expect(
+        await locator(launchPath: launchPath).isActiveOtzariaDb(portableDb),
+        isTrue,
+      );
+    });
+
     test('יעד התקנה: הגדרת אוצריא קודמת לנתיב שמור שאינו מפורש', () async {
       await stateStore.saveCustomDbPath(
         p.join(tempDir.path, 'old', 'seforim.db'),

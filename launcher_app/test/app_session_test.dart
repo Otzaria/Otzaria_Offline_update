@@ -30,6 +30,7 @@ import 'package:launcher_app/src/services/app_logger.dart';
 import 'package:launcher_app/src/services/app_paths.dart';
 import 'package:launcher_app/src/services/background_priority.dart';
 import 'package:launcher_app/src/services/byte_size.dart';
+import 'package:launcher_app/src/services/library_handoff_store.dart';
 import 'package:launcher_app/src/services/notices_seen_store.dart';
 import 'package:launcher_app/src/services/plugin_groups_store.dart';
 import 'package:launcher_app/src/services/sleep_inhibitor.dart';
@@ -64,6 +65,8 @@ import 'package:plugins_manager/plugins_manager.dart'
         PluginsOnlineStatus,
         StoreAppRelease,
         StorePlugin;
+import 'package:seforim_library_updater/seforim_library_updater.dart'
+    show LibraryUpdatePlan;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import 'storage_real_engine_support.dart';
@@ -118,6 +121,7 @@ void main() {
 
   AppSession session({
     bool readOnly = false,
+    RunningOtzariaLocator runningLocator = const _NeverRunningLocator(),
     SleepInhibitor? sleep,
     BackgroundPriority? background,
     NoticesSeenStore? notices,
@@ -138,7 +142,7 @@ void main() {
       settings: settings,
       prompts: prompts,
       readOnly: readOnly,
-      runningLocator: const _NeverRunningLocator(),
+      runningLocator: runningLocator,
       noticesStore: notices ??
           MemoryNoticesStore(seen: {NoticesSeenStore.errorReportsIntro}),
       sleepInhibitor: sleep,
@@ -1153,6 +1157,81 @@ void main() {
 
       s.otzaria.status = OtzariaModuleStatus.upToDate;
       expect(s.longTaskRunning, isFalse);
+    });
+
+    // אוצריא מעדכנת בעצמה: לא מציעים החלה, התקנה, הורדה או מסירת תוספים
+    // בזמן הזה — אבל סגירת הכלי אינה קוטעת דבר, ולכן אינה שואלת.
+    test('עדכון הספרייה בידי אוצריא חוסם פעולות מתחרות, לא את הסגירה',
+        () async {
+      final gate = Completer<void>();
+      final s = session(
+        otzariaManager: _HandoffOtzaria(tempDir.path, gate.future),
+        libraryManager: _UpdatableLibrary(tempDir.path),
+      );
+      await s.library.checkForUpdate();
+      expect(s.library.status, LibraryModuleStatus.updateAvailable);
+      expect(s.libraryApplyBlocked, isFalse);
+
+      final run = s.library.updateViaOtzaria();
+      await pumpEventQueue();
+
+      expect(s.library.isOtzariaUpdating, isTrue);
+      expect(s.libraryApplyBlocked, isTrue);
+      expect(s.appInstallBlocked, isTrue);
+      expect(s.downloadBlocked, isTrue);
+      expect(s.pluginActionsBlockedElsewhere, isTrue);
+      expect(s.longTaskRunning, isFalse);
+
+      s.tasks.startUpdateHere(const [GuidanceItem.library]);
+      s.tasks.libraryByOtzaria(true);
+      expect(await s.confirmClose(), isTrue);
+      expect(prompts.calls, isEmpty);
+
+      gate.complete();
+      await run;
+      expect(s.library.isOtzariaUpdating, isFalse);
+      expect(s.libraryApplyBlocked, isFalse);
+      expect(s.downloadBlocked, isTrue, reason: 'המשימה עוד פתוחה');
+    });
+
+    for (final autoCheck in [false, true]) {
+      test('מסירה ממתינה נשמרת בעלייה גם כשבדיקה אוטומטית היא $autoCheck',
+          () async {
+        await settings.update(AppSettings(autoCheckUpdates: autoCheck));
+        final gate = Completer<void>();
+        final library = _UpdatableLibrary(tempDir.path);
+        final s = session(
+          runningLocator: const _AlwaysRunningLocator(),
+          otzariaManager: _HandoffOtzaria(tempDir.path, gate.future),
+          libraryManager: library,
+        );
+        final store = LibraryHandoffStore(s.stateFilesDir);
+        await store.save(PendingLibraryHandoff(
+          handoff: LibraryMirrorHandoff(
+            requestId: 'pending-before-confirmation',
+            handedOffAt: DateTime.now().toUtc(),
+            dataRoot: tempDir.path,
+          ),
+          dbPath: p.join(tempDir.path, 'seforim.db'),
+        ));
+        s.start();
+        await waitFor(() => s.library.isOtzariaUpdating);
+        expect(s.library.isOtzariaUpdating, isTrue);
+        expect(s.libraryApplyBlocked, isTrue);
+        expect(s.downloadBlocked, isTrue);
+        expect(library.checks, 0);
+        expect(await store.load(), isNotNull);
+        gate.complete();
+        await waitFor(() => !s.library.isOtzariaUpdating);
+      });
+    }
+
+    test('עדכון כאן רגיל רץ — השומר שואל, כמו תמיד', () async {
+      final s = session();
+      s.tasks.startUpdateHere(const [GuidanceItem.library]);
+
+      expect(await s.confirmClose(), isTrue);
+      expect(prompts.calls, ['confirmClose']);
     });
 
     // סגירה באמצע הייתה עוצרת את המסירות בלי אזהרה.
@@ -3799,6 +3878,14 @@ class _SteppedLauncher implements LauncherSelfUpdater {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _AlwaysRunningLocator extends RunningOtzariaLocator {
+  const _AlwaysRunningLocator();
+
+  @override
+  Future<RunningOtzariaProbe> probe() async =>
+      (isRunning: true, launchPath: null);
+}
+
 class _NeverRunningLocator extends RunningOtzariaLocator {
   const _NeverRunningLocator();
 
@@ -4027,6 +4114,73 @@ class _QuietOtzaria extends OtzariaManager {
 
   @override
   Future<int?> mirroredReadableDbSchema() async => 1;
+}
+
+/// אוצריא שמקבלת את המסירה ומדווחת רק כשהבדיקה משחררת אותה.
+class _HandoffOtzaria extends OtzariaManager {
+  _HandoffOtzaria(String dir, this.finish)
+      : super(
+          dataDir: dir,
+          stateDir: p.join(dir, AppPaths.logsDirName),
+          platform: OtzariaTargetPlatform.windows,
+          runningLocator: const _NeverRunningLocator(),
+          launcher: const _FailingLauncher(),
+        );
+
+  final Future<void> finish;
+
+  @override
+  Future<bool> canUpdateLibraryFromMirror() async => true;
+
+  @override
+  Future<LibraryMirrorHandoff> requestLibraryUpdateFromMirror({
+    String? requestId,
+    Future<void> Function(LibraryMirrorHandoff handoff)? beforeLaunch,
+  }) async {
+    final handoff = LibraryMirrorHandoff(
+      requestId: 'r',
+      handedOffAt: DateTime.now().toUtc(),
+      dataRoot: mirrorDir,
+    );
+    await beforeLaunch?.call(handoff);
+    return handoff;
+  }
+
+  @override
+  Future<LibraryMirrorUpdateResult> watchLibraryUpdateFromMirror(
+    LibraryMirrorHandoff handoff, {
+    void Function(LibraryMirrorUpdateReport report)? onReport,
+    bool Function()? isCancelled,
+    bool whileRunning = false,
+  }) async {
+    await finish;
+    return const LibraryMirrorUpdateResult(LibraryMirrorWatchEnd.silent);
+  }
+}
+
+/// מסד שיש לו עדכון, בלי מראה ובלי כתיבה.
+class _UpdatableLibrary extends LibraryManager {
+  _UpdatableLibrary(String dir) : super(dataDir: dir, environment: const {});
+
+  int checks = 0;
+
+  @override
+  Future<bool> isActiveOtzariaDb(String dbPath, {String? dataRoot}) async =>
+      true;
+
+  @override
+  Future<LibraryUpdateCheckResult> checkForUpdate() async {
+    checks++;
+    return LibraryUpdateCheckResult(
+      dbPath: p.join(dataDir, 'library', 'seforim.db'),
+      latestVersion: 2,
+      plan: LibraryUpdatePlan.delta(
+        localVersion: 1,
+        targetVersion: 2,
+        steps: const [],
+      ),
+    );
+  }
 }
 
 class _ScriptedLibrary extends LibraryManager {

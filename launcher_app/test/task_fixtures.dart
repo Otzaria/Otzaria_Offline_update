@@ -237,6 +237,42 @@ final Map<String, UpdateHereTask> updateScenarios = {
       GuidanceItem.app: StageOutcome.stillOpen,
     },
   ),
+  'libByOtzaria': const UpdateHereTask(
+    phase: UpdateHereTaskPhase.running,
+    stages: [GuidanceItem.library, GuidanceItem.app],
+    libraryVersion: 27,
+    libraryByOtzaria: true,
+  ),
+  'libByOtzariaReleasedMore': const UpdateHereTask(
+    phase: UpdateHereTaskPhase.running,
+    stages: [GuidanceItem.library, GuidanceItem.plugins],
+    libraryVersion: 27,
+    libraryByOtzaria: true,
+    libraryDriveReleased: true,
+  ),
+  'libByOtzariaReleasedLast': const UpdateHereTask(
+    phase: UpdateHereTaskPhase.running,
+    stages: [GuidanceItem.library],
+    libraryVersion: 27,
+    libraryByOtzaria: true,
+    libraryDriveReleased: true,
+  ),
+  'libUnconfirmedReleased': const UpdateHereTask(
+    phase: UpdateHereTaskPhase.cancelledByUser,
+    stages: [GuidanceItem.library, GuidanceItem.app],
+    outcomes: {GuidanceItem.library: StageOutcome.stoppedWaiting},
+    libraryDriveReleased: true,
+  ),
+  'libDeclined': const UpdateHereTask(
+    phase: UpdateHereTaskPhase.cancelledByUser,
+    stages: [GuidanceItem.library, GuidanceItem.app],
+    outcomes: {GuidanceItem.library: StageOutcome.declined},
+  ),
+  'libUnconfirmed': const UpdateHereTask(
+    phase: UpdateHereTaskPhase.cancelledByUser,
+    stages: [GuidanceItem.library, GuidanceItem.app],
+    outcomes: {GuidanceItem.library: StageOutcome.stoppedWaiting},
+  ),
   'wizardClosed': const UpdateHereTask(
     phase: UpdateHereTaskPhase.cancelledByUser,
     stages: [GuidanceItem.library, GuidanceItem.app],

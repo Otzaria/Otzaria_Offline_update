@@ -343,6 +343,7 @@ HomeViewModel homeViewModelOf(AppSession s) {
       HomeTask.installingApp,
     _
         when library.isApplying ||
+            library.isOtzariaUpdating ||
             library.status == LibraryModuleStatus.updating =>
       HomeTask.updatingLibrary,
     _ when plugins.isUpdatingAll => HomeTask.updatingPlugins,

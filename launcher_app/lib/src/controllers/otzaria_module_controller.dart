@@ -10,6 +10,7 @@ import '../services/elevation.dart';
 import '../services/failure_text.dart';
 import '../services/storage_failure.dart';
 import 'dispose_guard.dart';
+import 'otzaria_library_handoff.dart';
 import 'progress_notifier.dart';
 
 enum OtzariaModuleStatus {
@@ -28,7 +29,8 @@ enum OtzariaModuleStatus {
 enum OtzariaDownloadStatus { idle, downloading, done, error }
 
 class OtzariaModuleController extends ChangeNotifier
-    with DisposeGuard, ProgressNotifier {
+    with DisposeGuard, ProgressNotifier
+    implements OtzariaLibraryHandoffPort {
   OtzariaModuleController({
     required String dataDir,
     String? stateDir,
@@ -39,6 +41,7 @@ class OtzariaModuleController extends ChangeNotifier
     OtzariaLauncher launcher = const OtzariaLauncher(),
     OtzariaProcessCloser? processCloser,
     OtzariaTargetPlatform? platform,
+    Future<bool> Function(String mirrorRoot)? isMirrorIndexReady,
     OtzariaManager? manager,
   })  : _pendingLaunchUri = pendingLaunchUri,
         _onLaunchUriDelivered = onLaunchUriDelivered,
@@ -54,6 +57,7 @@ class OtzariaModuleController extends ChangeNotifier
               runningLocator: runningLocator,
               launcher: launcher,
               onStateNotSaved: logStateNotSaved,
+              isMirrorIndexReady: isMirrorIndexReady,
             );
 
   @visibleForTesting
@@ -496,6 +500,71 @@ class OtzariaModuleController extends ChangeNotifier
       return false;
     }
   }
+
+  /// אוצריא המותקנת מעדכנת את הספרייה מהכונן בעצמה — ראו
+  /// [OtzariaManager.canUpdateLibraryFromMirror]. כשל בבדיקה הוא "לא".
+  @override
+  Future<bool> canUpdateLibraryFromMirror() async {
+    try {
+      return await _manager.canUpdateLibraryFromMirror();
+    } catch (e, st) {
+      AppLogger.instance
+          .error('בדיקת היכולת "עדכון ספרייה מהכונן" נכשלה', e, st);
+      return false;
+    }
+  }
+
+  /// אוצריא נפתחת, או מקבלת את הקישור אם כבר פתוחה.
+  @override
+  Future<LibraryMirrorHandoff> requestLibraryUpdateFromMirror({
+    Future<void> Function(LibraryMirrorHandoff handoff)? beforeLaunch,
+  }) async {
+    final handoff = await _manager.requestLibraryUpdateFromMirror(
+      beforeLaunch: beforeLaunch,
+    );
+    AppLogger.instance.info(
+      'עדכון הספרייה נמסר לאוצריא (בקשה ${handoff.requestId})',
+    );
+    if (!isRunning && !isDisposed) {
+      isRunning = true;
+      notifyListeners();
+    }
+    return handoff;
+  }
+
+  @override
+  Future<LibraryMirrorUpdateResult> watchLibraryUpdateFromMirror(
+    LibraryMirrorHandoff handoff, {
+    void Function(LibraryMirrorUpdateReport report)? onReport,
+    bool Function()? isCancelled,
+    bool whileRunning = false,
+  }) async {
+    final result = await _manager.watchLibraryUpdateFromMirror(
+      handoff,
+      onReport: (report) {
+        AppLogger.instance.info(
+          'אוצריא דיווחה על עדכון הספרייה: ${report.outcomeName}'
+          '${report.isFinal ? ' (סופי)' : ''}'
+          '${report.message == null ? '' : ' — ${report.message}'}',
+        );
+        onReport?.call(report);
+      },
+      isCancelled: isCancelled,
+      whileRunning: whileRunning,
+    );
+    AppLogger.instance.info('ההמתנה לעדכון הספרייה באוצריא הסתיימה: '
+        '${result.end.name} ${result.report?.outcomeName ?? ''}');
+    return result;
+  }
+
+  @override
+  Future<LibraryMirrorUpdateReport?> lastLibraryUpdateReport(
+    LibraryMirrorHandoff handoff,
+  ) =>
+      _manager.lastLibraryUpdateReport(handoff);
+
+  @override
+  Future<bool> isOtzariaRunningNow() => refreshRunningState(force: true);
 
   bool _refuseWhileLibraryApplies() {
     if (!libraryApplyActive) return false;
