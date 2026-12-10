@@ -2357,6 +2357,71 @@ class _Plugins extends PluginsStrings {
   String get actionsBlockedDelivering =>
       'תוספים נשלחים עכשיו לאוצריא. אפשר יהיה להמשיך כשהשליחה תסתיים.';
   @override
+  String selectPluginTooltip(String name) => 'סימון $name';
+  @override
+  String selectedCount(int count) =>
+      plural(count, one: 'תוסף אחד מסומן', many: '$count תוספים מסומנים');
+  @override
+  String get installSelectedButton => 'התקנת כל המסומנים';
+  @override
+  String selectedInstallableBody(int installable, int skipped) => skipped == 0
+      ? 'להתקנה: $installable · יישלחו לאוצריא, ושם מאשרים כל אחד'
+      : 'להתקנה: $installable · לא יישלחו מכאן (כבר מותקנים, או שאי אפשר להתקין '
+          'אותם מכאן): $skipped';
+  @override
+  String get selectedNothingToInstallBody =>
+      'אין בין המסומנים תוסף שאפשר להתקין או לעדכן מכאן.';
+  @override
+  String filterSelected(int count) => 'מסומנים ($count)';
+  @override
+  String get clearSelectionButton => 'ניקוי הסימון';
+  @override
+  String get selectAllShownButton => 'סימון כל המוצגים';
+  @override
+  String get saveGroupButton => 'שמירה כקבוצה';
+  @override
+  String get saveGroupTitle => 'שמירת הסימון כקבוצה';
+  @override
+  String get saveGroupIntro =>
+      'הקבוצה נשמרת בהגדרות ותופיע כאן גם בפעם הבאה, כדי לסמן את אותם תוספים '
+      'בלחיצה אחת. שם של קבוצה קיימת יחליף אותה.';
+  @override
+  String get groupNameLabel => 'שם הקבוצה';
+  @override
+  String get groupNameRequired => 'כתוב שם לקבוצה';
+  @override
+  String get saveGroupConfirm => 'שמירה';
+  @override
+  String groupSavedSnack(String name) => 'הקבוצה "$name" נשמרה';
+  @override
+  String get groupsLabel => 'קבוצות שמורות';
+  @override
+  String groupChipLabel(String name, int count) => '$name ($count)';
+  @override
+  String deleteGroupTooltip(String name) => 'מחיקת הקבוצה "$name"';
+  @override
+  String deleteGroupPrompt(String name) =>
+      'למחוק את הקבוצה "$name"? התוספים עצמם לא יושפעו.';
+  @override
+  String get deleteGroupConfirm => 'מחיקה';
+  @override
+  String installSelectedSentSnack(int count) => plural(count,
+      one: 'התוסף נשלח לאוצריא — אשר שם',
+      many: '$count תוספים נשלחו לאוצריא — אשר שם');
+  @override
+  String installSelectedPartlySentSnack(int sent, String names) => plural(sent,
+      one: 'תוסף אחד נשלח לאוצריא — אשר שם. לא נשלחו: $names',
+      many: '$sent תוספים נשלחו לאוצריא — אשר שם. לא נשלחו: $names');
+  @override
+  String installSelectedStoppedSnack(int sent) => plural(sent,
+      one: 'ההתקנה נעצרה. תוסף אחד נשלח לאוצריא — אשר שם',
+      many: 'ההתקנה נעצרה. $sent תוספים נשלחו לאוצריא — אשר שם');
+  @override
+  String get installSelectedStoppedNoneSnack =>
+      'ההתקנה נעצרה. לא נשלח דבר לאוצריא.';
+  @override
+  String get installSelectedStoppedPrefix => 'ההתקנה נעצרה.';
+  @override
   String get howItWorksButton => 'איך זה עובד?';
   @override
   String get updatesSentTitle => 'העדכונים נשלחו לאוצריא — אשר שם';

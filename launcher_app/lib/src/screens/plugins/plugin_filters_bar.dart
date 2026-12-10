@@ -134,6 +134,12 @@ class _PluginFiltersBarState extends State<PluginFiltersBar> {
         value: PluginInstallFilter.notInstalled,
         label: t.filterNotInstalled,
       ),
+      if (_c.selectedCount > 0 ||
+          _c.installFilter == PluginInstallFilter.selected)
+        SegmentOption(
+          value: PluginInstallFilter.selected,
+          label: t.filterSelected(_c.selectedCount),
+        ),
     ];
     final filter = AppSegmentedControl<PluginInstallFilter>(
       options: options,
