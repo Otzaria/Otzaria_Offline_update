@@ -244,6 +244,20 @@ void main() {
   group('זיהוי אוצריא ברישומי ההסרה', () {
     const key = WindowsInstallRegistry.otzariaUninstallKeyName;
 
+    test('שם מסייע ההורדה אינו מזהה התקנת אוצריא', () {
+      for (final name in const [
+        'Otzaria Download Assistant',
+        'Otzaria-Download-Assistant-windows',
+        'OTZARIA_DOWNLOAD_ASSISTANT 1.0',
+      ]) {
+        expect(
+          WindowsInstallRegistry.identifiesOtzaria('{ASSISTANT}_is1', name),
+          isFalse,
+          reason: name,
+        );
+      }
+    });
+
     test('מפתח ה-AppId של אוצריא מזהה גם בלי DisplayName מוכר', () {
       expect(WindowsInstallRegistry.identifiesOtzaria(key, 'Setup'), isTrue);
       expect(
