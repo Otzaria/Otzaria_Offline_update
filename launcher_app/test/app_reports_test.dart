@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:error_reports_manager/error_reports_manager.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -529,6 +530,96 @@ void main() {
       expect(find.byType(AppReportDialog), findsNothing);
       expect(drafts.draft, isNull);
     });
+
+    testWidgets('#365: בחירת סוג בלחיצה מחזירה מיקוד לשדה הכותרת',
+        (tester) async {
+      final service = _MemoryService();
+      await _open(
+          tester, (_) => AppReportDialog(reports: _controller(service)));
+      final title = find.descendant(
+          of: find.byKey(const ValueKey('app-report-title')),
+          matching: find.byType(EditableText));
+      FocusNode titleFocus() => tester.widget<EditableText>(title).focusNode;
+
+      await tester.tap(find.byKey(const ValueKey('app-report-description')));
+      await tester.pump();
+      expect(titleFocus().hasFocus, isFalse);
+
+      await tester.tap(find.text(t.typeSuggestion));
+      await tester.pumpAndSettle();
+      expect(titleFocus().hasFocus, isTrue);
+      await _drainSnack(tester);
+    });
+
+    for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+      testWidgets('#365: לחיצה חוזרת בסוג משאירה מיקוד ובחירה — $kind',
+          (tester) async {
+        await _open(tester,
+            (_) => AppReportDialog(reports: _controller(_MemoryService())));
+        final title = tester.widget<EditableText>(find.descendant(
+          of: find.byKey(const ValueKey('app-report-title')),
+          matching: find.byType(EditableText),
+        ));
+        await tester.tap(find.text(t.typeSuggestion), kind: kind);
+        await tester.pumpAndSettle();
+        expect(title.focusNode.hasFocus, isTrue);
+        title.controller.value = const TextEditingValue(
+          text: 'כותרת הדיווח',
+          selection: TextSelection(baseOffset: 1, extentOffset: 4),
+        );
+        await tester.pump();
+
+        await tester.tap(find.text(t.typeSuggestion), kind: kind);
+        await tester.pumpAndSettle();
+        expect(title.focusNode.hasFocus, isTrue);
+        expect(title.controller.selection,
+            const TextSelection(baseOffset: 1, extentOffset: 4));
+        expect(
+          tester
+              .widget<SegmentedButton<AppReportType>>(
+                  find.byType(SegmentedButton<AppReportType>))
+              .selected,
+          {AppReportType.suggestion},
+        );
+      },
+          variant: const TargetPlatformVariant(
+              {TargetPlatform.windows, TargetPlatform.macOS}));
+    }
+
+    testWidgets('#365: בחירה במקלדת אחרי לחיצה אינה מחזירה מיקוד לכותרת',
+        (tester) async {
+      await _open(tester,
+          (_) => AppReportDialog(reports: _controller(_MemoryService())));
+      await tester.tap(find.text(t.typeBug), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      final title = tester.widget<EditableText>(find.descendant(
+        of: find.byKey(const ValueKey('app-report-title')),
+        matching: find.byType(EditableText),
+      ));
+      expect(title.focusNode.hasFocus, isTrue);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      final segmentFocus =
+          Focus.of(tester.element(find.text(t.typeSuggestion)));
+      expect(segmentFocus.hasFocus, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(segmentFocus.hasFocus, isTrue);
+      expect(title.focusNode.hasFocus, isFalse);
+      expect(
+        tester
+            .widget<SegmentedButton<AppReportType>>(
+                find.byType(SegmentedButton<AppReportType>))
+            .selected,
+        {AppReportType.suggestion},
+      );
+    },
+        variant: const TargetPlatformVariant(
+            {TargetPlatform.windows, TargetPlatform.macOS}));
 
     testWidgets('ללא סוג דיווח אין שליחה גם כשכל השדות מלאים', (tester) async {
       final service = _MemoryService();
