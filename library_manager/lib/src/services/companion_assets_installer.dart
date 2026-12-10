@@ -12,6 +12,7 @@ import 'package:seforim_library_updater/seforim_library_updater.dart'
         withFileOperationLock;
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import 'bavli_pdf_policy.dart';
 import 'biographies_bundle.dart';
 import 'companion_assets.dart';
 import 'companion_file_operations.dart';
@@ -225,6 +226,7 @@ class CompanionAssetsInstaller {
       return CompanionInstallReport(outcomes, errors, deliveredNow);
     }
     final talmudBefore = _talmudStatsMemo(libraryDir);
+    final skipTalmud = await bavliPdfNotNeeded(dbPath);
     Future<void> run(
       CompanionAsset asset,
       String name,
@@ -234,6 +236,13 @@ class CompanionAssetsInstaller {
       // A full drive stops the writes that have not started; the rest of the
       // report stays.
       if (storageFailed || recoveryFailed.contains(asset)) return;
+      if (asset == CompanionAsset.talmud && skipTalmud) {
+        outcomes.putIfAbsent(
+          asset,
+          () => CompanionInstallOutcome.alreadyUpToDate,
+        );
+        return;
+      }
       final entry = manifest.entries[asset];
       if (entry == null) {
         outcomes.putIfAbsent(asset, () => CompanionInstallOutcome.missing);
@@ -378,9 +387,11 @@ class CompanionAssetsInstaller {
     }
     final unavailable = <CompanionAsset>{};
     final talmudStats = _talmudStatsMemo(libraryDir);
+    final skipTalmud = await bavliPdfNotNeeded(dbPath);
 
     for (final e in manifest.entries.entries) {
       if (pending.contains(e.key)) continue;
+      if (e.key == CompanionAsset.talmud && skipTalmud) continue;
       final directory = directoryFor(e.key);
       if (directory == null ||
           (_profileAssets.contains(e.key) &&

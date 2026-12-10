@@ -469,6 +469,78 @@ void main() {
       ).writeAsBytesSync(compressWithZstd(bindings!, Uint8List.fromList(tar)));
     }
 
+    group('סכמה 8 — בלי ארכיון ה-PDF', () {
+      void setSchema(String version) {
+        File(dbPath).deleteSync();
+        final db = sqlite3.sqlite3.open(dbPath);
+        db.execute(
+          'CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT)',
+        );
+        db.execute(
+          "INSERT INTO schema_meta(key, value) VALUES('db_schema_version', ?)",
+          [version],
+        );
+        db.close();
+      }
+
+      Future<void> mirrorTalmud() async {
+        writeTalmudArchive(p.join(mirrorDir, 'talmud_bavli_latest.tar.zst'), [
+          'ברכות.pdf',
+        ]);
+        await writeManifest({
+          'talmud': {
+            'fileName': 'talmud_bavli_latest.tar.zst',
+            'size': mirrorSize('talmud_bavli_latest.tar.zst'),
+            'sha256': mirrorSha256('talmud_bavli_latest.tar.zst'),
+          },
+        });
+      }
+
+      test('סכמה 8: לא ממתין ולא מותקן', () async {
+        if (bindings == null) {
+          markTestSkipped('אין ספריית zstd לטעינה בסביבה הזו');
+          return;
+        }
+        setSchema('8');
+        await mirrorTalmud();
+        expect(await pending(), isNot(contains(CompanionAsset.talmud)));
+        final report = await installer.install(
+          mirrorDir: mirrorDir,
+          dbPath: dbPath,
+        );
+        expect(
+          report.outcomes[CompanionAsset.talmud],
+          CompanionInstallOutcome.alreadyUpToDate,
+        );
+        expect(
+          Directory(p.join(libraryDir, 'תלמוד בבלי')).existsSync(),
+          isFalse,
+        );
+      });
+
+      test('סכמה 7: ההתנהגות הקודמת נשמרת', () async {
+        if (bindings == null) {
+          markTestSkipped('אין ספריית zstd לטעינה בסביבה הזו');
+          return;
+        }
+        setSchema('7');
+        await mirrorTalmud();
+        expect(await pending(), contains(CompanionAsset.talmud));
+        final report = await installer.install(
+          mirrorDir: mirrorDir,
+          dbPath: dbPath,
+        );
+        expect(
+          report.outcomes[CompanionAsset.talmud],
+          CompanionInstallOutcome.installed,
+        );
+        expect(
+          File(p.join(libraryDir, 'תלמוד בבלי', 'ברכות.pdf')).existsSync(),
+          isTrue,
+        );
+      });
+    });
+
     test('תת-שלבי התלמוד נרשמים בלוג עם משך', () async {
       if (bindings == null) {
         markTestSkipped('אין ספריית zstd לטעינה בסביבה הזו');
