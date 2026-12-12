@@ -20,6 +20,7 @@ import '../controllers/android_module_controller.dart';
 import '../controllers/app_reports_controller.dart';
 import '../controllers/auto_install_flow.dart';
 import '../controllers/custom_apps_controller.dart';
+import '../controllers/defender_module_controller.dart';
 import '../controllers/download_plan.dart';
 import '../controllers/error_reports_controller.dart';
 import '../controllers/faq_controller.dart';
@@ -88,6 +89,7 @@ class AppSession extends ChangeNotifier {
     @visibleForTesting LibraryManager? libraryManager,
     @visibleForTesting PluginsManager? pluginsManager,
     @visibleForTesting LauncherSelfUpdater? launcherUpdater,
+    @visibleForTesting DefenderModuleController? defender,
     @visibleForTesting AfterLauncherUpdateStore? afterLauncherUpdate,
     @visibleForTesting this.closeDeliveryPatience = const Duration(seconds: 10),
     @visibleForTesting WriteBehindPool? driveWrites,
@@ -178,6 +180,9 @@ class AppSession extends ChangeNotifier {
     _launcherUpdate =
         LauncherUpdateController(dataDir: dataDir, updater: launcherUpdater)
           ..addListener(_onChange);
+    _defender = (defender ??
+        DefenderModuleController(mirrorRootDir: p.join(dataDir, 'mirror')))
+      ..addListener(_onChange);
     _faq = FaqController(
       dataDir: this.prefsDir,
       readOnlyDriveDir: readOnly ? dataDir : null,
@@ -249,6 +254,7 @@ class AppSession extends ChangeNotifier {
   late final StreamSubscription<Object?> _installRejected;
   late final CustomAppsController _customApps;
   late final LauncherUpdateController _launcherUpdate;
+  late final DefenderModuleController _defender;
   late final FaqController _faq;
   late final ErrorReportsController _errorReports;
   late final SearchFeedbackController _searchFeedback;
@@ -265,6 +271,7 @@ class AppSession extends ChangeNotifier {
   PluginsModuleController get plugins => _plugins;
   CustomAppsController get customApps => _customApps;
   LauncherUpdateController get launcherUpdate => _launcherUpdate;
+  DefenderModuleController get defender => _defender;
   FaqController get faq => _faq;
   ErrorReportsController get errorReports => _errorReports;
   SearchFeedbackController get searchFeedback => _searchFeedback;
@@ -394,11 +401,13 @@ class AppSession extends ChangeNotifier {
 
   late final LibraryModulePort _libraryPort = LibraryModulePort(_library);
   late final PluginsModulePort _pluginsPort = PluginsModulePort(_plugins);
+  late final DefenderModulePort _defenderPort = DefenderModulePort(_defender);
 
   late final MirrorDownloadFlow _downloads = MirrorDownloadFlow(
     app: _otzariaPort,
     library: _libraryPort,
     plugins: _pluginsPort,
+    defender: _defenderPort,
     host: _SessionDownloadHost(this),
     driveWrites: _driveWrites == null ? null : _throughDriveWrites,
     dropDriveWrites: _dropDriveWrites,
@@ -500,6 +509,8 @@ class AppSession extends ChangeNotifier {
     return {
       if (app != null && plan.runsApp(s)) MirrorComponent.app: app,
       if (pluginBytes > 0) MirrorComponent.plugins: pluginBytes,
+      if (_downloads.activeComponents.contains(MirrorComponent.defender))
+        MirrorComponent.defender: _defender.downloadUpperBound(s),
     };
   }
 
@@ -529,6 +540,7 @@ class AppSession extends ChangeNotifier {
 
     unawaited(_plugins.load());
     unawaited(_customApps.load());
+    unawaited(_defender.load());
     if (s.autoCheckUpdates) {
       _startupLocal.complete(_asCheck(checkAll).catchError((_) {}));
     } else {
@@ -586,6 +598,7 @@ class AppSession extends ChangeNotifier {
     _plugins.removeListener(_onChange);
     _customApps.removeListener(_onChange);
     _launcherUpdate.removeListener(_onChange);
+    _defender.removeListener(_onChange);
     _errorReports.removeListener(_onReportsChange);
     _searchFeedback.removeListener(_onReportsChange);
     _android.dispose();
@@ -594,6 +607,7 @@ class AppSession extends ChangeNotifier {
     _plugins.dispose();
     _customApps.dispose();
     _launcherUpdate.dispose();
+    _defender.dispose();
     _errorReports.dispose();
     _searchFeedback.dispose();
     _faq.dispose();
@@ -1279,11 +1293,15 @@ class AppSession extends ChangeNotifier {
   /// שלבי "עדכון כאן" שקוראים מראה שעוד נכתבת; הם ממתינים לסוף הכתיבה.
   Set<GuidanceItem> get installsBlockedByDownload => {
         for (final component in mirrorBeingWritten)
-          switch (component) {
+          if (switch (component) {
             MirrorComponent.app => GuidanceItem.app,
             MirrorComponent.library => GuidanceItem.library,
             MirrorComponent.plugins => GuidanceItem.plugins,
-          },
+            // החבילה נכתבת רק למראה שלה; שום שלב של "עדכון כאן" אינו קורא אותה.
+            MirrorComponent.defender => null,
+          }
+              case final item?)
+            item,
         // מסירה נדחית גם בזמן העתקת החנות (`deliver`), ולכן השלב ממתין.
         if (_plugins.isSyncing ||
             _plugins.isExporting ||
@@ -1349,6 +1367,11 @@ class AppSession extends ChangeNotifier {
       _library.isOtzariaUpdating ||
       _library.status == LibraryModuleStatus.updating ||
       _otzaria.status == OtzariaModuleStatus.installing;
+
+  /// הבית מציע הורדה בשביל Defender גם כשכל השאר מעודכן — אך רק כשההורדה
+  /// עצמה יכולה לרוץ (`hasSyncSelection`).
+  bool get defenderDownloadDue =>
+      settings.settings.hasSyncSelection && _defender.isDue(settings.settings);
 
   bool get exitPending => _elevationPending || _launcherUpdate.isInstalling;
 
@@ -1541,6 +1564,7 @@ class AppSession extends ChangeNotifier {
           _library.semanticMirrorDir,
         ],
         MirrorComponent.plugins: _plugins.mirrorDirs,
+        MirrorComponent.defender: _defender.mirrorDirs,
       };
 
   Future<void> cancelDownload() async {
@@ -1816,6 +1840,7 @@ class AppSession extends ChangeNotifier {
         library: _library,
         plugins: _plugins,
         mirrorDirs: downloadMirrorDirs,
+        defender: _defender,
       );
 
   void _rebuild() {
@@ -1929,6 +1954,9 @@ class _SessionDownloadHost implements MirrorDownloadHost {
         // סנכרון עצמאי בוחר גרסאות לפי המתקין שהיה מתחלף תחתיו.
         MirrorComponent.app => _session._plugins.isSyncing,
         MirrorComponent.library => false,
+        // ההחלה כאן ומחיקת החבילה קוראות וכותבות את אותה תיקייה.
+        MirrorComponent.defender =>
+          _session._defender.isApplying || _session._defender.isRemoving,
       };
 
   @override
@@ -2070,12 +2098,14 @@ class _SessionDownloadHost implements MirrorDownloadHost {
               MirrorComponent.plugins: s._plugins.errorMessage ??
                   s._plugins.syncRefusal ??
                   s._plugins.shabbatNotice,
+              MirrorComponent.defender: s._defender.downloadError,
             },
             causes: {
               MirrorComponent.app: s._otzaria.downloadCause,
               MirrorComponent.library: s._library.downloadCause,
               MirrorComponent.plugins:
                   s._plugins.syncCause ?? s._plugins.storeAppCause,
+              MirrorComponent.defender: s._defender.downloadCause,
             },
             shabbat: s._plugins.shabbatNotice != null,
           ),

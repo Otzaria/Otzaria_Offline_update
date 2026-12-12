@@ -170,6 +170,7 @@ class GuidanceFacts {
     this.launcherUpdate = false,
     this.customAppsPending = false,
     this.pluginsClosedForShabbat = false,
+    this.defenderDue = false,
   });
 
   final bool readOnly;
@@ -236,6 +237,9 @@ class GuidanceFacts {
   /// בדיקת התוספים לא רצה כי האתר סגור בשבת ([pluginsProof] — לא נבדק).
   final bool pluginsClosedForShabbat;
 
+  /// חבילת Defender דלוקה בהגדרות והגיע זמנה — בדיקה מקומית, בלי רשת.
+  final bool defenderDue;
+
   bool get hasSyncSelection => syncApp || syncLibrary || syncPlugins;
 
   OnlineProof proofOf(GuidanceItem item) =>
@@ -257,6 +261,7 @@ class HomeGuidance {
     this.secondary = GuidanceSecondary.none,
     this.hereItems = const [],
     this.downloadItems = const [],
+    this.downloadsDefender = false,
     this.attentionItem,
     this.uncheckedItems = const [],
     this.checkedItems = const [],
@@ -281,6 +286,9 @@ class HomeGuidance {
 
   /// מה יורד לכונן, בסדר ההורדה.
   final List<GuidanceItem> downloadItems;
+
+  /// ההורדה תביא גם את חבילת Defender (אין לה שורה ב-[GuidanceItem]).
+  final bool downloadsDefender;
 
   /// הרכיב שהדף שלו מסביר מה לא בסדר, כש-[primary] הוא `attention`.
   final GuidanceItem? attentionItem;
@@ -419,6 +427,7 @@ HomeGuidance deriveHomeGuidance(GuidanceFacts f) {
     GuidanceSecondary secondary = GuidanceSecondary.none,
     List<GuidanceItem> here = const [],
     List<GuidanceItem> download = const [],
+    bool defender = false,
     GuidanceItem? attention,
     List<OtherUpdate> others = const [],
   }) {
@@ -431,6 +440,7 @@ HomeGuidance deriveHomeGuidance(GuidanceFacts f) {
       secondary: secondary,
       hereItems: here,
       downloadItems: download,
+      downloadsDefender: defender,
       attentionItem: attention,
       uncheckedItems: failed ? unchecked : const [],
       checkedItems: failed
@@ -483,6 +493,7 @@ HomeGuidance deriveHomeGuidance(GuidanceFacts f) {
             if (_selected(f, item)) item,
         ]
       : const <GuidanceItem>[];
+  final defenderDownload = canDownload && f.defenderDue;
 
   // idle = לא נבדק (הבדיקה האוטומטית כבויה) — לא "בודק", אחרת הגיבור נתקע.
   final localChecking = f.otzariaStatus == AppStatusFact.checking ||
@@ -510,12 +521,13 @@ HomeGuidance deriveHomeGuidance(GuidanceFacts f) {
     );
   }
 
-  if (here.isNotEmpty && download.isNotEmpty) {
+  if (here.isNotEmpty && (download.isNotEmpty || defenderDownload)) {
     return result(
       GuidancePrimary.downloadToDrive,
       secondary: GuidanceSecondary.updateHereToo,
       here: here,
       download: download,
+      defender: defenderDownload,
     );
   }
   if (here.isNotEmpty) {
@@ -526,8 +538,12 @@ HomeGuidance deriveHomeGuidance(GuidanceFacts f) {
       here: here,
     );
   }
-  if (download.isNotEmpty) {
-    return result(GuidancePrimary.downloadToDrive, download: download);
+  if (download.isNotEmpty || defenderDownload) {
+    return result(
+      GuidancePrimary.downloadToDrive,
+      download: download,
+      defender: defenderDownload,
+    );
   }
 
   if (_attentionItem(f) case final item?) {

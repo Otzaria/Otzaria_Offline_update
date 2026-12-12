@@ -187,6 +187,7 @@ const _spelledOne = {
   'libraryScreen.personalCardOthers#0',
   'libraryScreen.personalDownloadItem#0',
   'libraryScreen.personalDownloadNote#0',
+  'defender.installedApplied#1',
 };
 
 /// הזוגי העברי ("שתי דקות") — אותו כלל ב-2, בעברית בלבד.
@@ -209,6 +210,7 @@ const _spelledTwoInHebrew = {
   'libraryScreen.personalCardOthers#0',
   'libraryScreen.personalDownloadItem#0',
   'libraryScreen.personalDownloadNote#0',
+  'defender.installedApplied#1',
 };
 
 /// המונה כמספר עומד בפני עצמו — "1" בתוך "ARG1" אינו נחשב.

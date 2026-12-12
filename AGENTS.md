@@ -144,6 +144,7 @@ mirror/app/         latest-release.json (Latest per platform) + installers/<tag>
 mirror/plugins/     catalog.json, download_filter.json + files/<id>/…      ← PluginMirrorStore
 mirror/store-app/   latest-release.json + files/<tag>/<store>.exe         ← StoreAppMirror
 mirror/launcher/    latest-release.json + files/<tag>/                    ← LauncherUpdateMirror
+mirror/defender/    defender.json + files/<arch>/<version>/mpam-*.exe     ← DefenderMirror (opt-in, #305)
 otzaria-app/        legacy — installs made before the target was fixed
 ```
 
@@ -1113,6 +1114,18 @@ multi-GB SQLite apply turns into constant page faults, so `BackgroundPriority`
 uses `BELOW_NORMAL_PRIORITY_CLASS`, one lease from `AppSession`. Windows passes
 that class to a child, so every launch of a program the user keeps goes through
 `aroundChildStart` (`otzaria_downloads`), which lifts it; route new launches too.
+
+**Defender signatures: the full package only when base or engine changed.**
+`mpam-fe.exe` is ~220 MB and Microsoft republishes it 1–5 times a day, but the
+signature base (middle version number) rolls every 2–6 weeks and the engine
+about monthly (measured 2026-12-12, #305). `DefenderMirror.sync` re-fetches the
+full one only when those got *newer* (`supersedes` — a stale CDN answer must
+not replace the drive's package) and `defenderRefreshDays` elapsed; otherwise
+the ~3 MB `mpam-d.exe`, asked for with the drive full's base and engine — any
+other answer means "frozen until the next full". `DefenderVerifier` (MZ, then
+`WinVerifyTrust` with no revocation, no PowerShell) runs online before a file
+is recorded and offline before any step runs; success is a re-read registry.
+`isDue` stays false until the metadata loaded asynchronously (§5.9).
 
 ### 5.3 State that travels on the drive
 

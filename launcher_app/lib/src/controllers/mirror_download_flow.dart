@@ -43,6 +43,17 @@ abstract interface class PluginsMirrorModule {
   bool get storageFull;
 }
 
+abstract interface class DefenderMirrorModule {
+  /// מקומי בלבד: דולק בהגדרות והגיע זמן להוריד שוב.
+  bool isDue(AppSettings s);
+
+  /// טוען את מצב הכונן מהדיסק פעם אחת, לפני ש-[isDue] משמש לתוכנית.
+  Future<void> ensureLoaded();
+  Future<void> download(AppSettings s, {required bool Function() isCancelled});
+  bool get downloadFailed;
+  bool get storageFull;
+}
+
 abstract interface class DownloadRollback {
   /// מחזיר רק את [inProgress]; רכיבים שהסתיימו נשארים בכונן.
   Future<void> rollback(Set<MirrorComponent> inProgress);
@@ -105,6 +116,7 @@ class MirrorDownloadFlow {
     required this.app,
     required this.library,
     required this.plugins,
+    required this.defender,
     required this.host,
     this.driveWrites,
     this.dropDriveWrites,
@@ -122,6 +134,7 @@ class MirrorDownloadFlow {
   final AppMirrorModule app;
   final LibraryMirrorModule library;
   final PluginsMirrorModule plugins;
+  final DefenderMirrorModule defender;
   final MirrorDownloadHost host;
 
   bool _isDownloading = false;
@@ -224,6 +237,10 @@ class MirrorDownloadFlow {
     final s = host.settings;
     if (!s.hasSyncSelection || host.isBlocked) return;
 
+    if (s.defenderUpdates) {
+      await defender.ensureLoaded();
+      if (!host.isActive || _abandonRequested) return;
+    }
     final rechecked = await host.refreshStaleOnlineChecks(s);
     if (!host.isActive || _abandonRequested) return;
 
@@ -262,7 +279,9 @@ class MirrorDownloadFlow {
         includeSemanticSearch = offer;
       case SemanticDownloadPreference.ask:
         // שואלים רק כשיש הורדה אמיתית; בלעדיה "כן" היה מריץ ספרייה בשביל כלום.
-        if (offer && _componentsOf(planWith(semantic: false), s).isNotEmpty) {
+        if (offer &&
+            _componentsOf(planWith(semantic: false), s)
+                .any((c) => c != MirrorComponent.defender)) {
           final answer = await host.confirmSemanticSearch();
           if (answer == null) return;
           includeSemanticSearch = answer.download;
@@ -412,14 +431,30 @@ class MirrorDownloadFlow {
         await host.writeMirrorApiIndex();
       }
 
+      // אחרון ולבד: חבילה של ~220MB לא תתחרה על הרשת עם הספרייה והתוספים.
+      if (_components.contains(MirrorComponent.defender)) {
+        await run(
+          MirrorComponent.defender,
+          [() => defender.download(s, isCancelled: cancelled)],
+          () => defender.storageFull,
+        );
+      }
+
+      List<MirrorComponent> failedNow() => [
+            ...plan.failed(
+              s,
+              appFailed: app.downloadFailed,
+              libraryFailed: library.downloadFailed,
+              pluginsFailed: plugins.lastSyncFailed,
+            ),
+            if (_components.contains(MirrorComponent.defender) &&
+                defender.downloadFailed)
+              MirrorComponent.defender,
+          ];
+
       if (cancelled()) {
         if (_keepProgress) return;
-        final failed = plan.failed(
-          s,
-          appFailed: app.downloadFailed,
-          libraryFailed: library.downloadFailed,
-          pluginsFailed: plugins.lastSyncFailed,
-        );
+        final failed = failedNow();
         final kept = [
           for (final c in _components)
             if (_finished.contains(c) && !failed.contains(c)) c,
@@ -443,16 +478,14 @@ class MirrorDownloadFlow {
       host.stateChanged();
       host.downloadEnded();
 
-      final failed = plan.failed(
-        s,
-        appFailed: app.downloadFailed,
-        libraryFailed: library.downloadFailed,
-        pluginsFailed: plugins.lastSyncFailed,
-      );
+      final failed = failedNow();
       for (final full in storageFullIn) {
         if (!failed.contains(full)) failed.add(full);
       }
-      if (failed.isEmpty && !library.downloadNeedsRetry && !host.mirrorInUse) {
+      // הניקוי לא נוגע ב-`mirror/defender`, ולכן כשל שלו לא מונע אותו.
+      if (failed.every((c) => c == MirrorComponent.defender) &&
+          !library.downloadNeedsRetry &&
+          !host.mirrorInUse) {
         _sweep = _sweepMirror();
       }
       host.downloadFinished(failed: failed, skipped: plan.skipped);
@@ -465,13 +498,12 @@ class MirrorDownloadFlow {
     }
   }
 
-  static List<MirrorComponent> _componentsOf(
-          DownloadPlan plan, AppSettings s) =>
-      [
+  List<MirrorComponent> _componentsOf(DownloadPlan plan, AppSettings s) => [
         if (plan.runsApp(s)) MirrorComponent.app,
         if (plan.runsLibrary(s)) MirrorComponent.library,
         if (plan.runsPlugins(s) || plan.runsStoreApp(s))
           MirrorComponent.plugins,
+        if (s.defenderUpdates && defender.isDue(s)) MirrorComponent.defender,
       ];
 
   Future<void> _sweepMirror() async {

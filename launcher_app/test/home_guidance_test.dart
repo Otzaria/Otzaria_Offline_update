@@ -44,6 +44,38 @@ const _library = GuidanceItem.library;
 const _plugins = GuidanceItem.plugins;
 
 void main() {
+  group('חתימות Defender', () {
+    test('כשרק היא ממתינה, הבית מציע הורדה בלי שורות רכיב', () {
+      final g = deriveHomeGuidance(
+        const GuidanceFacts(online: true, defenderDue: true),
+      );
+      expect(g.primary, GuidancePrimary.downloadToDrive);
+      expect(g.downloadsDefender, isTrue);
+      expect(g.downloadItems, isEmpty);
+    });
+
+    test('מחשב לא מחובר או כונן מוגן: לא מציעים הורדה', () {
+      expect(
+        deriveHomeGuidance(
+          const GuidanceFacts(online: false, defenderDue: true),
+        ).downloadsDefender,
+        isFalse,
+      );
+      expect(
+        deriveHomeGuidance(
+          const GuidanceFacts(online: true, readOnly: true, defenderDue: true),
+        ).primary,
+        isNot(GuidancePrimary.downloadToDrive),
+      );
+    });
+
+    test('לא ממתינה: הכול מעודכן', () {
+      final g = deriveHomeGuidance(const GuidanceFacts(online: true));
+      expect(g.primary, GuidancePrimary.upToDate);
+      expect(g.downloadsDefender, isFalse);
+    });
+  });
+
   group('ששת התרחישים של המוקאפ', () {
     final cases = [
       _case(

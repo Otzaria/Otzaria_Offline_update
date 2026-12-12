@@ -45,6 +45,7 @@ import 'app_report/app_reports_page.dart';
 import 'app_report/crash_prompt_dialog.dart';
 import 'custom_apps/custom_apps_manage_page.dart';
 import 'custom_apps/custom_apps_screen.dart';
+import 'defender/defender_page.dart';
 import 'error_reports_flow.dart';
 import 'help/help_page.dart';
 import 'home/home_page.dart';
@@ -413,7 +414,9 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
         onUploadingChanged: onUploadingChanged,
       );
 
-  Future<bool> _goTo(ShellSection section) => _navigator.select(section);
+  Future<bool> _goTo(ShellSection section) {
+    return _navigator.select(section);
+  }
 
   Future<void> _openNewPlugins() async {
     if (await _goTo(ShellSection.plugins) && mounted) {
@@ -591,6 +594,9 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
               : null,
           launcherProgress:
               LauncherDownloadPercent(controller: s.launcherUpdate),
+          defenderUpdateVersion: Platform.isWindows && s.defender.driveIsNewer
+              ? s.defender.packageForThisMachine?.newestVersion
+              : null,
         );
       },
     );
@@ -609,6 +615,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
       ShellSection.settings => context.strings.settings.title,
       ShellSection.help => context.strings.faq.title,
       ShellSection.launcher => context.strings.pages.selfCrumb,
+      ShellSection.defender => context.strings.defender.crumb,
     };
   }
 
@@ -789,6 +796,17 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           onCheck: s.checkNowBlocked ? null : () => unawaited(s.checkNow()),
           checking: s.isCheckingNow,
         ),
+      ShellSection.defender => DefenderPage(
+          controller: s.defender,
+          scanPath: AppPaths.executableRoot(
+            Platform.resolvedExecutable,
+            isMacOS: false,
+          ),
+          readOnly: widget.readOnly,
+          mirrorLocked: widget.mirrorLocked,
+          downloadPending:
+              s.mirrorBeingWritten.contains(MirrorComponent.defender),
+        ),
       ShellSection.settings when _managesApps(section) => CustomAppsManagePage(
           controller: s.customApps,
           readOnly: widget.readOnly,
@@ -832,6 +850,8 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
               : null,
           launcherUpdate: s.launcherUpdate,
           onOpenLauncherUpdate: () => unawaited(_goTo(ShellSection.launcher)),
+          onOpenDefender: () => unawaited(_goTo(ShellSection.defender)),
+          defenderPackageDownloadedAt: s.defender.newestPackageDownloadedAt,
           onEditFaq: () => unawaited(_editFaq()),
           // `select` ולא מעל ההגדרות: הדף אינו נעול, ו"חזרה" ממנו מובילה לבית.
           onOpenOtzariaAdvanced: () => unawaited(_goTo(ShellSection.otzaria)),
@@ -1000,6 +1020,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
     _session.otzaria.progress,
     _session.library.progress,
     _session.plugins.progress,
+    _session.defender.progress,
   ]);
 
   final _overallMeters = DownloadOverallMeters();
@@ -1042,12 +1063,14 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           MirrorComponent.app => appFraction(),
           MirrorComponent.library => s.library.downloadProgress,
           MirrorComponent.plugins => s.plugins.syncProgress,
+          MirrorComponent.defender => s.defender.downloadFraction,
         };
     // המהירות נמדדת על רכיב שמדווח בייטים; התוספים אינם מדווחים.
     final current = [
       MirrorComponent.library,
       MirrorComponent.app,
       MirrorComponent.plugins,
+      MirrorComponent.defender,
     ].where(running.contains).firstOrNull;
     final others = {
       for (final c in running)
@@ -1065,6 +1088,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
             s.plugins.status == PluginsModuleStatus.syncing
                 ? s.plugins.syncMessage ?? ''
                 : '',
+          MirrorComponent.defender => s.defender.downloadStage ?? '',
         },
     };
     final finished = s.finishedDownloads;
@@ -1097,6 +1121,14 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           current: MirrorComponent.plugins,
           libraryProbe: probe,
           fraction: s.plugins.syncProgress,
+          others: others,
+          finished: finished,
+          stages: stages,
+        );
+      case MirrorComponent.defender:
+        return DownloadSnapshot(
+          current: MirrorComponent.defender,
+          fraction: s.defender.downloadFraction,
           others: others,
           finished: finished,
           stages: stages,

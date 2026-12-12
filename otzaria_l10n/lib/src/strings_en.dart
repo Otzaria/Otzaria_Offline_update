@@ -65,6 +65,8 @@ class EnglishStrings extends AppStrings {
   @override
   LauncherUpdateStrings get launcherUpdate => const _LauncherUpdate();
   @override
+  DefenderStrings get defender => const _Defender();
+  @override
   UnitStrings get units => const _Units();
   @override
   LibraryDomainStrings get libraryDomain => const _LibraryDomain();
@@ -339,11 +341,15 @@ class _Task extends TaskStrings {
   @override
   String get componentPlugins => 'Plugins';
   @override
+  String get componentDefender => 'Defender signatures';
+  @override
   String get stepApp => 'the Otzaria app';
   @override
   String get stepLibrary => 'the Otzaria library';
   @override
   String get stepPlugins => 'the plugins';
+  @override
+  String get stepDefender => 'the Defender signatures';
   @override
   String minutesLeft(int minutes) => plural(
         minutes,
@@ -1930,6 +1936,52 @@ class _Settings extends SettingsScreenStrings {
   String get semanticDownloadAlways => 'Always download';
   @override
   String get semanticDownloadNever => "Don't download";
+  @override
+  String get defenderTitle => 'Microsoft Defender updates for the drive';
+  @override
+  String defenderSubtitle(String size) =>
+      'Downloads the Microsoft Defender virus definitions to the drive, to '
+      'update an offline computer. The full package takes about $size.';
+  @override
+  String get defenderReadOnly =>
+      'The drive is write-protected, so Defender updates cannot be downloaded '
+      'to it.';
+  @override
+  String get defenderPeriodTitle => 'Re-download the full package';
+  @override
+  String get defenderPeriodSubtitle =>
+      'At most how often to download the full package again. Small daily '
+      'updates, a few megabytes, are downloaded with every download '
+      'regardless of this choice. If a new signature base or engine comes '
+      'out before the period ends, the daily updates on the drive pause '
+      'until the next full download.';
+  @override
+  String get defenderCadenceNote =>
+      'Microsoft publishes small definition updates several times a day. A '
+      'significant update that requires the full package (a new definitions '
+      'base or a new scan engine) comes out roughly every two to four weeks.';
+  @override
+  String defenderFullDownloadedOn(String date) =>
+      'The full package on the drive was downloaded on $date.';
+  @override
+  String get defenderEveryDay => 'Every day';
+  @override
+  String get defenderEveryWeek => 'Every week';
+  @override
+  String get defenderEveryTwoWeeks => 'Every two weeks';
+  @override
+  String get defenderEveryMonth => 'Every month';
+  @override
+  String get defenderArm64Title => 'Also for ARM64 computers';
+  @override
+  String defenderArm64Subtitle(String size) =>
+      'Downloads an additional package, about $size, for Windows computers '
+      'with an ARM processor.';
+  @override
+  String get defenderPageTitle => 'Microsoft Defender update';
+  @override
+  String get defenderPageSubtitle =>
+      'Update the virus definitions from the drive, and scan the drive.';
   @override
   String get semanticConsentRowTitle => 'Smart search on this computer';
   @override
@@ -5893,4 +5945,316 @@ class _PluginFilter extends PluginFilterStrings {
 
   @override
   String get homePendingButton => 'Choose plugins';
+}
+
+class _Defender extends DefenderStrings {
+  const _Defender();
+
+  @override
+  String checkingLatest(String arch) =>
+      'Checking the latest Defender security intelligence ($arch)';
+  @override
+  String downloadingPackage(String arch) =>
+      'Downloading the Defender security intelligence ($arch)';
+  @override
+  String downloadingDelta(String arch) =>
+      'Downloading the daily Defender security intelligence update ($arch)';
+
+  @override
+  String get latestNotFound =>
+      'The latest Defender security intelligence package was not found on '
+      "Microsoft's site.";
+  @override
+  String get unsafeRedirect =>
+      'The Defender package address was redirected to an insecure connection, '
+      'so the download was stopped.';
+  @override
+  String untrustedHost(String host) =>
+      'The Defender package address was redirected to a site that is not '
+      "Microsoft's ($host), so the download was stopped.";
+  @override
+  String downloadStatus(int statusCode) =>
+      'Downloading the Defender security intelligence failed (error '
+      '$statusCode)';
+  @override
+  String downloadSizeMismatch(String received, String expected) =>
+      'The downloaded Defender package is not the expected size ($received '
+      'received, $expected expected) — the download was probably cut short.';
+  @override
+  String get downloadNoChecksum =>
+      'A checksum could not be computed for the downloaded Defender package.';
+  @override
+  String downloadRejected(String reason) =>
+      'The downloaded file did not pass the check, so it was not saved to '
+      'the drive. $reason';
+
+  @override
+  String get noPackageForThisComputer =>
+      'The drive has no Defender security intelligence package that matches '
+      "this computer's processor.";
+  @override
+  String copyFailed(String error) =>
+      'Copying the file from the drive to a temporary folder failed: $error';
+  @override
+  String get fileDamaged =>
+      'The file on the drive is damaged, so it was not run. Download it again '
+      'on the online computer.';
+  @override
+  String get notExecutable =>
+      'The file is not a Windows program — probably an error or block page '
+      'received instead of the update.';
+  @override
+  String get signatureCheckUnavailable =>
+      "The file's digital signature could not be checked.";
+  @override
+  String signatureStatus(String status) =>
+      "The file's digital signature is not valid (code $status).";
+  @override
+  String signatureSigner(String subject) =>
+      'The file is not signed by Microsoft (signer: $subject).';
+  @override
+  String signatureRoot(String root) =>
+      "The file's signature does not chain to the Microsoft root certificate "
+      '(root: $root).';
+  @override
+  String signatureFileName(String fileName) =>
+      'The file name in the signature is unexpected ($fileName).';
+  @override
+  String signatureVersion(String version, String expected) =>
+      "The file's version ($version) differs from the expected version "
+      '($expected).';
+  @override
+  String runFailed(String error) => 'Starting the update failed: $error';
+  @override
+  String versionNotUpdated(int exitCode) =>
+      'The update finished (exit code $exitCode), but the Defender security '
+      'intelligence version on this computer did not change.';
+  @override
+  String get laterStepCancelled =>
+      'The first update was applied, but the second was cancelled at the '
+      'administrator prompt. Run the update again to finish.';
+  @override
+  String get applyBlockedBusy =>
+      'The packages on the drive are in use (a download or a deletion). Try '
+      'again when it ends.';
+  @override
+  String get removeBlockedBusy =>
+      'The packages on the drive are in use (a download or an update of this '
+      'computer). Try again when it ends.';
+
+  @override
+  String get serviceStoppedChip => 'Defender is off';
+  @override
+  String get serviceStoppedTitle =>
+      'Microsoft Defender is off on this computer';
+  @override
+  String get serviceStoppedBody =>
+      'While the Defender service is not running, its definitions cannot be '
+      'updated. Sometimes it is off because another antivirus is installed. '
+      'You can try to turn it on; a Windows administrator prompt will appear.';
+  @override
+  String get serviceStartButton => 'Turn on Defender';
+  @override
+  String get serviceStarting => 'Turning on Defender…';
+  @override
+  String get serviceStarted => 'Defender is running now, and can be updated.';
+  @override
+  String get serviceStartDeclined =>
+      'Cancelled: the administrator prompt was declined, and nothing changed.';
+  @override
+  String serviceStartFailed(int? code) =>
+      'Windows did not turn on Defender${code == null ? '' : ' (code $code)'}. '
+      'Another antivirus or a policy on this computer may be blocking it.';
+
+  @override
+  String scanStartFailed(String error) => 'Starting the scan failed: $error';
+  @override
+  String scanFailedExit(int exitCode) =>
+      'The scan ended with an error (exit code $exitCode).';
+
+  @override
+  String get crumb => 'Microsoft Defender';
+  @override
+  String get pageTitle => 'Microsoft Defender update';
+  @override
+  String get pageDescription =>
+      'The Microsoft Defender virus definitions arrive on the drive from the '
+      'online computer, and can update this computer without internet.';
+  @override
+  String get driveSection => 'On the drive';
+  @override
+  String get thisComputerSection => 'On this computer';
+  @override
+  String driveVersion(String version) => 'Full package, version $version';
+  @override
+  String driveDetails(String date, String size) => 'Downloaded on $date, $size';
+  @override
+  String driveDeltaTitle(String version) => 'Daily update, version $version';
+  @override
+  String driveDeltaDetails(String date, String size) =>
+      'Downloaded on $date, $size';
+  @override
+  String get deltaFrozenNote =>
+      'The daily updates on the drive are paused: a new signature base or '
+      'engine was released, and they resume with the next full download on '
+      'the online computer.';
+  @override
+  String installedVersionTitle(String version) => 'Version $version installed';
+  @override
+  String installedApplied(String date, int days) => days == 1
+      ? 'Last updated yesterday'
+      : 'Last updated on $date, $days days ago';
+  @override
+  String get installedAppliedToday => 'Last updated today';
+  @override
+  String get installedUnknown => 'The installed version is unknown';
+  @override
+  String get upToDate => 'Up to date';
+  @override
+  String get emptyTitle => 'The drive has no Defender definitions package';
+  @override
+  String get emptyBody =>
+      'To add one: on the online computer, turn on "Microsoft Defender '
+      'updates for the drive" in Settings, then download updates to the '
+      'drive.';
+  @override
+  String emptyArchTitle(String arch) =>
+      "The drive has no package for this computer's processor ($arch)";
+  @override
+  String get emptyArchBody =>
+      'On the online computer, turn on "Microsoft Defender updates for the '
+      'drive" in Settings, and if the processor here is ARM64, tick the '
+      'option for ARM64 computers too. Then download updates to the drive.';
+  @override
+  String get windowsOnlyTitle => 'The update is available on Windows only';
+  @override
+  String get windowsOnlyBody =>
+      'Microsoft Defender exists only on Windows. You can leave the packages '
+      'on the drive and use them to update a Windows computer.';
+
+  @override
+  String get applySection => 'Update';
+  @override
+  String get applyBody =>
+      'A Windows permission prompt (administrator) will appear, usually one '
+      'for all the steps. Before the first step runs, all the files are '
+      'checked: their checksums and a Microsoft digital signature.';
+  @override
+  String get applyButton => 'Update Defender';
+  @override
+  String get applyRunning => 'Updating the Defender definitions…';
+  @override
+  String get planOneStep => 'The update has one step:';
+  @override
+  String get planTwoSteps => 'The update has two steps:';
+  @override
+  String get planWhyTwo =>
+      'The full package brings the scan engine and the signature base, and '
+      'the daily updates build on it, so they must come after it.';
+  @override
+  String get planFallbackNote =>
+      'If the daily update alone does not apply, the full package is '
+      'installed too, with one more Windows administrator prompt.';
+  @override
+  String get stepFullTitle => 'Scan engine and signature base';
+  @override
+  String stepFullDetail(String size) =>
+      'The full package, about $size. Takes about a minute.';
+  @override
+  String get stepDeltaTitle => 'The daily updates';
+  @override
+  String stepDeltaDetail(String version) =>
+      'A small update to version $version.';
+  @override
+  String get stepApplied => 'Done';
+  @override
+  String get stepNotApplied => 'Not completed';
+  @override
+  String get applyNotNeeded =>
+      'The definitions on this computer are already up to date.';
+  @override
+  String applyUpdated(String version) =>
+      'The Defender definitions were updated to version $version.';
+  @override
+  String applyAlreadyCurrent(String version) =>
+      'The definitions on this computer are already up to date (version '
+      '$version).';
+  @override
+  String get applyThenScan => 'It is worth scanning the drive now.';
+  @override
+  String get applyDeclined =>
+      'The update was cancelled: the permission prompt was declined, and '
+      'nothing changed.';
+  @override
+  String get applyFailedTitle => 'The update failed';
+  @override
+  String get tamperTitle => 'The file on the drive was not run';
+  @override
+  String get tamperBody =>
+      'One of the files failed the check, so no step of the update was run. It '
+      'may be damaged, or '
+      'someone may have altered it. Do not run it manually: delete it from '
+      'the drive and download it again on the online computer.';
+
+  @override
+  String get scanSection => 'Scan the drive';
+  @override
+  String get scanBody =>
+      'Defender scans the drive that holds this tool, without administrator '
+      'permission. The scan may take a long time.';
+  @override
+  String get scanTarget => 'Scanned';
+  @override
+  String get scanButton => 'Scan the drive';
+  @override
+  String get scanCancelButton => 'Cancel the scan';
+  @override
+  String get scanRunning => 'Scanning the drive…';
+  @override
+  String get scanClean => 'The scan finished: no threats were found.';
+  @override
+  String get scanThreatsTitle => 'Defender found threats or errors';
+  @override
+  String get scanThreatsBody =>
+      'Open Windows Security and deal with the findings before you use files '
+      'from the drive. The details Defender returned:';
+  @override
+  String get scanUnavailable =>
+      'Defender was not found on this computer, so it cannot scan.';
+  @override
+  String get scanFailedTitle => 'The scan failed';
+  @override
+  String get scanCancelled => 'The scan was cancelled.';
+
+  @override
+  String get removeSection => 'Manage the packages';
+  @override
+  String get removeBody =>
+      'Deletes the Defender definitions packages from the drive and touches '
+      'nothing else. You can download them again.';
+  @override
+  String get removeButton => 'Delete from the drive';
+  @override
+  String get removeReadOnly =>
+      'The drive is write-protected, so nothing can be deleted from it.';
+  @override
+  String get removeConfirmTitle =>
+      'Delete the Defender packages from the drive?';
+  @override
+  String get removeConfirmContent =>
+      'The packages will be deleted from the drive. An offline computer will '
+      'not be able to update Defender from it until you download them again.';
+  @override
+  String get removeConfirmButton => 'Delete';
+  @override
+  String get removeDone => 'The Defender packages were deleted from the drive.';
+  @override
+  String removeFailed(String error) => 'Deleting the packages failed: $error';
+
+  @override
+  String get homeButton => 'Defender update available';
+  @override
+  String homeTooltip(String version) =>
+      'The drive has a Microsoft Defender definitions update (version '
+      '$version).';
 }

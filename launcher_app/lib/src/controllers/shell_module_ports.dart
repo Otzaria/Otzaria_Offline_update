@@ -6,9 +6,11 @@ import 'package:plugins_manager/plugins_manager.dart' show StorePlugin;
 
 import '../flows/update_here_flow.dart';
 import '../services/mirror_download_undo.dart';
+import '../settings/app_settings.dart';
 import '../shell/shell_tasks.dart' show PluginDelivery, PluginDeliveryState;
 import 'auto_install_flow.dart';
 import 'cancelled_download_refresh.dart';
+import 'defender_module_controller.dart';
 import 'download_plan.dart';
 import 'launcher_update_controller.dart';
 import 'launcher_update_flow.dart';
@@ -292,6 +294,31 @@ class PluginsModulePort implements PluginsMirrorModule, UpdateHerePlugins {
   }
 }
 
+class DefenderModulePort implements DefenderMirrorModule {
+  DefenderModulePort(this._defender);
+
+  final DefenderModuleController _defender;
+
+  @override
+  bool isDue(AppSettings s) => _defender.isDue(s);
+
+  @override
+  Future<void> ensureLoaded() => _defender.ensureLoaded();
+
+  @override
+  Future<void> download(
+    AppSettings s, {
+    required bool Function() isCancelled,
+  }) =>
+      _defender.download(s, isCancelled: isCancelled);
+
+  @override
+  bool get downloadFailed => _defender.downloadFailed;
+
+  @override
+  bool get storageFull => _defender.storageFull;
+}
+
 class LauncherUpdatePort implements LauncherUpdateTarget {
   LauncherUpdatePort(this._launcher);
 
@@ -333,15 +360,18 @@ class CancelledDownloadRollback implements DownloadRollback {
     required OtzariaModuleController otzaria,
     required LibraryModuleController library,
     required PluginsModuleController plugins,
+    DefenderModuleController? defender,
   })  : _otzaria = otzaria,
         _library = library,
-        _plugins = plugins;
+        _plugins = plugins,
+        _defender = defender;
 
   static Future<CancelledDownloadRollback> capture({
     required OtzariaModuleController otzaria,
     required LibraryModuleController library,
     required PluginsModuleController plugins,
     required Map<MirrorComponent, List<String>> mirrorDirs,
+    DefenderModuleController? defender,
   }) async {
     final before = OnlineAnswersBeforeDownload.capture(
       library: library,
@@ -357,6 +387,7 @@ class CancelledDownloadRollback implements DownloadRollback {
       otzaria: otzaria,
       library: library,
       plugins: plugins,
+      defender: defender,
     );
   }
 
@@ -366,6 +397,7 @@ class CancelledDownloadRollback implements DownloadRollback {
   final OtzariaModuleController _otzaria;
   final LibraryModuleController _library;
   final PluginsModuleController _plugins;
+  final DefenderModuleController? _defender;
 
   @override
   Future<void> rollback(Set<MirrorComponent> inProgress) async {
@@ -381,6 +413,7 @@ class CancelledDownloadRollback implements DownloadRollback {
         otzaria: _otzaria,
         library: _library,
         plugins: _plugins,
+        defender: _defender,
         before: _before,
         reverted: inProgress,
       );
