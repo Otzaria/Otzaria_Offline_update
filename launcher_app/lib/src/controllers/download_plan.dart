@@ -60,7 +60,7 @@ class StaleOnlineChecks {
   bool get any => app || library || plugins;
 }
 
-enum MirrorComponent { app, library, plugins }
+enum MirrorComponent { app, library, plugins, defender }
 
 /// התשובה לשאלת החיפוש החכם; [remember] — "אל תציג שוב" סומן.
 typedef SemanticSearchAnswer = ({bool download, bool remember});

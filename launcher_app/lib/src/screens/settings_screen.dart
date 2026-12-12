@@ -7,7 +7,10 @@ import 'package:otzaria_l10n/otzaria_l10n.dart';
 
 import '../controllers/app_reports_controller.dart';
 import '../controllers/custom_apps_controller.dart';
+import '../controllers/defender_module_controller.dart';
 import '../controllers/launcher_update_controller.dart';
+import '../services/byte_size.dart';
+import '../services/timestamps.dart';
 import '../settings/app_settings.dart';
 import '../settings/safer_mode.dart';
 import '../settings/settings_controller.dart';
@@ -42,6 +45,8 @@ class SettingsScreen extends StatelessWidget {
     this.onOpenReports,
     this.launcherUpdate,
     this.onOpenLauncherUpdate,
+    this.onOpenDefender,
+    this.defenderPackageDownloadedAt,
     this.onEditFaq,
     this.onOpenOtzariaAdvanced,
     this.semanticConsentGranted,
@@ -89,6 +94,12 @@ class SettingsScreen extends StatelessWidget {
 
   /// דף "עדכון הכלי הזה".
   final VoidCallback? onOpenLauncherUpdate;
+
+  /// דף "עדכון Defender". `null` מסתיר את השורה (בדיקות).
+  final VoidCallback? onOpenDefender;
+
+  /// מתי ירדה החבילה המלאה שבכונן; `null` — אין חבילה.
+  final DateTime? defenderPackageDownloadedAt;
 
   /// דף העזרה במצב עריכה.
   final VoidCallback? onEditFaq;
@@ -237,6 +248,7 @@ class SettingsScreen extends StatelessWidget {
         ),
         _syncTargetsRow(context),
         if (pluginFilter case final filter?) _pluginFilterRow(context, filter),
+        ..._defenderRows(context),
         AppSwitchRow(
           key: ShellKeys.settingsShowAndroid,
           leading: const IconTile(
@@ -426,6 +438,116 @@ class SettingsScreen extends StatelessWidget {
       subtitle: subtitle,
       onTap: readOnly ? null : onOpenPluginFilter,
     );
+  }
+
+  /// כמו שאר ההורדות: בכונן מוגן או נעול אין לאן להוריד, והפקדים מושבתים.
+  List<Widget> _defenderRows(BuildContext context) {
+    final t = context.strings.settings;
+    final locked = readOnly || mirrorLocked;
+    final subtitle = t.defenderSubtitle(
+        formatBytes(DefenderModuleController.assumedPackageBytes));
+    return [
+      AppSwitchRow(
+        key: ShellKeys.settingsDefender,
+        leading: const IconTile(
+          icon: FluentIcons.shield_checkmark_24_regular,
+          size: _tile,
+          tone: _quiet,
+        ),
+        title: t.defenderTitle,
+        subtitle: locked ? '$subtitle ${t.defenderReadOnly}' : subtitle,
+        value: _s.defenderUpdates,
+        onChanged: locked
+            ? null
+            : (v) => unawaited(_set(_s.copyWith(defenderUpdates: v))),
+      ),
+      if (_s.defenderUpdates) ...[
+        AppRow(
+          key: ShellKeys.settingsDefenderPeriod,
+          alignTop: true,
+          leading: const IconTile(
+            icon: FluentIcons.calendar_clock_24_regular,
+            size: _tile,
+            tone: _quiet,
+          ),
+          title: t.defenderPeriodTitle,
+          subtitle: t.defenderPeriodSubtitle,
+          below: Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AppSegmentedControl<int>(
+                  options: [
+                    for (final days in AppSettings.defenderRefreshChoices)
+                      SegmentOption(
+                        value: days,
+                        label: switch (days) {
+                          1 => t.defenderEveryDay,
+                          7 => t.defenderEveryWeek,
+                          14 => t.defenderEveryTwoWeeks,
+                          _ => t.defenderEveryMonth,
+                        },
+                      ),
+                  ],
+                  currentValue: _s.defenderRefreshDays,
+                  onChanged: locked
+                      ? null
+                      : (v) =>
+                          unawaited(_set(_s.copyWith(defenderRefreshDays: v))),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  t.defenderCadenceNote,
+                  key: const ValueKey('settings.defender.cadence'),
+                  style: AppTextStyles.meta.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                if (defenderPackageDownloadedAt case final at?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      t.defenderFullDownloadedOn(formatStoreLocalDate(at)),
+                      key: const ValueKey('settings.defender.downloadedOn'),
+                      style: AppTextStyles.meta.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        AppSwitchRow(
+          key: ShellKeys.settingsDefenderArm64,
+          leading: const IconTile(
+            icon: FluentIcons.developer_board_24_regular,
+            size: _tile,
+            tone: _quiet,
+          ),
+          title: t.defenderArm64Title,
+          subtitle: t.defenderArm64Subtitle(
+              formatBytes(DefenderModuleController.assumedPackageBytes)),
+          value: _s.defenderArm64,
+          onChanged: locked
+              ? null
+              : (v) => unawaited(_set(_s.copyWith(defenderArm64: v))),
+        ),
+      ],
+      if (onOpenDefender case final open?)
+        AppRow(
+          key: ShellKeys.settingsDefenderPage,
+          leading: const IconTile(
+            icon: FluentIcons.shield_24_regular,
+            size: _tile,
+            tone: _quiet,
+          ),
+          title: t.defenderPageTitle,
+          subtitle: t.defenderPageSubtitle,
+          onTap: open,
+        ),
+    ];
   }
 
   Widget _semanticDownloadRow(BuildContext context) {

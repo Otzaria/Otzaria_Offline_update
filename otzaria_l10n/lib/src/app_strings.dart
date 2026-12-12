@@ -33,6 +33,7 @@ abstract class AppStrings {
   ElevationStrings get elevation;
   PayloadMismatchStrings get payloadMismatch;
   LauncherUpdateStrings get launcherUpdate;
+  DefenderStrings get defender;
   UnitStrings get units;
 
   // ── מלל שנוצר בחבילות התשתית ומוצג כמו שהוא ─────────────────────────────
@@ -211,9 +212,11 @@ abstract class TaskStrings {
   String get componentApp;
   String get componentLibrary;
   String get componentPlugins;
+  String get componentDefender;
   String get stepApp;
   String get stepLibrary;
   String get stepPlugins;
+  String get stepDefender;
 
   /// הזמן שנותר, מדקה אחת ומעלה; מתחת לדקה — [lessThanMinuteLeft].
   String minutesLeft(int minutes);
@@ -1000,6 +1003,23 @@ abstract class SettingsScreenStrings {
   String get semanticDownloadAsk;
   String get semanticDownloadAlways;
   String get semanticDownloadNever;
+
+  /// הורדת חתימות Microsoft Defender לכונן. [size] מגיע מ-`formatBytes`.
+  String get defenderTitle;
+  String defenderSubtitle(String size);
+  String get defenderReadOnly;
+  String get defenderPeriodTitle;
+  String get defenderPeriodSubtitle;
+  String get defenderCadenceNote;
+  String defenderFullDownloadedOn(String date);
+  String get defenderEveryDay;
+  String get defenderEveryWeek;
+  String get defenderEveryTwoWeeks;
+  String get defenderEveryMonth;
+  String get defenderArm64Title;
+  String defenderArm64Subtitle(String size);
+  String get defenderPageTitle;
+  String get defenderPageSubtitle;
 
   /// ההסכמה לחיפוש החכם באוצריא שבמחשב הזה. ביטול — רק בהגדרות של אוצריא.
   String get semanticConsentRowTitle;
@@ -2942,4 +2962,141 @@ abstract class PluginFilterStrings {
   String homePendingTitle(int count);
   String homePendingBody(List<String> names, int more);
   String get homePendingButton;
+}
+
+// ── חתימות Defender דרך הכונן ──────────────────────────────────────────────────
+
+abstract class DefenderStrings {
+  const DefenderStrings();
+
+  // ── התקדמות ההורדה ───────────────────────────────────────────────────────
+  String checkingLatest(String arch);
+  String downloadingPackage(String arch);
+  String downloadingDelta(String arch);
+
+  // ── שגיאות הורדה ─────────────────────────────────────────────────────────
+  String get latestNotFound;
+  String get unsafeRedirect;
+  String untrustedHost(String host);
+  String downloadStatus(int statusCode);
+
+  /// [received] ו-[expected] מגיעים מעוצבים מ-`formatBytes`.
+  String downloadSizeMismatch(String received, String expected);
+  String get downloadNoChecksum;
+
+  /// [reason] היא אחת מהודעות הבדיקה שלמטה (`signature*`, [notExecutable]).
+  String downloadRejected(String reason);
+
+  // ── עדכון Defender במחשב הזה ─────────────────────────────────────────────
+  String get noPackageForThisComputer;
+  String copyFailed(String error);
+  String get fileDamaged;
+  String get notExecutable;
+  String get signatureCheckUnavailable;
+  String signatureStatus(String status);
+  String signatureSigner(String subject);
+  String signatureRoot(String root);
+  String signatureFileName(String fileName);
+  String signatureVersion(String version, String expected);
+  String runFailed(String error);
+  String versionNotUpdated(int exitCode);
+  String get laterStepCancelled;
+  String get applyBlockedBusy;
+  String get removeBlockedBusy;
+
+  // ── שירות Defender ───────────────────────────────────────────────────────
+  String get serviceStoppedChip;
+  String get serviceStoppedTitle;
+  String get serviceStoppedBody;
+  String get serviceStartButton;
+  String get serviceStarting;
+  String get serviceStarted;
+  String get serviceStartDeclined;
+
+  /// [code] — קוד היציאה של `sc start`, או `null` כשלא הגיע לרוץ.
+  String serviceStartFailed(int? code);
+
+  // ── סריקה ────────────────────────────────────────────────────────────────
+  String scanStartFailed(String error);
+  String scanFailedExit(int exitCode);
+
+  // ── הדף ──────────────────────────────────────────────────────────────────
+  String get crumb;
+  String get pageTitle;
+  String get pageDescription;
+  String get driveSection;
+  String get thisComputerSection;
+  String driveVersion(String version);
+  String driveDetails(String date, String size);
+  String driveDeltaTitle(String version);
+  String driveDeltaDetails(String date, String size);
+  String get deltaFrozenNote;
+  String installedVersionTitle(String version);
+
+  /// [days] — ימי לוח מאז העדכון, 1 ומעלה; [date] מגיע מעוצב.
+  String installedApplied(String date, int days);
+  String get installedAppliedToday;
+  String get installedUnknown;
+  String get upToDate;
+  String get emptyTitle;
+  String get emptyBody;
+  String emptyArchTitle(String arch);
+  String get emptyArchBody;
+  String get windowsOnlyTitle;
+  String get windowsOnlyBody;
+
+  // ── עדכון ────────────────────────────────────────────────────────────────
+  String get applySection;
+  String get applyBody;
+  String get applyButton;
+  String get applyRunning;
+  String get planOneStep;
+  String get planTwoSteps;
+  String get planWhyTwo;
+  String get planFallbackNote;
+  String get stepFullTitle;
+
+  /// [size] מגיע מ-`formatBytes`.
+  String stepFullDetail(String size);
+  String get stepDeltaTitle;
+  String stepDeltaDetail(String version);
+  String get stepApplied;
+  String get stepNotApplied;
+  String get applyNotNeeded;
+  String applyUpdated(String version);
+  String applyAlreadyCurrent(String version);
+  String get applyThenScan;
+  String get applyDeclined;
+  String get applyFailedTitle;
+  String get tamperTitle;
+  String get tamperBody;
+
+  // ── סריקה ────────────────────────────────────────────────────────────────
+  String get scanSection;
+  String get scanBody;
+  String get scanTarget;
+  String get scanButton;
+  String get scanCancelButton;
+  String get scanRunning;
+  String get scanClean;
+  String get scanThreatsTitle;
+  String get scanThreatsBody;
+  String get scanUnavailable;
+  String get scanFailedTitle;
+  String get scanCancelled;
+
+  // ── ניהול הכונן ──────────────────────────────────────────────────────────
+  String get removeSection;
+  String get removeBody;
+  String get removeButton;
+  String get removeReadOnly;
+  String get removeConfirmTitle;
+  String get removeConfirmContent;
+  String get removeConfirmButton;
+  String get removeDone;
+  String removeFailed(String error);
+
+  // ── הבית ─────────────────────────────────────────────────────────────────
+  String get homeButton;
+  String homeTooltip(String version);
 }

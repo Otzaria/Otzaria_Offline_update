@@ -69,6 +69,7 @@ GuidanceFacts guidanceFactsFromSession(
     launcherUpdate: launcherUpdate,
     customAppsPending: s.customApps.hasHomeOffer,
     pluginsClosedForShabbat: plugins.onlineClosedForShabbat,
+    defenderDue: s.defenderDownloadDue,
   );
 }
 
