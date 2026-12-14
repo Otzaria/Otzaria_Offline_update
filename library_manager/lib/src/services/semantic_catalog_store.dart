@@ -229,6 +229,7 @@ class SemanticCatalogStore {
   Future<void> commit(
     SemanticModelCatalog catalog, {
     Map<String, dynamic>? mirrorManifest,
+    bool clearMirrorManifest = false,
   }) {
     final key = p.normalize(p.absolute(path));
     final previous = _writers[key] ?? Future<void>.value();
@@ -255,7 +256,9 @@ class SemanticCatalogStore {
               'catalogue': catalog.rawJson,
               'history': history.values.toList(),
               'migrationRevision': cache?.migrationRevision ?? 0,
-              'mirrorManifest': ?(mirrorManifest ?? cache?.mirrorManifest),
+              'mirrorManifest': ?(clearMirrorManifest
+                  ? null
+                  : (mirrorManifest ?? cache?.mirrorManifest)),
             });
             if (utf8.encode(encoded).length > _cacheMaxBytes) {
               throw const FormatException('Catalogue cache too large');

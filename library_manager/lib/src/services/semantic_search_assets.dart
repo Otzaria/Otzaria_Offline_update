@@ -678,8 +678,9 @@ class SemanticSearchAssets {
       progress.announce();
       _cancel(isCancelled);
       await Directory(p.join(generation, spec.folder)).create(recursive: true);
-      await Directory(p.join(generation, meta.vectorsFolder))
-          .create(recursive: true);
+      await Directory(
+        p.join(generation, meta.vectorsFolder),
+      ).create(recursive: true);
       for (final entry in reused.entries) {
         final target = entry.key;
         if (p.equals(entry.value.source, target)) continue;
@@ -758,8 +759,9 @@ class SemanticSearchAssets {
           },
       ]);
       _cancel(isCancelled);
-      await File(p.join(generation, meta.vectorsFolder, remote.manifestName))
-          .writeAsBytes(remote.manifestBytes, flush: true);
+      await File(
+        p.join(generation, meta.vectorsFolder, remote.manifestName),
+      ).writeAsBytes(remote.manifestBytes, flush: true);
       _cancel(isCancelled);
       await _commitCatalog(mirrorDir, meta: meta);
       // The cache publishes catalogue and plan together; this is a legacy index.
@@ -862,7 +864,9 @@ class SemanticSearchAssets {
     final store = _catalogStore(mirrorDir);
     final stored = store.load();
     try {
-      if (stored != null) await store.commit(stored, mirrorManifest: null);
+      if (stored != null) {
+        await store.commit(stored, clearMirrorManifest: true);
+      }
       final index = File(p.join(mirrorDir, manifestFileName));
       if (await index.exists()) await index.delete();
     } on FileSystemException {
@@ -1629,12 +1633,14 @@ class SemanticSearchAssets {
             pointer['set'] is! String ||
             pointer['set_sha256'] is! String ||
             pointer['generation'] is! int ||
-            !RegExp(r'^gen-[0-9]+/set\.json$')
-                .hasMatch(pointer['set'] as String)) {
+            !RegExp(
+              r'^gen-[0-9]+/set\.json$',
+            ).hasMatch(pointer['set'] as String)) {
           continue;
         }
-        final bytes = await File(p.join(vectors, pointer['set'] as String))
-            .readAsBytes();
+        final bytes = await File(
+          p.join(vectors, pointer['set'] as String),
+        ).readAsBytes();
         if (Sha256Stream.ofBytes(bytes) != pointer['set_sha256']) continue;
         final set = jsonDecode(utf8.decode(bytes));
         if (set is! Map ||
@@ -1651,8 +1657,9 @@ class SemanticSearchAssets {
         for (final segment in set['segments'] as List) {
           if (segment is! Map ||
               segment['file'] is! String ||
-              !RegExp(r'^segments/[0-9a-f]{32}\.oxv$')
-                  .hasMatch(segment['file'] as String) ||
+              !RegExp(
+                r'^segments/[0-9a-f]{32}\.oxv$',
+              ).hasMatch(segment['file'] as String) ||
               segment['size'] is! int) {
             complete = false;
             break;
@@ -1987,8 +1994,9 @@ class SemanticSearchAssets {
         await File(temporary).rename(target);
       }
       _cancel(isCancelled);
-      await File(p.join(p.dirname(dbPath), spec.folder, '.otzaria-semantic'))
-          .writeAsString('');
+      await File(
+        p.join(p.dirname(dbPath), spec.folder, '.otzaria-semantic'),
+      ).writeAsString('');
       engine = await _openEngine(work.path);
       final manifestJson = await File(
         p.join(vectorsSourceDir, unit.manifest.name),

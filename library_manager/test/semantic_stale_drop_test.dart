@@ -29,6 +29,12 @@ void main() {
   Directory generation(int version) =>
       Directory(p.join(mirror, libraryTagOf(version)));
 
+  // Lock files outlive their generation on purpose.
+  List<String> dataOf(int version) => [
+    for (final entry in generation(version).listSync(recursive: true))
+      if (entry is File && p.extension(entry.path) != '.lock') entry.path,
+  ];
+
   File semanticJson() =>
       File(p.join(mirror, SemanticSearchAssets.manifestFileName));
 
@@ -52,7 +58,7 @@ void main() {
 
     await expectLater(sync(30), throwsA(isA<SemanticNotPublishedException>()));
 
-    expect(generation(29).existsSync(), isFalse);
+    expect(dataOf(29), isEmpty);
     expect(semanticJson().existsSync(), isFalse);
     expect(SemanticCatalogStore(mirror).mirrorManifest, isNull);
   });
@@ -63,7 +69,7 @@ void main() {
 
     await expectLater(sync(30), throwsA(anything));
 
-    expect(generation(29).existsSync(), isTrue);
+    expect(dataOf(29), isNotEmpty);
     expect(semanticJson().existsSync(), isTrue);
     expect(SemanticCatalogStore(mirror).mirrorManifest, isNotNull);
   });
@@ -73,7 +79,7 @@ void main() {
 
     await expectLater(sync(29), throwsA(isA<SemanticNotPublishedException>()));
 
-    expect(generation(29).existsSync(), isTrue);
+    expect(dataOf(29), isNotEmpty);
     expect(SemanticCatalogStore(mirror).mirrorManifest, isNotNull);
   });
 }
