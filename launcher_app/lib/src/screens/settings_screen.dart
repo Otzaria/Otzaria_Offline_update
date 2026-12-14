@@ -32,8 +32,11 @@ class SettingsScreen extends StatelessWidget {
     required this.launcherVersion,
     this.customApps,
     this.onManageCustomApps,
+    this.pluginFilter,
+    this.onOpenPluginFilter,
     this.readOnly = false,
     this.driveFull = false,
+    this.mirrorLocked = false,
     this.saferMode,
     this.appReports,
     this.onOpenReports,
@@ -47,6 +50,7 @@ class SettingsScreen extends StatelessWidget {
     this.onChoosePersonal,
     this.onRemoveMachine,
     this.onRegisterHere,
+    this.onAddMachine,
   });
 
   final SettingsController controller;
@@ -61,8 +65,15 @@ class SettingsScreen extends StatelessWidget {
   /// דף ניהול התוכנות הנוספות (`CustomAppsManageRoute`).
   final VoidCallback? onManageCustomApps;
 
+  /// מצב סינון ההורדה של התוספים; `null` מסתיר את השורה (בדיקות).
+  final ({bool active, int excluded, int pending})? pluginFilter;
+
+  /// דף בחירת התוספים (`PluginFilterRoute`).
+  final VoidCallback? onOpenPluginFilter;
+
   final bool readOnly;
   final bool driveFull;
+  final bool mirrorLocked;
 
   /// שומר הסף של מצב הסייפר — נדרש כדי לסמן אימות אחרי קביעת סיסמה.
   final SaferModeGate? saferMode;
@@ -104,6 +115,9 @@ class SettingsScreen extends StatelessWidget {
 
   /// "רישום המחשב הזה" כשהוא לא ברשימה. `null` — בלי הכפתור.
   final VoidCallback? onRegisterHere;
+
+  /// "הוספת מחשב ידנית". `null` — בלי הכפתור.
+  final void Function(String name, int version)? onAddMachine;
 
   AppSettings get _s => controller.settings;
 
@@ -149,6 +163,7 @@ class SettingsScreen extends StatelessWidget {
                 onOpenManager: onManageCustomApps ?? () {},
                 readOnly: readOnly,
                 driveFull: driveFull,
+                mirrorLocked: mirrorLocked,
               ),
             ],
             if (appReports != null || semanticConsentGranted != null)
@@ -221,6 +236,7 @@ class SettingsScreen extends StatelessWidget {
           onChanged: (v) => _confirmAutoInstall(context, enabled: v),
         ),
         _syncTargetsRow(context),
+        if (pluginFilter case final filter?) _pluginFilterRow(context, filter),
         AppSwitchRow(
           key: ShellKeys.settingsShowAndroid,
           leading: const IconTile(
@@ -380,6 +396,35 @@ class SettingsScreen extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _pluginFilterRow(
+    BuildContext context,
+    ({bool active, int excluded, int pending}) filter,
+  ) {
+    final t = context.strings.pluginFilter;
+    final subtitle = readOnly
+        ? t.settingsRowReadOnly
+        : !filter.active
+            ? t.settingsRowOff
+            : filter.excluded == 0 && filter.pending == 0
+                ? t.settingsRowOff
+                : [
+                    if (filter.excluded > 0) t.settingsRowOn(filter.excluded),
+                    if (filter.pending > 0)
+                      t.settingsRowPending(filter.pending),
+                  ].join(' ');
+    return AppRow(
+      key: const ValueKey('settings.pluginFilter'),
+      leading: const IconTile(
+        icon: FluentIcons.filter_24_regular,
+        size: _tile,
+        tone: _quiet,
+      ),
+      title: t.settingsRowTitle,
+      subtitle: subtitle,
+      onTap: readOnly ? null : onOpenPluginFilter,
     );
   }
 
@@ -566,9 +611,30 @@ class SettingsScreen extends StatelessWidget {
               onPressed: readOnly ? null : onRegisterHere,
             ),
           ),
-        if (readOnly) AppRow(title: t.personalMachinesReadOnly),
+        if (onAddMachine != null)
+          AppRow(
+            leading: icon,
+            title: t.personalMachineAddTitle,
+            trailing: ActionButton.neutral(
+              key: ShellKeys.settingsPersonalAddMachine,
+              text: t.personalMachineAddButton,
+              onPressed:
+                  readOnly ? null : () => unawaited(_addMachine(context)),
+            ),
+          ),
+        if (readOnly)
+          AppRow(
+            title: mirrorLocked
+                ? t.personalMachinesMirrorLocked
+                : t.personalMachinesReadOnly,
+          ),
       ],
     );
+  }
+
+  Future<void> _addMachine(BuildContext context) async {
+    final machine = await showAddMachineDialog(context);
+    if (machine != null) onAddMachine?.call(machine.name, machine.version);
   }
 
   /// ההסרה משנה מאיזו גרסה מורידים, ולכן באישור; למחשב הזה — בנוסח משלו.

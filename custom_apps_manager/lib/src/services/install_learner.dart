@@ -112,24 +112,32 @@ class InstallLearner {
   /// מה שנלמד, ממוזג לתוך כללי הזיהוי הקיימים, ולצידו התיקייה שהתגלתה.
   ///
   /// **שדה שהמשתמש מילא בעצמו לא נדרס.** הוא ראה את ההתקנה שלו ואנחנו לא;
-  /// הלמידה ממלאת חורים, לא מתקנת אנשים.
+  /// הלמידה ממלאת חורים, לא מתקנת אנשים. החריג: תבנית שרישום אחד תואם
+  /// בשמו לתוכנה מראה שהיא שייכת לתוכנה אחרת.
   Future<LearnedInstall> learn({
     required AppDescriptor descriptor,
     required List<UninstallEntry> before,
     String? installerFileName,
   }) async {
     final rules = descriptor.detect;
-    final needsPattern = _isBlank(rules.registryDisplayName);
-    final needsExe = _isBlank(rules.exeName);
-    if (!needsPattern && !needsExe) return const LearnedInstall();
-
-    onStart?.call();
     final hints = nameHintsFor(
       name: descriptor.name,
       repo: descriptor.github?.repo,
       installerFileName: installerFileName,
     );
-    final entry = await _awaitFreshEntry(before, hints);
+    final contradicting = await _contradictingEntry(
+      descriptor,
+      before,
+      hints,
+      installerFileName,
+    );
+    final stale = contradicting != null;
+    final needsPattern = _isBlank(rules.registryDisplayName) || stale;
+    final needsExe = _isBlank(rules.exeName) || stale;
+    if (!needsPattern && !needsExe) return const LearnedInstall();
+
+    onStart?.call();
+    final entry = contradicting ?? await _awaitFreshEntry(before, hints);
 
     final displayName = entry?.displayName;
     final learnedPattern = needsPattern && displayName != null
@@ -139,9 +147,16 @@ class InstallLearner {
     // התיקייה מהרג'יסטרי קודמת לזו שהמשתמש הצהיר עליה: היא רישום שהמתקין
     // כתב ברגע זה, ולא ניחוש שנרשם בטופס לפני שהתוכנה הייתה קיימת בכלל.
     final registryDir = entry?.installDir;
+    if (stale && registryDir == null && !_isBlank(rules.exeName)) {
+      return const LearnedInstall();
+    }
     final dir = registryDir ?? descriptor.installDir;
-    final learnedExe =
-        needsExe && dir != null ? await _exeIn(dir, hints) : null;
+    final (learnedExe, scannedExe) =
+        needsExe && dir != null ? await _exeIn(dir, hints) : (null, false);
+    // תבנית חדשה עם exe ישן תחסום ניסיון תיקון בהתקנה הבאה.
+    if (stale && !scannedExe && !_isBlank(rules.exeName)) {
+      return const LearnedInstall();
+    }
 
     // ⚠️ רק התיקייה **מהרג'יסטרי** מוחזרת, ולא זו שבטופס: זו שבטופס כבר
     // מועמדת קבועה בזיהוי, ואילו זו מידע חדש שאין דרך אחרת להגיע אליו.
@@ -151,12 +166,92 @@ class InstallLearner {
     }
     return LearnedInstall(
       rules: AppDetectRules(
-        exeName: learnedExe ?? rules.exeName,
-        registryDisplayName: learnedPattern ?? rules.registryDisplayName,
+        exeName: learnedExe ??
+            (stale && registryDir != null && scannedExe ? null : rules.exeName),
+        registryDisplayName:
+            learnedPattern ?? (stale ? null : rules.registryDisplayName),
         dirs: rules.dirs,
       ),
       installDir: registryDir,
     );
+  }
+
+  // רק רישום שנולד או שהשתנה בהתקנה, בהתאמה יחידה: רישום ישן שמזכיר את השם אינו עדות.
+  Future<UninstallEntry?> _contradictingEntry(
+    AppDescriptor descriptor,
+    List<UninstallEntry> before,
+    List<String> hints,
+    String? installerFileName,
+  ) async {
+    final lookup = lookupUninstallEntries;
+    if (lookup == null || before.isEmpty) return null;
+    final pattern = descriptor.detect.registryDisplayName;
+    if (!_patternUnrelatedToApp(pattern, hints)) return null;
+    final identity = RegistryDisplayNamePattern.forAppNames([
+      descriptor.name,
+      if (descriptor.github != null) descriptor.github!.repo,
+      if (installerFileName != null) _installerProductName(installerFileName),
+    ]);
+    if (identity == null) return null;
+    try {
+      final (fresh, changed) = _diff(await lookup(), before);
+      final saved = RegistryDisplayNamePattern.compile(pattern);
+      if (saved == null ||
+          [...fresh, ...changed].any((e) => saved.hasMatch(e.displayName))) {
+        return null;
+      }
+      // שני רישומים מעודכנים הם עמימות גם אם אחד נולד והשני השתנה.
+      final identityHints = [
+        for (final hint in hints)
+          if (!_ecosystemToken.hasMatch(hint)) hint,
+      ];
+      final matches = [...fresh, ...changed].where((entry) {
+        final name = normalize(entry.displayName);
+        return identityHints.any((hint) => _matchesHint(name, hint));
+      }).toList();
+      return matches.isNotEmpty &&
+              _distinctApps(matches) == 1 &&
+              identity.hasMatch(matches.first.displayName.trim())
+          ? matches.first
+          : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // רק זנב גרסה/אריזה מוסר; מילים מתוך שם מוצר מורכב אינן זהויות נפרדות.
+  static String _installerProductName(String fileName) {
+    final parts = p
+        .basenameWithoutExtension(fileName)
+        .toLowerCase()
+        .split(_separators)
+        .where((part) => part.isNotEmpty)
+        .toList();
+    final versionPart = RegExp(r'^v?\d+$');
+    while (parts.isNotEmpty &&
+        (versionPart.hasMatch(parts.last) ||
+            _noiseTokens.contains(parts.last) ||
+            _installerNoiseTokens.contains(parts.last))) {
+      parts.removeLast();
+    }
+    return parts.join(' ');
+  }
+
+  static bool _patternUnrelatedToApp(String? pattern, List<String> hints) {
+    if (pattern == null || !pattern.startsWith('^') || hints.isEmpty) {
+      return false;
+    }
+    final body =
+        pattern.substring(1).replaceFirst(RegExp(r'\(\?!\[[^\]]*\]\)$'), '');
+    final bare = body.replaceAll(RegExp(r'\\.'), '');
+    if (bare.isEmpty || bare.contains(RegExp(r'[()|\[\]*+?{}^$]'))) {
+      return false;
+    }
+    final name = normalize(
+      body.replaceAllMapped(RegExp(r'\\(.)'), (m) => m[1]!),
+    );
+    if (name.isEmpty) return false;
+    return !hints.any((hint) => _matchesHint(name, hint));
   }
 
   Future<UninstallEntry?> _awaitFreshEntry(
@@ -193,14 +288,14 @@ class InstallLearner {
   Future<void> _delay(Duration duration) =>
       (_sleep ?? Future<void>.delayed)(duration);
 
-  Future<String?> _exeIn(String dir, List<String> hints) async {
+  Future<(String?, bool)> _exeIn(String dir, List<String> hints) async {
     final lookup = lookupExe;
-    if (lookup == null) return null;
+    if (lookup == null) return (null, false);
     try {
       final path = await lookup(dir, hints);
-      return path == null ? null : p.basename(path);
+      return (path == null ? null : p.basename(path), true);
     } catch (_) {
-      return null;
+      return (null, false);
     }
   }
 
@@ -236,34 +331,70 @@ class InstallLearner {
     return (fresh, changed);
   }
 
+  /// שתי השכבות החלשות (השתנה / קיים) לא בוחרות כשהרמז המכריע תופס כמה
+  /// רישומים: התאמה עמומה אינה נבחרת אוטומטית. מפתח שנולד אינו עובר כאן.
   static UninstallEntry? _pickWeak(
     List<UninstallEntry> now,
     List<UninstallEntry> fresh,
     List<UninstallEntry> changed,
     List<String> hints,
-  ) =>
-      _matchByHints(changed, hints) ??
-      _matchByHints(now, hints) ??
-      (fresh.length == 1 ? fresh.single : null);
+  ) {
+    final matches = _hintMatchesWeak(now, changed, hints);
+    if (matches.isNotEmpty) {
+      return _distinctApps(matches) == 1 ? matches.first : null;
+    }
+    return fresh.length == 1 ? fresh.single : null;
+  }
+
+  static List<UninstallEntry> _hintMatchesWeak(
+    List<UninstallEntry> now,
+    List<UninstallEntry> changed,
+    List<String> hints,
+  ) {
+    // "אוצריא" אינה זהות בשכבות החלשות; מפתח שנולד כן מקבל אותה כרמז.
+    final identityHints = [
+      for (final hint in hints)
+        if (!_ecosystemToken.hasMatch(hint)) hint,
+    ];
+    for (final layer in [changed, now]) {
+      final matches = _hintMatches(layer, identityHints);
+      if (matches.isNotEmpty) return matches;
+    }
+    return const [];
+  }
+
+  // אותה תוכנה תחת שני מפתחות (תצוגות 32/64 של MSI) אינה עמימות.
+  static int _distinctApps(List<UninstallEntry> entries) => {
+        for (final e in entries)
+          '${normalize(e.displayName)}|${e.installDir?.toLowerCase()}',
+      }.length;
 
   static UninstallEntry? _matchByHints(
     List<UninstallEntry> candidates,
     List<String> hints,
+  ) =>
+      _hintMatches(candidates, hints).firstOrNull;
+
+  /// כל הרישומים שתואמים לרמז הארוך ביותר שתפס משהו, לפי סדר הרשימה.
+  static List<UninstallEntry> _hintMatches(
+    List<UninstallEntry> candidates,
+    List<String> hints,
   ) {
-    if (candidates.isEmpty) return null;
+    if (candidates.isEmpty) return const [];
     final ordered = [...hints]..sort((a, b) => b.length.compareTo(a.length));
 
     for (final hint in ordered) {
-      for (final entry in candidates) {
-        final name = normalize(entry.displayName);
-        if (name.isEmpty) continue;
-        if (name.contains(hint) || _namePrefixesHint(name, hint)) {
-          return entry;
-        }
-      }
+      final matches = [
+        for (final entry in candidates)
+          if (_matchesHint(normalize(entry.displayName), hint)) entry,
+      ];
+      if (matches.isNotEmpty) return matches;
     }
-    return null;
+    return const [];
   }
+
+  static bool _matchesHint(String name, String hint) =>
+      name.isNotEmpty && (name.contains(hint) || _namePrefixesHint(name, hint));
 
   static bool _namePrefixesHint(String name, String hint) =>
       name.length >= _minTokenLength &&
@@ -313,6 +444,11 @@ class InstallLearner {
 
   // בשם המתקין אלה פרטי פלטפורמה ואריזה; בשם התוכנה או הריפו הם עשויים לזהות אותה.
   static const Set<String> _installerNoiseTokens = {'windows', 'nsis'};
+
+  /// "אוצריא" / "otzaria", גם עם קידומות עבריות (ל, ש, ה, ו, ב, מ, כ): כמעט
+  /// כל תוכנה כאן היא "לאוצריא", ולכן זו אינה זהות ("שלאוצריא" מכיל "לאוצריא").
+  static final RegExp _ecosystemToken =
+      RegExp(r'^[לשהובמכ]{0,3}(?:otzaria|אוצריא)$', unicode: true);
 
   /// כל מה שאינו אות או ספרה, בכל שפה.
   ///

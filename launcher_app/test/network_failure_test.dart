@@ -131,6 +131,9 @@ class _BlockedManager extends Fake implements LibraryManager {
   final LibraryHttpException failure;
 
   @override
+  set onPostCrashVerify(void Function(bool verifying)? _) {}
+
+  @override
   Future<MirrorDownloadOutcome> downloadToMirror({
     bool includeSemanticSearch = false,
     int? readableDbSchema,

@@ -21,6 +21,7 @@ class FaqBody extends StatefulWidget {
   const FaqBody({
     super.key,
     required this.faq,
+    this.onReportProblem,
     this.saferMode,
     this.editRequests,
     this.active = true,
@@ -28,6 +29,7 @@ class FaqBody extends StatefulWidget {
   });
 
   final FaqController faq;
+  final VoidCallback? onReportProblem;
 
   /// שומר הסף של מצב הסייפר. `null` = אין נעילה (בדיקות).
   final SaferModeGate? saferMode;
@@ -144,6 +146,8 @@ class _FaqBodyState extends State<FaqBody> {
   /// אומת בהרצה הזו אינו נשאל שוב.
   Future<void> _toggleEditing() async {
     if (_editing) return _finishEditing();
+    if (widget.readOnly) await widget.faq.initialLoad;
+    if (!mounted || _editing) return;
     final gate = widget.saferMode;
     if (gate != null && gate.isLocked) {
       final unlocked = await showSaferModePasswordDialog(
@@ -231,6 +235,15 @@ class _FaqBodyState extends State<FaqBody> {
         SectionLabel(t.contactTitle),
         _ContactCard(key: const ValueKey('faq.contact'), custom: _custom),
       ],
+      if (widget.onReportProblem case final open?)
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: ActionButton.ghost(
+            text: context.strings.pages.repProblemTitle,
+            icon: FluentIcons.person_feedback_24_regular,
+            onPressed: open,
+          ),
+        ),
       for (final group in groups) ...[
         SectionLabel(group.title),
         for (final entry in group.entries)

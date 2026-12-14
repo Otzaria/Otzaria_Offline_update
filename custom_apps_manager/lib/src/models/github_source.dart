@@ -93,6 +93,26 @@ class GithubSource {
     if (!isValidRepo(owner, repo)) return null;
     return (owner: owner, repo: repo);
   }
+
+  /// שם הקובץ מקישור ישיר לקובץ ב-release (`releases/download/<tag>/<file>`
+  /// או `releases/latest/download/<file>`), או `null` לכל קישור אחר.
+  static String? linkedAssetName(String raw) {
+    if (parseUrl(raw) == null) return null;
+    final path = raw.trim().replaceFirst(RegExp(r'[?#].*$'), '');
+    final match = RegExp(
+      r'^(?:https?://)?(?:www\.)?github\.com/[^/]+/[^/]+/releases/'
+      r'(?:download/[^/]+|latest/download)/([^/]+)/?$',
+      caseSensitive: false,
+    ).firstMatch(path);
+    if (match == null) return null;
+    try {
+      return Uri.decodeComponent(match[1]!);
+    } on ArgumentError {
+      return null;
+    } on FormatException {
+      return null;
+    }
+  }
 }
 
 /// הופך **שם קובץ שהמשתמש בחר** לתבנית שתמשיך להתאים גם בגרסה הבאה.
@@ -129,6 +149,17 @@ abstract final class GithubAssetPattern {
       ..write(RegExp.escape(assetName.substring(index)))
       ..write(r'$');
     return buffer.toString();
+  }
+
+  /// הקובץ ב-[names] שמתאים לקובץ שהמשתמש קישר אליו: אותו שם, ואם הקישור
+  /// היה לגרסה אחרת — אותה תבנית. `null` כשאין אחד כזה בדיוק.
+  static String? linkedIn(Iterable<String> names, String linkedName) {
+    final exact =
+        names.where((n) => n.toLowerCase() == linkedName.toLowerCase());
+    if (exact.isNotEmpty) return exact.first;
+    final pattern = fromAssetName(linkedName);
+    final similar = names.where((n) => matches(pattern, n)).toList();
+    return similar.length == 1 ? similar.single : null;
   }
 
   /// האם [assetName] תואם ל-[pattern]. תבנית פגומה אינה מפילה את הבדיקה —

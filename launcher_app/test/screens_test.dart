@@ -82,6 +82,7 @@ void main() {
     VoidCallback? onUpdateHere,
     Future<void> Function()? onRequestReindex,
     bool readOnly = false,
+    bool mirrorLocked = false,
   }) =>
       LibraryScreen(
         library: library,
@@ -93,6 +94,7 @@ void main() {
         onGoToSettings: () {},
         onUpdateHere: onUpdateHere,
         readOnly: readOnly,
+        mirrorLocked: mirrorLocked,
       );
 
   /// "מתקדם" מקופל כברירת מחדל. בלי pumpAndSettle: מצב "בודק" מסתובב.
@@ -263,6 +265,76 @@ void main() {
     await pumpScreen(tester, screen(true));
     expect(find.text(t.semanticConsentRowOn), findsOneWidget);
     expect(find.text(t.semanticConsentRowEnable), findsNothing);
+  });
+
+  testWidgets('שורת סינון התוספים בהגדרות: ארבעה מצבים ופתיחה בלחיצה', (
+    tester,
+  ) async {
+    final t = stringsOf().pluginFilter;
+    var opened = 0;
+    Widget screen({
+      ({bool active, int excluded, int pending})? filter,
+      bool readOnly = false,
+    }) =>
+        SettingsScreen(
+          key: UniqueKey(),
+          controller: settings,
+          onOpenLog: () {},
+          launcherVersion: launcherVersion,
+          pluginFilter: filter,
+          onOpenPluginFilter: () => opened++,
+          readOnly: readOnly,
+        );
+    const row = ValueKey('settings.pluginFilter');
+
+    await pumpScreen(tester, screen());
+    expect(find.byKey(row), findsNothing);
+
+    await pumpScreen(
+      tester,
+      screen(filter: (active: false, excluded: 0, pending: 0)),
+    );
+    expect(find.text(t.settingsRowOff), findsOneWidget);
+    await tester.tap(find.byKey(row));
+    expect(opened, 1);
+
+    await pumpScreen(
+      tester,
+      screen(filter: (active: true, excluded: 3, pending: 0)),
+    );
+    expect(find.text(t.settingsRowOn(3)), findsOneWidget);
+
+    await pumpScreen(
+      tester,
+      screen(filter: (active: true, excluded: 0, pending: 0)),
+    );
+    expect(find.text(t.settingsRowOff), findsOneWidget);
+
+    await pumpScreen(
+      tester,
+      screen(filter: (active: true, excluded: 0, pending: 2)),
+    );
+    expect(find.text(t.settingsRowPending(2)), findsOneWidget);
+
+    await pumpScreen(
+      tester,
+      screen(filter: (active: true, excluded: 3, pending: 2)),
+    );
+    expect(
+      find.text('${t.settingsRowOn(3)} ${t.settingsRowPending(2)}'),
+      findsOneWidget,
+    );
+
+    await pumpScreen(
+      tester,
+      screen(
+        filter: (active: true, excluded: 3, pending: 2),
+        readOnly: true,
+      ),
+    );
+    expect(find.text(t.settingsRowReadOnly), findsOneWidget);
+    await tester.tap(find.byKey(row), warnIfMissed: false);
+    expect(opened, 1);
   });
 
   testWidgets('החלון שלפני העדכון: שתי תשובות, Esc בלי תשובה, ו"מה נשלח?"', (
@@ -1254,6 +1326,98 @@ void main() {
       expect(chosen, [true, false]);
     });
 
+    testWidgets('הוספת מחשב ידנית: שם וגרסה תקינים בלבד (#336)',
+        (tester) async {
+      await tester.runAsync(
+        () => settings.update(const AppSettings(personalUpdateMode: true)),
+      );
+      final added = <(String, int)>[];
+      await pumpScreen(
+        tester,
+        SettingsScreen(
+          controller: settings,
+          onOpenLog: () {},
+          launcherVersion: launcherVersion,
+          onAddMachine: (name, version) => added.add((name, version)),
+        ),
+      );
+      final t = stringsOf().settings;
+      final open = find.byKey(ShellKeys.settingsPersonalAddMachine);
+      await tester.ensureVisible(open);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+
+      Finder field(String label) => find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.bySemanticsLabel(label),
+          );
+      await tester.tap(find.text(t.personalMachineAddConfirm));
+      await tester.pumpAndSettle();
+      expect(find.text(t.personalMachineAddNameRequired), findsOneWidget);
+
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(TextField),
+            )
+            .first,
+        ' משרד ',
+      );
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(TextField),
+            )
+            .last,
+        '0',
+      );
+      await tester.tap(find.text(t.personalMachineAddConfirm));
+      await tester.pumpAndSettle();
+      expect(find.text(t.personalMachineAddVersionInvalid), findsOneWidget);
+      expect(added, isEmpty);
+
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byType(TextField),
+            )
+            .last,
+        '38',
+      );
+      await tester.tap(find.text(t.personalMachineAddConfirm));
+      await tester.pumpAndSettle();
+      expect(added, [('משרד', 38)]);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(field, isNotNull);
+    });
+
+    testWidgets('מראה נעולה — רשימת המחשבים בנוסח "נעול לעדכונים"', (
+      tester,
+    ) async {
+      await tester.runAsync(
+        () => settings.update(const AppSettings(personalUpdateMode: true)),
+      );
+      await pumpScreen(
+        tester,
+        SettingsScreen(
+          controller: settings,
+          onOpenLog: () {},
+          launcherVersion: launcherVersion,
+          readOnly: true,
+          mirrorLocked: true,
+          personalMachines: [machine('a|me', 145, name: 'YOSEF-LAPTOP')],
+          onRemoveMachine: (_) {},
+          onRegisterHere: () {},
+        ),
+      );
+      final t = stringsOf().settings;
+      expect(find.text(t.personalMachinesMirrorLocked), findsOneWidget);
+      expect(find.text(t.personalMachinesReadOnly), findsNothing);
+    });
+
     testWidgets('כונן מוגן — "הסרה" ו"רישום" מושבתים, עם הסבר', (
       tester,
     ) async {
@@ -1659,6 +1823,25 @@ void main() {
   });
 
   // ── מסך הספרייה: שגיאה והתקדמות ───────────────────────────────────────────
+
+  testWidgets('בדיקת תקינות אחרי קטיעה מציגה הסבר רק בזמן הבדיקה', (
+    tester,
+  ) async {
+    final t = stringsOf().libraryScreen;
+    library.status = LibraryModuleStatus.checking;
+    await pumpScreen(tester, libraryPage());
+    expect(find.text(t.verifyingAfterInterruptionTitle), findsNothing);
+
+    library.verifyingAfterInterruption = true;
+    await pumpScreen(tester, libraryPage());
+    expect(find.text(t.verifyingAfterInterruptionTitle), findsOneWidget);
+    expect(find.text(t.verifyingAfterInterruptionBody), findsOneWidget);
+
+    library.verifyingAfterInterruption = false;
+    await pumpScreen(tester, libraryPage());
+    expect(find.text(t.verifyingAfterInterruptionTitle), findsNothing);
+    expect(find.text(t.verifyingAfterInterruptionBody), findsNothing);
+  });
 
   testWidgets('מסך הספרייה מציג שגיאה עם ניסיון חוזר', (tester) async {
     library.status = LibraryModuleStatus.error;
@@ -2169,6 +2352,20 @@ void main() {
     );
     expect(find.text(stringsOf().libraryScreen.pickDbButton), findsOneWidget);
     expect(find.text(p.libUpdateButton), findsNothing);
+  });
+
+  testWidgets('מראה נעולה: הרישום מושבת, בנוסח "נעול לעדכונים"', (
+    tester,
+  ) async {
+    library
+      ..personalUpdateMode = true
+      ..status = LibraryModuleStatus.personalTargetElsewhere
+      ..personalFromVersion = 145;
+    await pumpScreen(tester, libraryPage(readOnly: true, mirrorLocked: true));
+
+    final pages = stringsOf().pages;
+    expect(find.textContaining(pages.libPersonalMirrorLocked), findsOneWidget);
+    expect(find.textContaining(pages.libPersonalReadOnly), findsNothing);
   });
 
   testWidgets('כונן מוגן: רישום המחשב לעדכון אישי מושבת, עם הסבר', (

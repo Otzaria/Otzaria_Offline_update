@@ -9,6 +9,7 @@ import '../../services/byte_size.dart';
 import '../../services/native_file_dialogs.dart';
 import '../../widgets/widgets_exports.dart';
 import '../store_kit/store_kit.dart';
+import 'custom_app_cancel_download.dart';
 import 'custom_app_detail_view.dart';
 import 'custom_app_install_action.dart';
 import 'custom_app_store_card.dart';
@@ -20,6 +21,7 @@ class CustomAppsScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.readOnly = false,
+    this.mirrorLocked = false,
     this.detailId,
     this.onDetailChanged,
     this.online,
@@ -31,6 +33,7 @@ class CustomAppsScreen extends StatefulWidget {
   /// הכונן מוגן מפני כתיבה. תוכנה שכבר בכונן מותקנת ומופעלת כרגיל; הורדה
   /// כותבת אליו, ולכן אינה קיימת.
   final bool readOnly;
+  final bool mirrorLocked;
 
   /// כמו ב-`PluginsScreen`: עם [onDetailChanged] התוכנה שדף הפרטים שלה מוצג
   /// היא נתיב בנווט.
@@ -178,8 +181,7 @@ class _CustomAppsScreenState extends State<CustomAppsScreen> {
               ActionButton.ghost(
                 text: t.downloadAllButton,
                 icon: FluentIcons.arrow_download_20_regular,
-                onPressed:
-                    busy || _c.downloadingId != null ? null : _downloadAll,
+                onPressed: _c.canDownloadAll ? _downloadAll : null,
               ),
             ],
           ],
@@ -227,7 +229,7 @@ class _CustomAppsScreenState extends State<CustomAppsScreen> {
               ? (_c.checkAllDone ?? 0) / _c.checkAllTotal!
               : null,
         ),
-      if (_c.isDownloadingAll)
+      if (_c.downloadAllTotal != null)
         ListenableBuilder(
           listenable: _c.progress,
           builder: (context, _) => InfoProgressRow(
@@ -235,9 +237,7 @@ class _CustomAppsScreenState extends State<CustomAppsScreen> {
               _c.downloadAllDone ?? 0,
               _c.downloadAllTotal ?? 0,
             ),
-            progress: (_c.downloadAllTotal ?? 0) > 0
-                ? (_c.downloadAllDone ?? 0) / _c.downloadAllTotal!
-                : null,
+            progress: _c.downloadAllFraction,
             detail: formatBytesProgress(_c.downloadReceived, _c.downloadTotal),
           ),
         ),
@@ -253,6 +253,7 @@ class _CustomAppsScreenState extends State<CustomAppsScreen> {
           ),
         ),
       if (_c.isLearning) InfoProgressRow(stage: t.learningLabel),
+      if (_c.isDownloadActive) CustomAppCancelDownloadButton(controller: _c),
     ];
     if (rows.isEmpty) return null;
     return AppCard(
@@ -313,7 +314,11 @@ class _CustomAppsScreenState extends State<CustomAppsScreen> {
       return EmptyState(
         icon: FluentIcons.apps_add_in_24_regular,
         title: t.manageEmptyTitle,
-        body: widget.readOnly ? t.emptyReadOnlyBody : t.manageEmptyBody,
+        body: !widget.readOnly
+            ? t.manageEmptyBody
+            : widget.mirrorLocked
+                ? t.emptyMirrorLockedBody
+                : t.emptyReadOnlyBody,
         actions: [
           if (widget.onOpenManage case final open?)
             ActionButton.recommended(
@@ -356,9 +361,15 @@ class _CustomAppsScreenState extends State<CustomAppsScreen> {
         unawaited(Scrollable.ensureVisible(progressContext));
       }
     });
-    final stored = await download;
+    final result = await download;
+    if (result == null) return;
+    final stored = result.installer;
     if (stored == null) {
-      UiSnack.showFailure(_c.errorMessage);
+      if (result.cancelled) {
+        UiSnack.show(AppL10n.strings.customApps.downloadCancelledSnack);
+      } else {
+        UiSnack.showFailure(_c.errorMessage);
+      }
       return;
     }
     UiSnack.showSuccess(
@@ -407,6 +418,27 @@ class _CustomAppsScreenState extends State<CustomAppsScreen> {
   Future<void> _downloadAll() async {
     final result = await _c.downloadAllOutdated();
     final t = AppL10n.strings.customApps;
+    if (result.cancelled) {
+      // What finished or failed before the cancel is still news.
+      final parts = [
+        t.downloadCancelledSnack,
+        if (result.downloaded > 0) t.downloadAllDoneSnack(result.downloaded),
+        if (result.failed > 0) t.downloadAllSomeFailed(result.failed),
+        if (result.notChecked > 0)
+          t.checkAllOnlineSomeFailed(result.notChecked),
+      ];
+      final sentences = [
+        for (final part in parts)
+          part.endsWith('.') ? part.substring(0, part.length - 1) : part,
+      ];
+      final text = '${sentences.join('. ')}.';
+      if (result.failed > 0) {
+        UiSnack.showError(text);
+      } else {
+        UiSnack.show(text);
+      }
+      return;
+    }
     if (result.checked == 0 && result.notChecked == 0) return;
 
     // לא נבדקה אף אחת = אין רשת. אין טעם לומר "אין מה להוריד" על כך.

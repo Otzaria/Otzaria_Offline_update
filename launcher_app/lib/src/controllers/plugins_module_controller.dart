@@ -11,8 +11,12 @@ import 'package:otzaria_manager/otzaria_manager.dart'
 import 'package:plugins_manager/plugins_manager.dart';
 
 import '../services/app_logger.dart';
+import '../services/byte_size.dart';
 import '../services/coalescing_loader.dart';
+import '../services/failure_text.dart';
 import '../services/known_plugins_store.dart';
+import '../services/plugin_groups_store.dart';
+import '../services/serial_queue.dart';
 import '../services/storage_failure.dart';
 import '../services/store_app_destination_store.dart';
 import '../services/store_search.dart';
@@ -55,9 +59,16 @@ typedef PluginUpdateAllOutcome = ({
 });
 
 /// הבורר שליד החיפוש: הכול / מותקנים / לא מותקנים.
-enum PluginInstallFilter { all, newOnes, installed, notInstalled }
+enum PluginInstallFilter { all, newOnes, installed, notInstalled, selected }
 
 enum PluginSortMode { recommended, newest, updated }
+
+(String, String, String) _pluginTimingParts(int bytes, Duration elapsed) {
+  final seconds = elapsed.inMilliseconds / 1000;
+  final rate =
+      seconds > 0 && bytes > 0 ? ' (${formatRate(bytes / seconds)})' : '';
+  return (formatBytes(bytes), seconds.toStringAsFixed(1), rate);
+}
 
 /// המרווח בין שתי מסירות רצופות של עדכוני תוספים.
 ///
@@ -70,6 +81,8 @@ class PluginsModuleController extends ChangeNotifier
   PluginsModuleController({
     required String mirrorRootDir,
     String? stateDir,
+    String? prefsDir,
+    this.groupsReadOnly = false,
     Future<String?> Function()? otzariaLaunchPath,
     Future<String?> Function(String dataRoot)? locatePluginsDb,
     this.mirroredAppVersions,
@@ -92,7 +105,8 @@ class PluginsModuleController extends ChangeNotifier
         mirrorDirs = PluginsManager.mirrorDirsIn(mirrorRootDir),
         _known = stateDir == null ? null : KnownPluginsStore(stateDir),
         _destination =
-            stateDir == null ? null : StoreAppDestinationStore(stateDir);
+            stateDir == null ? null : StoreAppDestinationStore(stateDir),
+        _groupsStore = prefsDir == null ? null : PluginGroupsStore(prefsDir);
 
   static Future<String?> locateOtzariaPluginsDb(String dataRoot) async {
     final settings = await const OtzariaSettingsReader().read(dataRoot);
@@ -112,6 +126,9 @@ class PluginsModuleController extends ChangeNotifier
   /// הודעות על תוספים חדשים בכלל, ולא הודעה שחוזרת בכל הרצה.
   final KnownPluginsStore? _known;
   final StoreAppDestinationStore? _destination;
+  final PluginGroupsStore? _groupsStore;
+  final bool groupsReadOnly;
+  final SerialQueue _groupEdits = SerialQueue();
 
   /// גרסאות אוצריא הנדרשות לתאימות התוספים בכונן ובמחשב הזה.
   /// **ההורדה** מביאה בילד תוסף לכל אחת מהן, כדי שהמחשב המנותק ימצא בילד
@@ -181,6 +198,15 @@ class PluginsModuleController extends ChangeNotifier
   }
 
   DateTime? lastSync;
+
+  /// סינון ההורדה שבכונן (`download_filter.json`). [plugins] כבר בלי מה שסונן.
+  PluginDownloadFilter downloadFilter = PluginDownloadFilter.none;
+
+  /// רשומות בקטלוג שאינן בכונן בגלל הסינון — לא מוצגות בחנות, רק נספרות.
+  int hiddenByFilter = 0;
+
+  /// תוספים חדשים שהסינון מחכה להחלטה עליהם, ועד אז אינם יורדים.
+  List<StorePlugin> pendingFilterDecisions = const [];
 
   /// שורש קובצי החנות במראה — ממנו נבנים נתיבי התמונות המוחלטים.
   String? pluginsDir;
@@ -345,7 +371,28 @@ class PluginsModuleController extends ChangeNotifier
       // למטה מחושבות מיד אחרי ההצבה של `installed`.
       appVersion = await installedAppVersion?.call();
       final snapshot = await _manager.load();
-      plugins = snapshot.catalog.plugins;
+      final all = snapshot.catalog.plugins;
+      PluginDownloadFilter filter;
+      try {
+        filter = await _manager.loadDownloadFilter();
+      } on FileSystemException catch (e) {
+        // רק "ממתינים לבחירה" תלוי בקובץ; ההסתרה עצמה כתובה בקטלוג.
+        filter = PluginDownloadFilter.none;
+        AppLogger.instance.info('קריאת סינון התוספים נכשלה: $e');
+      }
+      plugins = [
+        for (final plugin in all)
+          if (!plugin.filteredOut) plugin,
+      ];
+      downloadFilter = filter;
+      hiddenByFilter = all.length - plugins.length;
+      pendingFilterDecisions = [
+        for (final plugin in all)
+          if (plugin.filteredOut &&
+              filter.decide(plugin.id, plugin.categorySlugs) ==
+                  PluginDownloadDecision.undecided)
+            plugin,
+      ];
       categories = snapshot.catalog.categories;
       lastSync = snapshot.catalog.lastSync;
       _applyInstalledState(
@@ -359,9 +406,13 @@ class PluginsModuleController extends ChangeNotifier
       storeApp = await _manager.loadStoreApp();
       await _loadStoreDestination();
       await _loadKnown();
+      await _loadGroups();
       // קטגוריה או תגית שנעלמו מהחנות לא נשארות בחורה.
       if (categoryFilter case final slug? when categoryBySlug(slug) == null) {
         categoryFilter = null;
+      }
+      if (installFilter == PluginInstallFilter.selected && selectedCount == 0) {
+        installFilter = PluginInstallFilter.all;
       }
       _invalidateDerived();
       if (tagFilter case final tag? when !allTags.contains(tag)) {
@@ -371,7 +422,7 @@ class PluginsModuleController extends ChangeNotifier
       status = PluginsModuleStatus.ready;
     } catch (e, st) {
       status = PluginsModuleStatus.error;
-      errorMessage = e.toString();
+      errorMessage = describeFailure(e);
       AppLogger.instance.error('טעינת קטלוג התוספים נכשלה', e, st);
     }
     notifyListeners();
@@ -695,6 +746,7 @@ class PluginsModuleController extends ChangeNotifier
   String? syncBlockedReason({bool forDownload = false}) {
     // "עדכון הכול" משחרר את המראה בין מסירה למסירה, אבל עוד לא סיים.
     final busy = isReadingMirror ||
+        _applyingFilter ||
         isUpdatingAll ||
         (!forDownload && (syncBlockedElsewhere?.call() ?? false));
     return busy ? AppL10n.strings.plugins.syncBlockedSnack : null;
@@ -724,11 +776,24 @@ class PluginsModuleController extends ChangeNotifier
     await Future<void>.value();
     notifyListeners();
 
+    final clock = Stopwatch()..start();
+    var syncedBytes = 0;
     try {
       final outcome = await _manager.sync(
         appVersions: await _appVersions(),
         isCancelled: isCancelled,
         onProgress: (progress) {
+          if (progress.phase == PluginSyncPhase.pluginFinished) {
+            syncedBytes += progress.bytes ?? 0;
+            final (size, seconds, rate) = _pluginTimingParts(
+              progress.bytes ?? 0,
+              progress.elapsed ?? Duration.zero,
+            );
+            AppLogger.instance.info(
+              'תוסף ${progress.message}: $size ב־$seconds שנ׳$rate',
+            );
+            return;
+          }
           syncMessage = progress.message;
           if (progress.phase == PluginSyncPhase.plugin &&
               progress.current != null) {
@@ -736,7 +801,8 @@ class PluginsModuleController extends ChangeNotifier
           }
           if (progress.phase == PluginSyncPhase.warning) {
             syncWarnings.add(progress.message);
-          } else if (progress.fraction != null) {
+          } else if (progress.phase == PluginSyncPhase.serviceDownload ||
+              progress.fraction != null) {
             syncProgress = progress.fraction;
           }
           // הסנכרון מדווח פעמים רבות בשנייה (נכס אחר נכס) — מדולל, כמו
@@ -746,10 +812,16 @@ class PluginsModuleController extends ChangeNotifier
       );
       lastSyncOutcome = outcome;
       syncCause = outcome.storageFailure;
+      final (size, seconds, rate) =
+          _pluginTimingParts(syncedBytes, clock.elapsed);
+      final warnings =
+          syncWarnings.isEmpty ? '' : ':\n${syncWarnings.join('\n')}';
+      if (outcome.serviceInstallersFetched > 0) {
+        AppLogger.instance
+            .info('מתקיני שירות שירדו: ${outcome.serviceInstallersFetched}');
+      }
       AppLogger.instance.info(
-        'סנכרון התוספים: ${outcome.fetched} ירדו, '
-        '${outcome.skipped} דולגו, ${syncWarnings.length} אזהרות'
-        '${syncWarnings.isEmpty ? '' : ':\n${syncWarnings.join('\n')}'}',
+        'סנכרון התוספים: ${outcome.fetched} ירדו, ${outcome.skipped} דולגו, ${syncWarnings.length} אזהרות, $size ב־$seconds שנ׳$rate$warnings',
       );
       // ליומן בלבד: הבחירה עצמה שקופה למשתמש, אבל "למה התוסף הזה לא על
       // הכונן" חייב להיות ניתן לענות עליו.
@@ -757,6 +829,11 @@ class PluginsModuleController extends ChangeNotifier
         AppLogger.instance.warn(
           'גרסת המניפסט שונה מזו שבאתר: '
           '${outcome.versionMismatches.join(', ')}',
+        );
+      }
+      if (outcome.filteredOut.isNotEmpty) {
+        AppLogger.instance.info(
+          'תוספים שלא ירדו בגלל הסינון: ${outcome.filteredOut.length}',
         );
       }
       if (outcome.incompatible.isNotEmpty) {
@@ -786,7 +863,7 @@ class PluginsModuleController extends ChangeNotifier
       await load();
     } catch (e, st) {
       status = PluginsModuleStatus.error;
-      errorMessage = e.toString();
+      errorMessage = describeFailure(e);
       syncCause = e;
       if (!hasCatalogOnlineUpdate) {
         onlineStatus = null;
@@ -890,6 +967,78 @@ class PluginsModuleController extends ChangeNotifier
     return versions.where((v) => v.isNotEmpty).toList(growable: false);
   }
 
+  // ── סינון ההורדה ──────────────────────────────────────────────────────────
+
+  /// הרשימה החיה מהאתר למסך הבחירה. **רשת**, בלי לכתוב דבר; זורק כשאין.
+  Future<PluginSelectionSnapshot> fetchSelection() => _manager.fetchSelection();
+
+  /// מה ש-[next] ימחק מהכונן — לאישור לפני השמירה.
+  Future<PluginFilterImpact> downloadFilterImpact(PluginDownloadFilter next) =>
+      _manager.downloadFilterImpact(next);
+
+  bool _applyingFilter = false;
+  bool get isApplyingFilter => _applyingFilter;
+
+  /// למה אי אפשר לשנות את הסינון עכשיו, או `null`: השינוי מוחק קבצים מהמראה.
+  String? get filterChangeBlockedReason {
+    final busy = isSyncing ||
+        _applyingFilter ||
+        isReadingMirror ||
+        isUpdatingAll ||
+        (mirrorWrittenElsewhere?.call() ?? false) ||
+        (syncBlockedElsewhere?.call() ?? false);
+    return busy ? AppL10n.strings.pluginFilter.busy : null;
+  }
+
+  /// שומר את [next] בכונן ומוחק את מה שאינו נבחר. זורק [PluginMirrorBusy]
+  /// כשפעולה אחרת אוחזת במראה.
+  Future<PluginFilterImpact> applyDownloadFilter(
+    PluginDownloadFilter next, {
+    Set<String>? confirmedRemovals,
+  }) async {
+    if (filterChangeBlockedReason case final reason?) {
+      throw PluginMirrorBusy(reason);
+    }
+    _applyingFilter = true;
+    notifyListeners();
+    final PluginFilterImpact impact;
+    try {
+      try {
+        impact = await _manager.applyDownloadFilter(
+          next,
+          confirmedRemovals: confirmedRemovals,
+        );
+      } on PluginFilterImpactChanged {
+        // סנכרון שינה את הכונן בזמן האישור: המחיקה כבר אינה זו שאושרה.
+        throw PluginMirrorBusy(AppL10n.strings.pluginFilter.busy);
+      }
+      final removed = impact.removed.length;
+      final freed = formatBytes(impact.totalBytes);
+      if (next.isActive) {
+        AppLogger.instance.info('סינון התוספים נשמר; נמחקו $removed ($freed)');
+      } else {
+        AppLogger.instance.info('סינון התוספים בוטל; נמחקו $removed ($freed)');
+      }
+    } finally {
+      _applyingFilter = false;
+      if (!isDisposed) notifyListeners();
+    }
+    if (isDisposed) return impact;
+    await load();
+    // תשובת הבדיקה הקודמת מנתה תוספים שהוחרגו עכשיו, או לא מנתה שנבחרו.
+    if (!isDisposed) unawaited(_recheckCatalog());
+    return impact;
+  }
+
+  Future<void> _recheckCatalog() async {
+    try {
+      await _peekCatalog(await _appVersions());
+      if (!isDisposed) notifyListeners();
+    } catch (e) {
+      AppLogger.instance.info('בדיקת הקטלוג אחרי שינוי הסינון לא הצליחה: $e');
+    }
+  }
+
   // ── פעולות על תוסף בודד ───────────────────────────────────────────────────
 
   StorePlugin? byId(String id) => _pluginsById[id];
@@ -927,6 +1076,8 @@ class PluginsModuleController extends ChangeNotifier
         'appVersion': appVersion,
         'installed': Map<String, String>.of(installed),
         'lastSync': lastSync?.toIso8601String(),
+        'downloadFilterActive': downloadFilter.isActive,
+        'hiddenByFilter': hiddenByFilter,
         'inventory': [
           for (final plugin in plugins)
             {
@@ -944,6 +1095,38 @@ class PluginsModuleController extends ChangeNotifier
             },
         ],
       };
+
+  /// פרטי השירות של תוסף כפי שירדו למראה, או `null`. מקומי בלבד.
+  Future<PluginServiceInfo?> serviceInfoOf(StorePlugin plugin) async {
+    final info = await _manager.loadServiceInfo(plugin.id);
+    return info != null && info.current.pluginVersion == versionOf(plugin)
+        ? info
+        : null;
+  }
+
+  Future<ServiceDetection> detectService(PluginServiceInfo info) =>
+      _manager.detectService(info);
+
+  Future<ServiceInstallerFile?> serviceInstallerOnDrive(
+          PluginServiceInfo info) =>
+      _manager.serviceInstallerFor(info);
+
+  Future<void> installService(
+      PluginServiceInfo info, ServiceInstallerFile file) async {
+    final t = AppL10n.strings.plugins;
+    final blocked = mirrorReadBlockedReason ??
+        (isReadingMirror || _closing ? t.actionsBlockedDelivering : null);
+    if (blocked != null) throw PluginServiceInstallException(blocked);
+    _deliveryRuns++;
+    notifyListeners();
+    try {
+      await _manager.installService(info, file);
+    } finally {
+      _deliveryRuns--;
+      _signalIdle();
+      if (!isDisposed) notifyListeners();
+    }
+  }
 
   bool canDirectInstall(StorePlugin plugin) =>
       targetOf(plugin)?.supportsDirectInstall ?? plugin.supportsDirectInstall;
@@ -983,7 +1166,7 @@ class PluginsModuleController extends ChangeNotifier
   String? get mirrorReadBlockedReason {
     final t = AppL10n.strings.plugins;
     if (isSyncing) return t.actionsBlockedSyncing;
-    if (mirrorWrittenElsewhere?.call() ?? false) {
+    if (_applyingFilter || (mirrorWrittenElsewhere?.call() ?? false)) {
       return t.actionsBlockedElsewhere;
     }
     return null;
@@ -1141,7 +1324,18 @@ class PluginsModuleController extends ChangeNotifier
         first = false;
         if (isDisposed || _closing || (isCancelled?.call() ?? false)) break;
         onDelivering?.call(plugin);
-        final result = await deliver(plugin);
+        var canDeliver = true;
+        if (plugin.hasService) {
+          final info = await serviceInfoOf(plugin);
+          canDeliver = info != null &&
+              (await detectService(info)).status ==
+                  ServiceDetectionStatus.compatible;
+          if (isDisposed || _closing || (isCancelled?.call() ?? false)) break;
+        }
+        final result = canDeliver
+            ? await deliver(plugin)
+            : PluginInstallResult.failure(
+                AppL10n.strings.plugins.serviceNeedsManualInstall);
         if (result.success) sent.add(plugin);
         onDelivered?.call(plugin, result);
       }
@@ -1260,6 +1454,120 @@ class PluginsModuleController extends ChangeNotifier
     notifyListeners();
   }
 
+  // ── בחירה וקבוצות ─────────────────────────────────────────────────────────
+
+  final Set<String> _selected = {};
+
+  /// קבוצות שנשמרו, בסדר השמירה.
+  List<PluginGroup> groups = const [];
+
+  bool isSelected(StorePlugin plugin) => _selected.contains(plugin.id);
+
+  /// המסומנים שעדיין בחנות, בסדר הקטלוג.
+  List<StorePlugin> get selectedPlugins =>
+      _selectedPlugins ??= List<StorePlugin>.unmodifiable(
+        plugins.where((plugin) => _selected.contains(plugin.id)),
+      );
+  List<StorePlugin>? _selectedPlugins;
+
+  int get selectedCount => selectedPlugins.length;
+
+  void toggleSelected(StorePlugin plugin) {
+    if (!_selected.remove(plugin.id)) _selected.add(plugin.id);
+    _selectionChanged();
+  }
+
+  /// מוסיף לסימון, בלי לגעת במה שכבר מסומן.
+  void selectPlugins(Iterable<StorePlugin> toAdd) {
+    _selected.addAll(toAdd.map((plugin) => plugin.id));
+    _selectionChanged();
+  }
+
+  void clearSelection() {
+    if (_selected.isEmpty) return;
+    _selected.clear();
+    _selectionChanged();
+  }
+
+  /// מחליף את הסימון בקבוצה. מזהה שכבר אינו בחנות נשמט בשקט.
+  void applyGroup(PluginGroup group) {
+    _selected
+      ..clear()
+      ..addAll(group.ids.where(_pluginsById.containsKey));
+    _selectionChanged();
+  }
+
+  /// הסימון הנוכחי הוא בדיוק הקבוצה הזו (מה שעוד בחנות).
+  bool isGroupSelected(PluginGroup group) {
+    final wanted = group.ids.where(_pluginsById.containsKey).toSet();
+    return wanted.isNotEmpty &&
+        wanted.length == selectedCount &&
+        wanted.every(_selected.contains);
+  }
+
+  void _selectionChanged() {
+    _selectedPlugins = null;
+    // "מסומנים" שהתרוקן אינו מסנן — הרשימה לא נשארת ריקה בלי הסבר.
+    final wasSelected = installFilter == PluginInstallFilter.selected;
+    if (wasSelected && selectedCount == 0) {
+      installFilter = PluginInstallFilter.all;
+    }
+    if (wasSelected) _invalidateDerived();
+    notifyListeners();
+  }
+
+  /// שומר את הסימון כקבוצה. שם שכבר קיים (בלי הבדל רווחים ואותיות) מוחלף
+  /// במקומו. `false` — קריאה בלבד, שם ריק או שאין סימון. כשל כתיבה נזרק
+  /// בלי לשנות את הקבוצות הקיימות.
+  Future<bool> saveSelectionAsGroup(String name) async {
+    final trimmed = name.trim();
+    final ids = [for (final plugin in selectedPlugins) plugin.id];
+    if (groupsReadOnly || trimmed.isEmpty || ids.isEmpty) return false;
+    return _groupEdits.run(() async {
+      final key = trimmed.toLowerCase();
+      final group = PluginGroup(name: trimmed, ids: ids);
+      final index = groups.indexWhere((g) => g.name.toLowerCase() == key);
+      final next = index < 0
+          ? [...groups, group]
+          : [
+              for (var i = 0; i < groups.length; i++)
+                i == index ? group : groups[i],
+            ];
+      await _groupsStore?.save(next);
+      groups = next;
+      if (!isDisposed) notifyListeners();
+      return true;
+    });
+  }
+
+  bool hasGroupNamed(String name) {
+    final key = name.trim().toLowerCase();
+    return groups.any((group) => group.name.toLowerCase() == key);
+  }
+
+  Future<void> deleteGroup(PluginGroup group) => _groupEdits.run(() async {
+        if (groupsReadOnly) return;
+        // שמירה קודמת בתור עשויה להחליף את האובייקט — השם הוא זהות הקבוצה.
+        final key = group.name.trim().toLowerCase();
+        final next = [
+          for (final entry in groups)
+            if (entry.name.trim().toLowerCase() != key) entry,
+        ];
+        await _groupsStore?.save(next);
+        groups = next;
+        if (!isDisposed) notifyListeners();
+      });
+
+  bool _groupsLoaded = false;
+
+  Future<void> _loadGroups() async {
+    final store = _groupsStore;
+    if (store == null || _groupsLoaded) return;
+    _groupsLoaded = true;
+    final loaded = await store.load();
+    if (groups.isEmpty) groups = loaded;
+  }
+
   // ── תוצרים מחושבים, ממוזנים ───────────────────────────────────────────────
   // כל אלה נקראו ישירות מ-`build`, ולכן חושבו מחדש בכל בנייה של המסך — כולל
   // בכל דיווח התקדמות של הורדה. `filtered` לבדו הוא `statusOf` לכל תוסף
@@ -1273,6 +1581,7 @@ class PluginsModuleController extends ChangeNotifier
   List<PluginStoreCategory>? _shownCategories;
 
   void _invalidateDerived() {
+    _selectedPlugins = null;
     _filtered = null;
     _allTags = null;
     _updatable = null;
@@ -1287,6 +1596,7 @@ class PluginsModuleController extends ChangeNotifier
         PluginInstallFilter.newOnes => newIds.contains(plugin.id),
         PluginInstallFilter.installed => installedVersionOf(plugin) != null,
         PluginInstallFilter.notInstalled => installedVersionOf(plugin) == null,
+        PluginInstallFilter.selected => _selected.contains(plugin.id),
       };
 
   final Map<StorePlugin, List<String>> _searchTexts = Map.identity();

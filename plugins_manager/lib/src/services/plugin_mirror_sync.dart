@@ -4,6 +4,7 @@ import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/plugin_catalog.dart';
+import '../models/plugin_download_filter.dart';
 import '../models/plugin_store_category.dart';
 import '../models/plugin_store_home.dart';
 import '../models/plugin_sync_outcome.dart';
@@ -13,6 +14,7 @@ import '../models/store_plugin.dart';
 import 'download_pool.dart';
 import 'media_sniffer.dart';
 import 'plugin_build_check.dart';
+import 'plugin_compatibility.dart';
 import 'plugin_manifest_reader.dart';
 import 'plugin_mirror_store.dart';
 import 'plugin_store_client.dart';
@@ -35,6 +37,9 @@ class PluginMirrorSync {
   static const int defaultMaxConcurrentPlugins = 4;
 
   static const Duration untargetedBuildRetention = Duration(days: 60);
+
+  /// תקופת שמירה קצרה רק כשבילד מחליף תקין נשאר במראה.
+  static const Duration supersededBuildRetention = Duration(days: 7);
 
   final PluginStoreClient client;
   final PluginMirrorStore store;
@@ -59,6 +64,7 @@ class PluginMirrorSync {
     List<String> appVersions = const [],
     void Function(PluginSyncProgress progress)? onProgress,
     bool Function()? isCancelled,
+    PluginDownloadFilter filter = PluginDownloadFilter.none,
   }) async {
     void report(PluginSyncProgress progress) => onProgress?.call(progress);
     bool cancelRequested() => isCancelled?.call() ?? false;
@@ -82,12 +88,28 @@ class PluginMirrorSync {
       for (final plugin in previousCatalog.plugins) plugin.id: plugin,
     };
 
+    // שיוך לקטגוריות ידוע רק ממבנה החנות, ולכן עם סינון פעיל הוא נמשך לפני
+    // התכנון ולא אחרי ההורדות.
+    final earlyStructure = filter.isActive
+        ? await _syncStructure(
+            {
+              for (final raw in remote)
+                if (raw['id'] is String &&
+                    (StorePlugin.isValidId(raw['id'] as String) ||
+                        existing.containsKey(raw['id'])))
+                  raw['id'] as String,
+            },
+            previousCatalog,
+            report,
+          )
+        : null;
+
     final now = DateTime.now();
     final plans = [
       for (final raw in remote)
         if (StorePlugin.isValidId(
             raw['id'] is String ? raw['id'] as String : ''))
-          await _plan(raw, existing, appVersions, now),
+          await _plan(raw, existing, appVersions, now, filter, earlyStructure),
     ];
     final keptInvalid = <StorePlugin>[];
     for (final raw in remote) {
@@ -109,6 +131,7 @@ class PluginMirrorSync {
 
     final fetched = <String, StorePlugin>{};
     final failed = <String>[];
+    final failedIds = <String>{};
     final incompleteMedia = <String>[];
     final gate = _StorageGate();
     final versionMismatches = <String>[];
@@ -121,6 +144,9 @@ class PluginMirrorSync {
           if ((isCancelled?.call() ?? false) || gate.tripped) return;
 
           var plugin = plan.plugin;
+          final clock = Stopwatch()..start();
+          var bytes = 0;
+          void addBytes(int size) => bytes += size;
           if (plan.needsNetwork) {
             done++;
             report(
@@ -142,6 +168,7 @@ class PluginMirrorSync {
               return;
             }
             failed.add(plugin.name);
+            failedIds.add(plugin.id);
             report(
               PluginSyncProgress(
                 phase: PluginSyncPhase.warning,
@@ -153,8 +180,14 @@ class PluginMirrorSync {
             );
             return;
           }
-          final images =
-              await _syncImages(plan, plugin, report, cancelRequested, gate);
+          final images = await _syncImages(
+            plan,
+            plugin,
+            report,
+            cancelRequested,
+            gate,
+            addBytes,
+          );
           plugin = images.plugin;
           if (!images.complete && !cancelRequested()) {
             incompleteMedia.add(plugin.name);
@@ -166,12 +199,26 @@ class PluginMirrorSync {
             now,
             cancelRequested,
             gate,
+            addBytes,
           );
           plugin = files.plugin;
 
           fetched[plugin.id] = plugin;
-          if (!files.ok) failed.add(plugin.name);
+          if (!files.ok) {
+            failed.add(plugin.name);
+            failedIds.add(plugin.id);
+          }
           versionMismatches.addAll(files.versionMismatches);
+          if (plan.needsNetwork && !cancelRequested() && !gate.tripped) {
+            report(
+              PluginSyncProgress(
+                phase: PluginSyncPhase.pluginFinished,
+                message: plugin.name,
+                bytes: bytes,
+                elapsed: clock.elapsed,
+              ),
+            );
+          }
         },
     ], maxConcurrent: maxConcurrentPlugins);
 
@@ -194,7 +241,8 @@ class PluginMirrorSync {
             home: previousCatalog.home,
             categories: previousCatalog.categories,
           )
-        : await _syncStructure(syncedIds, previousCatalog, report);
+        : earlyStructure ??
+            await _syncStructure(syncedIds, previousCatalog, report);
 
     final built = PluginCatalog(
       lastSync: DateTime.now(),
@@ -206,11 +254,35 @@ class PluginMirrorSync {
       home: structure.home,
     );
     Future<PluginCatalog> saveMerged() async {
-      final merged = _mergeConcurrentAdditions(
+      var merged = _mergeConcurrentAdditions(
         built,
         previousCatalog,
         await store.load(),
       );
+      if (!partial && !cancelRequested()) {
+        final cleaned = <StorePlugin>[
+          for (final plugin in merged.plugins)
+            if (cancelRequested() ||
+                failedIds.contains(plugin.id) ||
+                !plugin.hasValidId)
+              plugin
+            else
+              await _pruneSupersededBuilds(
+                plugin,
+                existing[plugin.id],
+                appVersions,
+                now,
+              ),
+        ];
+        if (!cancelRequested()) {
+          merged = PluginCatalog(
+            lastSync: merged.lastSync,
+            plugins: cleaned,
+            categories: merged.categories,
+            home: merged.home,
+          );
+        }
+      }
       await store.save(merged);
       return merged;
     }
@@ -232,14 +304,16 @@ class PluginMirrorSync {
       );
     }
 
-    if (!partial) {
+    if (!partial && !cancelRequested()) {
       for (final plugin in catalog.plugins) {
         if (!plugin.hasValidId) continue;
         await store.pruneUnusedFiles(plugin);
       }
     }
 
-    final skipped = plans.length - done;
+    // מה שסונן לא "כבר היה מעודכן".
+    final skipped =
+        plans.length - done - plans.where((p) => p.plugin.filteredOut).length;
     report(
       PluginSyncProgress(
         phase: PluginSyncPhase.done,
@@ -257,6 +331,10 @@ class PluginMirrorSync {
       storageFailure: storageFailure,
       versionMismatches: versionMismatches,
       cancelled: cancelled,
+      filteredOut: [
+        for (final plan in plans)
+          if (plan.plugin.filteredOut) plan.plugin.name,
+      ],
       incompatible: [
         for (final plan in plans)
           if (plan.isIncompatible)
@@ -264,6 +342,14 @@ class PluginMirrorSync {
       ],
     );
   }
+
+  /// קטגוריות החנות כפי שהסנכרון מחשב אותן, בלי לכתוב דבר. כשל אינו זורק:
+  /// חוזרות הקטגוריות של [previous].
+  Future<List<PluginStoreCategory>> fetchCategories(
+    Set<String> pluginIds,
+    PluginCatalog previous,
+  ) async =>
+      (await _syncStructure(pluginIds, previous, (_) {})).categories;
 
   static PluginCatalog _mergeConcurrentAdditions(
     PluginCatalog built,
@@ -310,9 +396,29 @@ class PluginMirrorSync {
     Map<String, StorePlugin> existing,
     List<String> appVersions,
     DateTime now,
+    PluginDownloadFilter filter,
+    _StoreStructure? structure,
   ) async {
     final remote = StorePlugin.fromApi(raw, client.baseUrl);
     final previous = existing[remote.id];
+
+    if (!filter.allows(remote.id, structure?.slugsOf(remote.id) ?? const [])) {
+      return _PluginPlan(
+        plugin: remote.copyWith(
+          filteredOut: true,
+          localFiles: const {},
+          clearImagePath: true,
+          screenshotPaths: const [],
+          manifestId: remote.manifestId ?? previous?.manifestId,
+        ),
+        previous: previous,
+        needsImage: false,
+        needsScreenshots: false,
+        missingBuilds: const [],
+        isIncompatible: false,
+        needsManifestId: false,
+      );
+    }
 
     var plugin = remote.copyWith(
       imagePath: remote.remoteImageUrl.isEmpty ? null : previous?.imagePath,
@@ -368,6 +474,87 @@ class PluginMirrorSync {
       isIncompatible: targets.isEmpty && plugin.remoteDownloadUrl.isNotEmpty,
       needsManifestId: plugin.manifestId == null && keep.isNotEmpty,
     );
+  }
+
+  Future<StorePlugin> _pruneSupersededBuilds(
+    StorePlugin plugin,
+    StorePlugin? previous,
+    List<String> appVersions,
+    DateTime now,
+  ) async {
+    if (plugin.localFiles.length < 2 || plugin.manifestId == null) {
+      return plugin;
+    }
+    final entries = plugin.versionEntries;
+    final wanted = {
+      for (final target in resolveTargets(entries, appVersions)) target.version,
+    };
+    if (wanted.isEmpty) return plugin;
+
+    final files = Map.of(plugin.localFiles);
+    final verified = <String, bool>{};
+    // מהגבוה לנמוך: בילד שנמחק בעצמו אינו יכול לשמש מחליף לבילד אחר.
+    for (final build in entries) {
+      final local = files[build.version];
+      if (local == null ||
+          wanted.contains(build.version) ||
+          _recentlyTargeted(local, now, window: supersededBuildRetention)) {
+        continue;
+      }
+      for (final higher in supersedingBuilds(entries, build.version)) {
+        if (!files.containsKey(higher.version)) continue;
+        var usable = verified[higher.version];
+        if (usable == null) {
+          usable = await _isVerifiedReplacement(higher, plugin, previous);
+          verified[higher.version] = usable;
+        }
+        if (usable) {
+          files.remove(build.version);
+          break;
+        }
+      }
+    }
+    return files.length == plugin.localFiles.length
+        ? plugin
+        : plugin.copyWith(localFiles: files);
+  }
+
+  Future<bool> _isVerifiedReplacement(
+    PluginVersionEntry target,
+    StorePlugin plugin,
+    StorePlugin? previous,
+  ) async {
+    if (target.downloadUrl.isEmpty) return false;
+    try {
+      final local = plugin.localFileFor(target.version);
+      if (local == null || !await store.hasInstallableBuild(local)) {
+        return false;
+      }
+      final expected = target.sha256;
+      if (expected != null) {
+        if (local.sha256 != null && local.sha256 != expected) return false;
+      } else {
+        final known = previous?.versionEntries
+            .where((entry) => entry.version == target.version)
+            .firstOrNull;
+        if (!buildMatches(
+          target,
+          local.sourceUrl ?? known?.downloadUrl ?? '',
+          local.size,
+          recordedSha256: local.sha256,
+        )) {
+          return false;
+        }
+      }
+      return await PluginBuildCheck.verifyLocal(
+        store.absolutePath(local.relativePath),
+        local: local,
+        target: target,
+        expectedId: plugin.manifestId,
+      );
+    } on FileSystemException {
+      return false;
+    }
   }
 
   /// מסנכרן את **מבנה** החנות — הקטגוריות המנוהלות והטקסטים של דף הבית.
@@ -487,6 +674,7 @@ class PluginMirrorSync {
     void Function(PluginSyncProgress) report,
     bool Function() cancelled,
     _StorageGate gate,
+    void Function(int bytes) addBytes,
   ) async {
     var result = plugin;
     var complete = true;
@@ -504,6 +692,7 @@ class PluginMirrorSync {
           plugin.remoteImageUrl,
           p.join(dir, 'image'),
           checkCancelled: () => _throwIfCancelled(cancelled),
+          onBytesReceived: addBytes,
           rejection: _imageRejection,
         );
         result = result.copyWith(imagePath: store.relativePath(asset.path));
@@ -546,6 +735,7 @@ class PluginMirrorSync {
                 shotUrls[i],
                 p.join(dir, 'screenshot-$i'),
                 checkCancelled: () => _throwIfCancelled(cancelled),
+                onBytesReceived: addBytes,
                 rejection: _imageRejection,
               );
               downloaded[i] = store.relativePath(asset.path);
@@ -589,10 +779,13 @@ class PluginMirrorSync {
           ? null
           : AppL10n.strings.pluginsDomain.downloadedFileNotImage;
 
-  static bool _recentlyTargeted(PluginLocalFile file, DateTime now) {
+  static bool _recentlyTargeted(
+    PluginLocalFile file,
+    DateTime now, {
+    Duration window = untargetedBuildRetention,
+  }) {
     final targetedAt = file.targetedAt;
-    return targetedAt != null &&
-        now.difference(targetedAt).abs() <= untargetedBuildRetention;
+    return targetedAt != null && now.difference(targetedAt).abs() <= window;
   }
 
   /// אותה כתובת, אותה גרסת תוסף, והקובץ עדיין על הדיסק. הגרסה נדרשת כי האתר
@@ -749,6 +942,7 @@ class PluginMirrorSync {
     DateTime now,
     bool Function() cancelled,
     _StorageGate gate,
+    void Function(int bytes) addBytes,
   ) async {
     if (plan.missingBuilds.isEmpty) {
       final known = plugin.anyLocalFile;
@@ -788,9 +982,21 @@ class PluginMirrorSync {
           expectedSize: target.fileSize,
           expectedSha256: target.sha256,
           checkCancelled: () => _throwIfCancelled(cancelled),
-          rejection: (path) {
-            manifest = PluginManifestReader.read(path);
-            return buildRejection(manifest, target, manifestId);
+          onBytesReceived: addBytes,
+          rejection: (path) async {
+            final read = await PluginManifestReader.readWithRetry(
+              path,
+              checkCancelled: () => _throwIfCancelled(cancelled),
+            );
+            manifest = read.manifest;
+            final rejected = buildRejection(manifest, target, manifestId);
+            if (rejected != null && manifest == null) {
+              return AppL10n.strings.pluginsDomain
+                  .downloadedFileNotPluginDetail(
+                PluginManifestReader.describeFile(path, read.failure),
+              );
+            }
+            return rejected;
           },
         );
         files[target.version] = PluginLocalFile(

@@ -11,6 +11,7 @@ import '../../controllers/download_plan.dart' show MirrorComponent;
 import '../../controllers/launcher_update_controller.dart';
 import '../../controllers/library_module_controller.dart';
 import '../../controllers/otzaria_module_controller.dart';
+import '../../services/drive_mode.dart';
 import '../../shell/app_session.dart';
 import '../../shell/home_guidance.dart';
 import '../../shell/home_guidance_session.dart';
@@ -107,7 +108,6 @@ class HomeViewModel {
     this.reportsToSend = 0,
     this.reportsToCollect = 0,
     this.otzariaRunning = false,
-    this.toolReportsPending = 0,
     this.reportsSending = false,
     this.reportsIntro = false,
     this.searchFeedbackCollected = false,
@@ -115,12 +115,18 @@ class HomeViewModel {
     this.offersElevation = false,
     this.legacyReportsNotice = false,
     this.newPlugins = const [],
+    this.pendingPluginDecisions = const [],
     this.canLaunch = false,
     this.task = HomeTask.other,
     this.downloadBehind = false,
     this.downloadResultWaiting = false,
     this.isCheckingOnline = false,
     this.updatingLauncherFirst = false,
+    this.showSynchronizeAll = false,
+    this.canSynchronizeAll = false,
+    this.synchronizingAll = false,
+    this.synchronizationCancelling = false,
+    this.canCancelSynchronization = false,
     this.checkingNow = false,
     this.checkBlocked = false,
     this.launcher,
@@ -246,8 +252,6 @@ class HomeViewModel {
   /// הספירה קריאה בלבד, אבל איסוף דורש אוצריא סגורה.
   final bool otzariaRunning;
 
-  /// דיווחים של הכלי עצמו שממתינים בתור — נשלחים מדף הדיווחים.
-  final int toolReportsPending;
   final bool reportsSending;
   final bool reportsIntro;
   final bool searchFeedbackCollected;
@@ -257,6 +261,9 @@ class HomeViewModel {
   /// בכונן תורי דיווחים ישנים (Hive) שלא הועברו — הסבר עד "הבנתי".
   final bool legacyReportsNotice;
   final List<String> newPlugins;
+
+  /// תוספים חדשים שסינון ההורדה מחכה להחלטה עליהם (שמות).
+  final List<String> pendingPluginDecisions;
   final bool canLaunch;
   final HomeTask task;
 
@@ -269,6 +276,11 @@ class HomeViewModel {
 
   /// הכפתור הראשי מעדכן את הכלי לפני השאר — מחוון בו.
   final bool updatingLauncherFirst;
+  final bool showSynchronizeAll;
+  final bool canSynchronizeAll;
+  final bool synchronizingAll;
+  final bool synchronizationCancelling;
+  final bool canCancelSynchronization;
 
   /// "בדוק עכשיו" רץ (מקומית ואז ברשת) — מחוון במקום הקישור.
   final bool checkingNow;
@@ -290,17 +302,23 @@ class HomeViewModel {
 
   bool get readOnly => guidance.readOnly;
   bool get driveFull => guidance.driveFull;
+  bool get mirrorLocked => guidance.mirrorLocked;
+
+  /// איסוף ושליחה של דוחות כבויים רק כשגם תיקיות הנתונים אינן כתיבות.
+  bool get reportsBlocked =>
+      reportsBlockedFor(readOnly: readOnly, mirrorLocked: mirrorLocked);
 
   /// גם בכונן מוגן: הדיווחים שבו נאמרים, אף שאי אפשר לשלוח אותם מכאן.
   bool get showsReportsTile =>
-      reportsToSend > 0 ||
-      reportsToCollect > 0 ||
-      toolReportsPending > 0 ||
-      reportsSending;
+      reportsToSend > 0 || reportsToCollect > 0 || reportsSending;
 
   bool get showsNewPlugins =>
       newPlugins.isNotEmpty &&
       installedVersion != null &&
+      guidance.primary != GuidancePrimary.welcome;
+
+  bool get showsPendingPluginDecisions =>
+      pendingPluginDecisions.isNotEmpty &&
       guidance.primary != GuidancePrimary.welcome;
 }
 
@@ -455,7 +473,6 @@ HomeViewModel homeViewModelOf(AppSession s) {
     reportsToSend: s.errorReports.outboxCount,
     reportsToCollect: s.reportsToCollect,
     otzariaRunning: s.otzariaIsRunning,
-    toolReportsPending: s.appReports?.pendingCount ?? 0,
     reportsSending: s.uploadingReports || s.errorReports.isUploading,
     reportsIntro: s.showsReportsIntro,
     searchFeedbackCollected: s.searchFeedback.hasCollected,
@@ -463,12 +480,20 @@ HomeViewModel homeViewModelOf(AppSession s) {
     offersElevation: s.offersElevation,
     legacyReportsNotice: s.showsLegacyReportsNotice,
     newPlugins: [for (final plugin in s.newPluginsForHome) plugin.name],
+    pendingPluginDecisions: [
+      for (final plugin in s.pendingPluginDecisionsForHome) plugin.name,
+    ],
     canLaunch: otzaria.canLaunch,
     task: task,
     downloadBehind: s.isDownloading && task != HomeTask.downloading,
     downloadResultWaiting: s.tasks.downloadParked,
     isCheckingOnline: s.isCheckingOnline,
     updatingLauncherFirst: s.updatingLauncherFirst,
+    showSynchronizeAll: !s.readOnly && !s.shouldAskPersonalScope,
+    canSynchronizeAll: s.canSynchronizeAll,
+    synchronizingAll: s.synchronizingAll,
+    synchronizationCancelling: s.synchronizationCancelling,
+    canCancelSynchronization: s.canCancelSynchronization,
     checkingNow: s.isCheckingNow,
     checkBlocked: s.checkNowBlocked,
     launcher: launcher,

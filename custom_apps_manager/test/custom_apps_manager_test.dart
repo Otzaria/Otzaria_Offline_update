@@ -92,8 +92,9 @@ void main() {
         };
 
     Future<CustomAppsManager> managerServing(
-      List<Map<String, dynamic>> releases,
-    ) async {
+      List<Map<String, dynamic>> releases, {
+      GithubSource? source,
+    }) async {
       final m = CustomAppsManager(
         resolveMirrorDir: () async => root,
         readVersion: (_) => '1',
@@ -116,11 +117,12 @@ void main() {
           id: id,
           name: 'gh',
           sourceKind: AppSourceKind.github,
-          github: GithubSource(
-            owner: 'o',
-            repo: 'r',
-            assetPattern: GithubAssetPattern.fromAssetName('App-1.4.exe'),
-          ),
+          github: source ??
+              GithubSource(
+                owner: 'o',
+                repo: 'r',
+                assetPattern: GithubAssetPattern.fromAssetName('App-1.4.exe'),
+              ),
         ),
       );
       appDir = p.join(root, 'apps', id);
@@ -160,6 +162,84 @@ void main() {
       final stored = await m.downloadFromGithub(id);
       expect(stored.fileName, 'App-1.5.exe');
       expect(stored.version, '1.5');
+    });
+
+    test('an x64 pattern downloads the single installer of a newer release',
+        () async {
+      final m = await managerServing(
+        [
+          releaseJson('v10.7.0', [
+            'KitveiHakodeshPortable-v10.7.0.zip',
+            'KleiKodeshSetup-v10.7.0.exe',
+          ]),
+          releaseJson('v9.1.4', [
+            'KleiKodeshSetup-v9.1.4.exe',
+            'KleiKodeshSetup-v9.1.4-x86.exe',
+            'KleiKodeshSetup-v9.1.4-x64.exe',
+          ]),
+        ],
+        source: GithubSource(
+          owner: 'KleiKodesh',
+          repo: 'KleiKodeshProject',
+          assetPattern: GithubAssetPattern.fromAssetName(
+            'KleiKodeshSetup-v9.0.1-x64.exe',
+          ),
+        ),
+      );
+
+      final descriptor = (await m.load(id))!.descriptor;
+      final release = await m.peekLatestOnline(descriptor);
+      expect(release?.tagName, 'v10.7.0');
+
+      final stored = await m.downloadFromGithub(
+        id,
+        release: release,
+        releaseSource: descriptor.github,
+      );
+      expect(stored.fileName, 'KleiKodeshSetup-v10.7.0.exe');
+      expect(stored.version, '10.7.0');
+    });
+
+    test('preserves the x64 download while only the x86 asset is published',
+        () async {
+      final older = releaseJson('v7.8.1', ['npp.7.8.1.Installer.x64.exe']);
+      final releases = [older];
+      final m = await managerServing(
+        releases,
+        source: GithubSource(
+          owner: 'notepad-plus-plus',
+          repo: 'notepad-plus-plus',
+          assetPattern: GithubAssetPattern.fromAssetName(
+            'npp.7.8.1.Installer.x64.exe',
+          ),
+        ),
+      );
+      final original = await m.downloadFromGithub(id);
+
+      releases.insert(0, releaseJson('v7.8.2', ['npp.7.8.2.Installer.exe']));
+      final selected = await m.downloadFromGithub(id);
+
+      expect(selected.fileName, original.fileName);
+      expect(File(p.join(appDir, original.fileName)).existsSync(), isTrue);
+    });
+
+    test('keeps a manually authored architecture constraint during download',
+        () async {
+      final m = await managerServing(
+        [
+          releaseJson('v10.7.0', ['Helper.exe']),
+          releaseJson('v9.1.4', ['KleiKodeshSetup-v9.1.4-x64.exe']),
+        ],
+        source: const GithubSource(
+          owner: 'KleiKodesh',
+          repo: 'KleiKodeshProject',
+          assetPattern: r'^App-.*-arm64\.msi$|.*-x64\.exe$',
+        ),
+      );
+
+      final stored = await m.downloadFromGithub(id);
+
+      expect(stored.fileName, 'KleiKodeshSetup-v9.1.4-x64.exe');
     });
 
     test('a backport published after a newer release does not win', () async {
@@ -584,6 +664,184 @@ void main() {
 
       expect(built.requests, hasLength(2));
       expect(stored.version, '3.0');
+    });
+
+    test('#288: ביטול עוצר את ההורדה ולא משאיר קובץ התקנה', () async {
+      final built = await githubManager(releaseJson('v3.0', 'App-3.0.exe'));
+
+      await expectLater(
+        built.manager.downloadFromGithub(
+          'org.example.gh',
+          isCancelled: () => true,
+        ),
+        throwsA(isA<CustomAppDownloadCancelled>()),
+      );
+
+      final entry = await built.manager.load('org.example.gh');
+      expect(entry?.installer, isNull);
+      final leftovers = Directory(root)
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.contains('App-3.0'));
+      expect(leftovers, isEmpty);
+    });
+
+    test('#288: ביטול עוצר גם בקשת גרסה שממתינה לכותרות', () async {
+      final pending = Completer<http.StreamedResponse>();
+      final request = Completer<http.BaseRequest>();
+      final lateBodyCancelled = Completer<void>();
+      final lateBody = StreamController<List<int>>(
+        onCancel: lateBodyCancelled.complete,
+      );
+      final m = CustomAppsManager(
+        resolveMirrorDir: () async => root,
+        readVersion: (_) => '1',
+        githubClient: GithubAppClient(
+          httpClient: MockClient.streaming((sent, _) {
+            request.complete(sent);
+            return pending.future;
+          }),
+        ),
+      );
+      await m.add(
+        const AppDescriptor(
+          id: 'org.example.gh',
+          name: 'gh',
+          sourceKind: AppSourceKind.github,
+          github: source,
+        ),
+      );
+
+      var cancelled = false;
+      final outcome = m
+          .downloadFromGithub('org.example.gh', isCancelled: () => cancelled)
+          .then<Object>((stored) => stored, onError: (Object error) => error);
+      final sent = await request.future;
+      expect(sent.url.host, 'api.github.com');
+      cancelled = true;
+      const bound = Duration(seconds: 2);
+      try {
+        expect(await outcome.timeout(bound), isA<CustomAppDownloadCancelled>());
+        expect(sent, isA<http.AbortableRequest>());
+        await (sent as http.AbortableRequest).abortTrigger!.timeout(bound);
+      } finally {
+        pending.complete(http.StreamedResponse(lateBody.stream, 503));
+        unawaited(lateBody.close());
+      }
+      await lateBodyCancelled.future.timeout(bound);
+      expect((await m.load('org.example.gh'))?.installer, isNull);
+    });
+
+    test('#288: ביטול באמצע הזרם מוחק את הקובץ החלקי ואת מצב ההמשך', () async {
+      final latest = releaseJson('v3.0', 'App-3.0.exe');
+      final m = CustomAppsManager(
+        resolveMirrorDir: () async => root,
+        readVersion: (_) => '1',
+        githubClient: GithubAppClient(
+          httpClient: MockClient.streaming((request, _) async {
+            if (request.url.host != 'example.test') {
+              return http.StreamedResponse(
+                Stream.value(utf8.encode(jsonEncode([latest]))),
+                200,
+                headers: {'content-type': 'application/json; charset=utf-8'},
+              );
+            }
+            Stream<List<int>> body() async* {
+              yield bytes.sublist(0, 5);
+              await Future<void>.delayed(const Duration(milliseconds: 400));
+              yield bytes.sublist(5);
+            }
+
+            return http.StreamedResponse(body(), 200,
+                contentLength: bytes.length, headers: {'etag': '"x"'});
+          }),
+        ),
+      );
+      await m.add(
+        const AppDescriptor(
+          id: 'org.example.gh',
+          name: 'gh',
+          sourceKind: AppSourceKind.github,
+          github: source,
+        ),
+      );
+      var received = 0;
+
+      await expectLater(
+        m.downloadFromGithub(
+          'org.example.gh',
+          onProgress: (got, _) => received = got,
+          isCancelled: () => received > 0,
+        ),
+        throwsA(isA<CustomAppDownloadCancelled>()),
+      );
+
+      expect(received, greaterThan(0));
+      expect((await m.load('org.example.gh'))?.installer, isNull);
+      final leftovers = Directory(root)
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.contains('App-3.0'));
+      expect(leftovers, isEmpty);
+    });
+
+    test('#288: ביטול שומר רק את החלקי התקין שכבר היה לפני הניסיון', () async {
+      const name = 'App-3.0.exe';
+      final latest = releaseJson('v3.0', name);
+      const url = 'https://example.test/v3.0/$name';
+      final m = CustomAppsManager(
+        resolveMirrorDir: () async => root,
+        readVersion: (_) => '1',
+        githubClient: GithubAppClient(
+          httpClient: MockClient.streaming((request, _) async {
+            expect(request.url.toString(), url);
+            expect(request.headers['range'], 'bytes=5-');
+            return http.StreamedResponse(
+              Stream.value(bytes.sublist(5)),
+              206,
+              contentLength: 5,
+              headers: {'etag': '"x"', 'content-range': 'bytes 5-9/10'},
+            );
+          }),
+        ),
+      );
+      const id = 'org.example.gh';
+      await m.add(
+        const AppDescriptor(
+          id: id,
+          name: 'gh',
+          sourceKind: AppSourceKind.github,
+          github: source,
+        ),
+      );
+      final part = File(p.join(root, 'apps', id, '$name.part.part'));
+      final resume = File(p.join(root, 'apps', id, '$name.part.resume'));
+      final metadata = jsonEncode({
+        'url': url,
+        'expectedSize': 10,
+        'etag': '"x"',
+        'total': 10,
+        'headers': {'etag': '"x"'},
+      });
+      final previous = bytes.sublist(0, 5);
+      await part.writeAsBytes(previous);
+      await resume.writeAsString(metadata);
+
+      var received = 0;
+      await expectLater(
+        m.downloadFromGithub(
+          id,
+          release: GithubRelease.fromJson(latest),
+          releaseSource: source,
+          onProgress: (got, _) => received = got,
+          isCancelled: () => received > previous.length,
+        ),
+        throwsA(isA<CustomAppDownloadCancelled>()),
+      );
+      expect(received, 10);
+      expect(await part.readAsBytes(), previous);
+      expect(await resume.readAsString(), metadata);
+      expect((await m.load(id))?.installer, isNull);
     });
   });
 

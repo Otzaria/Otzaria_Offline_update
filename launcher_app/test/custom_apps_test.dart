@@ -11,6 +11,8 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:launcher_app/src/controllers/custom_apps_controller.dart';
 import 'package:launcher_app/src/screens/custom_apps/custom_app_detail_view.dart';
 import 'package:launcher_app/src/screens/custom_apps/custom_app_form_fields.dart';
@@ -405,9 +407,41 @@ void main() {
       await tester.pump();
 
       expect(find.text(t.downloadingAllLabel(3, 4)), findsOneWidget);
-      expect(find.text('75%'), findsOneWidget);
+      expect(find.text('87%'), findsOneWidget);
       expect(find.text(formatBytesProgress(2048, 4096)!), findsOneWidget);
       expect(stateNotifications, 0);
+    });
+
+    testWidgets('הורדה יחידה בסבב: הפס מתקדם עם הבייטים (#397)', (
+      tester,
+    ) async {
+      await addApp(tester, id: 'gh', source: AppSourceKind.github);
+      controller.downloadAllTotal = 1;
+      controller.downloadAllDone = 0;
+      controller.downloadReceived = 50;
+      controller.downloadTotal = 100;
+
+      await pumpScreen(tester, CustomAppsScreen(controller: controller));
+
+      expect(find.text('50%'), findsOneWidget);
+    });
+
+    testWidgets('הורדה ללא גודל ידוע מציגה פעילות ואת הבייטים שהתקבלו', (
+      tester,
+    ) async {
+      await addApp(tester, id: 'gh', source: AppSourceKind.github);
+      controller.downloadAllTotal = 1;
+      controller.downloadAllDone = 0;
+      controller.downloadReceived = 2048;
+      controller.downloadTotal = 0;
+
+      await pumpScreen(tester, CustomAppsScreen(controller: controller));
+
+      final row = tester.widget<InfoProgressRow>(find.byType(InfoProgressRow));
+      expect(row.progress, isNull);
+      expect(find.text(formatBytesProgress(2048, 0)!), findsOneWidget);
+      expect(find.text(stringsOf().customApps.downloadingAllLabel(0, 1)),
+          findsOneWidget);
     });
   });
 
@@ -564,6 +598,31 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('הסברי הטופס מוסתרים מאחורי אייקון מידע בריחוף (#341)',
+        (tester) async {
+      await openForm(tester);
+      final t = AppL10n.strings.customApps;
+      String tipOf(String label) => tester
+          .widget<InfoTip>(find.descendant(
+            of: find.ancestor(
+              of: find.text(label),
+              matching: find.byType(SectionLabel),
+            ),
+            matching: find.byType(InfoTip),
+          ))
+          .message;
+
+      expect(tipOf(t.formStepSource), t.formInfoSource);
+      expect(tipOf(t.formStepGithubFile), t.formInfoGithubFile);
+      expect(tipOf(t.formStepDetails), t.formInfoDetails);
+      // ההסבר עצמו אינו טקסט קבוע במסך.
+      expect(find.text(t.formInfoGithubFile), findsNothing);
+
+      await tester.tap(find.text(t.sourceFileOption));
+      await tester.pumpAndSettle();
+      expect(tipOf(t.formStepLocalFile), t.formInfoLocalFile);
+    });
+
     testWidgets('הטופס שואל אם הקובץ הוא התוכנה עצמה', (tester) async {
       await openForm(tester);
 
@@ -597,6 +656,271 @@ void main() {
       await tester.pumpAndSettle();
       expect(section().selectedAsset, installer);
       expect(section().error, isNull);
+    });
+
+    Future<void> openGithubForm(
+      WidgetTester tester,
+      Future<http.Response> Function(http.Request) respond,
+    ) async {
+      final root = p.join(tempDir.path, 'mirror');
+      controller.dispose();
+      controller = CustomAppsController(
+        mirrorRootDir: root,
+        manager: CustomAppsManager(
+          resolveMirrorDir: () async => root,
+          readVersion: (_) => null,
+          githubClient: GithubAppClient(httpClient: MockClient(respond)),
+        ),
+      );
+      await openForm(tester);
+    }
+
+    http.Response releaseResponse(List<String> names) => http.Response(
+          jsonEncode([
+            {
+              'tag_name': 'v10.0.0',
+              'assets': [
+                for (final name in names)
+                  {
+                    'name': name,
+                    'browser_download_url': 'https://example.test/$name',
+                    'size': 1,
+                  },
+              ],
+            },
+          ]),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+
+    CustomAppGithubSection githubSection(WidgetTester tester) =>
+        tester.widget(find.byType(CustomAppGithubSection));
+
+    void pasteGithubUrl(WidgetTester tester, String url) {
+      final section = githubSection(tester);
+      section.urlController.text = url;
+      section.onUrlChanged(url);
+    }
+
+    Future<void> finishGithubFetch(WidgetTester tester) async {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('#341 regression: קישור קודם נבחר שוב אחרי הבאה ידנית',
+        (tester) async {
+      final requests = <Uri>[];
+      await openGithubForm(tester, (request) async {
+        requests.add(request.url);
+        return releaseResponse([
+          request.url.path.contains('/a/') ? 'AppA-1.0.exe' : 'AppB-1.0.exe',
+        ]);
+      });
+      const first = 'https://github.com/o/a/releases/download/v1/AppA-1.0.exe';
+      pasteGithubUrl(tester, first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await finishGithubFetch(tester);
+      expect(githubSection(tester).selectedAsset?.name, 'AppA-1.0.exe');
+
+      pasteGithubUrl(tester, 'https://github.com/o/b');
+      githubSection(tester).onFetch();
+      await finishGithubFetch(tester);
+      expect(githubSection(tester).release?.assets.single.name, 'AppB-1.0.exe');
+      expect(githubSection(tester).selectedAsset, isNull);
+      expect(requests, hasLength(2));
+
+      pasteGithubUrl(tester, first);
+      await tester.pump(const Duration(milliseconds: 400));
+      await finishGithubFetch(tester);
+      expect(requests, hasLength(3));
+      expect(githubSection(tester).selectedAsset?.name, 'AppA-1.0.exe');
+    });
+
+    testWidgets('#341 regression: הקלדה מושהית ותשובות ישנות ברצף A B A',
+        (tester) async {
+      final responses = <Completer<http.Response>>[];
+      await openGithubForm(tester, (_) {
+        final response = Completer<http.Response>();
+        responses.add(response);
+        return response.future;
+      });
+      const first = 'https://github.com/o/a/releases/download/v1/AppA-1.0.exe';
+      pasteGithubUrl(tester, first.substring(0, first.length - 2));
+      await tester.pump(const Duration(milliseconds: 200));
+      pasteGithubUrl(tester, first.substring(0, first.length - 1));
+      await tester.pump(const Duration(milliseconds: 200));
+      pasteGithubUrl(tester, first);
+      await tester.pump(const Duration(milliseconds: 399));
+      expect(responses, isEmpty);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(responses, hasLength(1));
+      pasteGithubUrl(
+          tester, 'https://github.com/o/b/releases/download/v1/AppB-1.0.exe');
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(responses, hasLength(2));
+      pasteGithubUrl(tester, first);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(responses, hasLength(3));
+
+      responses[2].complete(releaseResponse(['AppA-3.0.exe']));
+      await finishGithubFetch(tester);
+      expect(githubSection(tester).selectedAsset?.name, 'AppA-3.0.exe');
+      responses[1].complete(releaseResponse(['AppB-2.0.exe']));
+      responses[0].complete(releaseResponse(['AppA-1.0.exe']));
+      await finishGithubFetch(tester);
+      expect(githubSection(tester).selectedAsset?.name, 'AppA-3.0.exe');
+      expect(githubSection(tester).isFetching, isFalse);
+    });
+
+    for (final scenario in [
+      (
+        label: 'מיגרציית כלי קודש משתמשת בבחירת ההורדה',
+        linked: 'KleiKodeshSetup-v9.0.1-x64.exe',
+        names: ['KleiKodeshSetup-v10.0.0.exe'],
+        expected: 'KleiKodeshSetup-v10.0.0.exe',
+      ),
+      (
+        label: 'התאמה עמומה נשארת לבחירה ידנית',
+        linked: 'KleiKodeshSetup-v9.0.1-x64.exe',
+        names: [
+          'KleiKodeshSetup-v10.0.0-x64.exe',
+          'KleiKodeshSetup-v10.0.1-x64.exe'
+        ],
+        expected: null,
+      ),
+      (
+        label: 'מיגרציית כלי קודש אינה בוחרת x64 עבור x86',
+        linked: 'KleiKodeshSetup-v9.0.1-x86.exe',
+        names: ['KleiKodeshSetup-v10.0.0.exe'],
+        expected: null,
+      ),
+    ]) {
+      testWidgets('#341 regression: ${scenario.label}', (tester) async {
+        await openGithubForm(
+            tester, (_) async => releaseResponse(scenario.names));
+        pasteGithubUrl(
+            tester,
+            'https://github.com/KleiKodesh/'
+            'KleiKodeshProject/releases/download/v9.0.1/${scenario.linked}');
+        await tester.pump(const Duration(milliseconds: 400));
+        await finishGithubFetch(tester);
+        expect(githubSection(tester).selectedAsset?.name, scenario.expected);
+      });
+    }
+
+    testWidgets('קישור ישיר לקובץ ב-GitHub מביא את ה-release ובוחר אותו (#341)',
+        (tester) async {
+      final root = p.join(tempDir.path, 'mirror');
+      controller.dispose();
+      controller = CustomAppsController(
+        mirrorRootDir: root,
+        manager: CustomAppsManager(
+          resolveMirrorDir: () async => root,
+          readVersion: (_) => null,
+          githubClient: GithubAppClient(
+            httpClient: MockClient((request) async => http.Response(
+                  jsonEncode([
+                    {
+                      'tag_name': 'v10.0.0',
+                      'assets': [
+                        for (final arch in ['x64', 'x86'])
+                          {
+                            'name': 'KleiKodeshSetup-v10.0.0-$arch.exe',
+                            'browser_download_url':
+                                'https://example.test/$arch',
+                            'size': 1,
+                          },
+                      ],
+                    },
+                  ]),
+                  200,
+                  headers: {'content-type': 'application/json'},
+                )),
+          ),
+        ),
+      );
+      await openForm(tester);
+      CustomAppGithubSection section() => tester.widget<CustomAppGithubSection>(
+            find.byType(CustomAppGithubSection),
+          );
+
+      section().urlController.text = 'https://github.com/KleiKodesh/'
+          'KleiKodeshProject/releases/download/v9.0.1/'
+          'KleiKodeshSetup-v9.0.1-x64.exe';
+      section().onUrlChanged(section().urlController.text);
+      // ההבאה מחכה להפסקה בהקלדה.
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(section().selectedAsset?.name, 'KleiKodeshSetup-v10.0.0-x64.exe');
+      expect(section().error, isNull);
+    });
+
+    testWidgets('קישור שני בזמן הבאה — התשובה של הראשון נזרקת (#341)',
+        (tester) async {
+      final root = p.join(tempDir.path, 'mirror');
+      controller.dispose();
+      controller = CustomAppsController(
+        mirrorRootDir: root,
+        manager: CustomAppsManager(
+          resolveMirrorDir: () async => root,
+          readVersion: (_) => null,
+          githubClient: GithubAppClient(
+            httpClient: MockClient((request) async {
+              final slow = request.url.path.contains('/a/');
+              if (slow) await Future<void>.delayed(const Duration(seconds: 1));
+              final name = slow ? 'AppA-1.0.exe' : 'AppB-2.0.exe';
+              return http.Response(
+                jsonEncode([
+                  {
+                    'tag_name': 'v1',
+                    'assets': [
+                      {
+                        'name': name,
+                        'browser_download_url': 'https://example.test/$name',
+                        'size': 1,
+                      },
+                    ],
+                  },
+                ]),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }),
+          ),
+        ),
+      );
+      await openForm(tester);
+      CustomAppGithubSection section() => tester.widget<CustomAppGithubSection>(
+            find.byType(CustomAppGithubSection),
+          );
+      Future<void> paste(String url) async {
+        section().urlController.text = url;
+        section().onUrlChanged(url);
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+
+      await paste('https://github.com/o/a/releases/download/v1/AppA-1.0.exe');
+      await paste('https://github.com/o/b/releases/download/v1/AppB-2.0.exe');
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      // התשובה האיטית של הקישור הראשון מגיעה אחרונה.
+      await tester.pump(const Duration(seconds: 2));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(section().selectedAsset?.name, 'AppB-2.0.exe');
+      expect(section().release?.assets.single.name, 'AppB-2.0.exe');
+      expect(section().isFetching, isFalse);
     });
 
     testWidgets('קובץ מקומי שאינו נתמך נדחה, ובחירת EXE אחריו מנקה את השגיאה',
@@ -1739,7 +2063,7 @@ void main() {
     });
 
     testWidgets('מה שכבר נבדק ונמצא מעודכן — אינו יורד שוב', (tester) async {
-      late ({int checked, int downloaded, int failed, int notChecked}) result;
+      late CustomAppsBatchDownloadResult result;
       late _FakeManager fake;
       await tester.runAsync(() async {
         final built = await fakeController({'a': '1.4.2'}, ids: ['a']);
@@ -1758,7 +2082,7 @@ void main() {
     testWidgets('an older online version never replaces the drive copy', (
       tester,
     ) async {
-      late ({int checked, int downloaded, int failed, int notChecked}) result;
+      late CustomAppsBatchDownloadResult result;
       late _FakeManager fake;
       late List<CustomAppView> outdated;
       await tester.runAsync(() async {
@@ -1792,7 +2116,7 @@ void main() {
     });
 
     testWidgets('יורדת רק התוכנה שיש לה ברשת גרסה חדשה', (tester) async {
-      late ({int checked, int downloaded, int failed, int notChecked}) result;
+      late CustomAppsBatchDownloadResult result;
       late _FakeManager fake;
       await tester.runAsync(() async {
         final built = await fakeController(
@@ -1812,9 +2136,217 @@ void main() {
       expect(result.checked, 2);
     });
 
+    test('#288: הורדה מרוכזת ניתנת לביטול גם בבדיקת הגרסאות', () async {
+      final built =
+          await fakeController({'a': '2.0', 'b': '2.0'}, ids: ['a', 'b']);
+      final c = built.controller;
+      addTearDown(c.dispose);
+      final fake = built.fake;
+      fake.peekGate = Completer<void>();
+      final bulk = c.downloadAllOutdated();
+      late CustomAppsBatchDownloadResult result;
+      try {
+        expect(c.isDownloadingAll, isTrue);
+        expect(c.isCheckingAll, isTrue);
+        expect(await c.download('a'), isNull);
+        await c.checkOnline(c.apps.last.descriptor);
+        expect(fake.peeked, ['a']);
+        c.cancelDownload();
+        expect(c.cancelRequested, isTrue);
+      } finally {
+        fake.peekGate!.complete();
+        result = await bulk;
+      }
+      expect(fake.peeked, ['a']);
+      expect(fake.downloaded, isEmpty);
+      expect(result.cancelled, isTrue);
+    });
+
+    test('#288: הורדה מרוכזת חסומה בזמן בדיקת גרסה בודדת', () async {
+      final built = await fakeController({'a': '2.0'}, ids: ['a']);
+      final c = built.controller;
+      addTearDown(c.dispose);
+      final fake = built.fake;
+      fake.peekGate = Completer<void>();
+      final checking = c.checkOnline(c.apps.single.descriptor);
+      try {
+        expect(c.canDownloadAll, isFalse);
+        final result = await c.downloadAllOutdated();
+        expect(result.checked, 0);
+        expect(fake.downloaded, isEmpty);
+      } finally {
+        fake.peekGate!.complete();
+        await checking;
+      }
+      expect(c.canDownloadAll, isTrue);
+      expect((await c.downloadAllOutdated()).downloaded, 1);
+      expect(fake.peeked, ['a']);
+    });
+
+    testWidgets('#288: ביטול מרוכז זמין גם בדף של תוכנה אחרת', (tester) async {
+      final t = stringsOf().customApps;
+      late CustomAppsController c;
+      late Completer<void> gate;
+      late Future<void> bulk;
+      await tester.runAsync(() async {
+        gate = Completer<void>();
+        final started = Completer<void>();
+        final setup =
+            await fakeController({'a': '2.0', 'b': '2.0'}, ids: ['a', 'b']);
+        c = setup.controller;
+        setup.fake.downloadGate = gate;
+        setup.fake.duringDownload = (_) {
+          if (!started.isCompleted) started.complete();
+        };
+        bulk = c.downloadAllOutdated();
+        await started.future;
+      });
+      addTearDown(c.dispose);
+      try {
+        await pumpScreen(tester, CustomAppsScreen(controller: c));
+        expect(c.downloadingId, 'a');
+        expect(find.text(t.cancelDownloadButton), findsOneWidget);
+        final b = find.byWidgetPredicate(
+          (w) => w is StoreItemCard && w.title == 'b',
+        );
+        tester.widget<StoreItemCard>(b).onTap();
+        await tester.pump();
+        expect(find.byType(CustomAppDetailView), findsOneWidget);
+        expect(find.text(t.cancelDownloadButton), findsOneWidget);
+      } finally {
+        await tester.runAsync(() async {
+          c.cancelDownload();
+          gate.complete();
+          await bulk;
+        });
+      }
+    });
+
+    testWidgets('#288: ביטול באמצע הורדת הכול עוצר גם את הבאות, בלי שגיאה',
+        (tester) async {
+      late CustomAppsBatchDownloadResult result;
+      late _FakeManager fake;
+      late CustomAppsController controller;
+      await tester.runAsync(() async {
+        final built = await fakeController(
+          {'a': '2.0.0', 'b': '2.0.0'},
+          ids: ['a', 'b'],
+        );
+        fake = built.fake;
+        controller = built.controller;
+        fake.duringDownload = (_) => controller.cancelDownload();
+        await controller.load();
+        result = await controller.downloadAllOutdated();
+      });
+
+      expect(fake.downloaded, hasLength(1));
+      expect(result.downloaded, 0);
+      expect(result.failed, 0);
+      expect(result.cancelled, isTrue);
+      expect(controller.errorMessage, isNull);
+      expect(controller.cancelRequested, isFalse);
+      expect(controller.downloadingId, isNull);
+      controller.dispose();
+    });
+
+    testWidgets('#288: ביטול הורדה בודדת — אין קובץ ואין הודעת שגיאה',
+        (tester) async {
+      late CustomAppsController controller;
+      CustomAppDownloadResult? result;
+      await tester.runAsync(() async {
+        final built = await fakeController({'a': '2.0.0'}, ids: ['a']);
+        controller = built.controller;
+        built.fake.duringDownload = (_) => controller.cancelDownload();
+        await controller.load();
+        result = await controller.download('a');
+      });
+
+      expect(result?.installer, isNull);
+      expect(result?.cancelled, isTrue);
+      expect(controller.errorMessage, isNull);
+      expect(controller.cancelRequested, isFalse);
+      controller.dispose();
+    });
+
+    testWidgets('ביטול קודם אינו נשאר להורדת הכול שאין בה מה להוריד',
+        (tester) async {
+      late CustomAppsController controller;
+      late CustomAppsBatchDownloadResult result;
+      await tester.runAsync(() async {
+        final built = await fakeController(
+          {'a': '2.0.0', 'b': '1.4.2'},
+          ids: ['a', 'b'],
+        );
+        controller = built.controller;
+        built.fake.duringDownload = (_) => controller.cancelDownload();
+        await controller.load();
+        await controller.download('a');
+        built.fake.duringDownload = null;
+        await controller.remove('a');
+        result = await controller.downloadAllOutdated();
+      });
+
+      expect(result.checked, 1);
+      expect(result.downloaded, 0);
+      expect(result.cancelled, isFalse);
+      controller.dispose();
+    });
+
+    testWidgets('ביטול אחרי תוכנה שנכשלה: הכשל נספר', (tester) async {
+      late CustomAppsController controller;
+      late CustomAppsBatchDownloadResult result;
+      addTearDown(AppLogger.resetForTest);
+      await tester.runAsync(() async {
+        // The failure is logged by `_guard`.
+        AppLogger.resetForTest();
+        await AppLogger.init(tempDir.path);
+        final built = await fakeController(
+          {'a': '2.0.0', 'b': '2.0.0'},
+          ids: ['a', 'b'],
+        );
+        controller = built.controller;
+        final fake = built.fake;
+        fake.duringDownload = (id) {
+          if (id == 'a') throw const SocketException('אין רשת');
+          controller.cancelDownload();
+        };
+        await controller.load();
+        result = await controller.downloadAllOutdated();
+      });
+
+      expect(result.failed, 1);
+      expect(result.downloaded, 0);
+      expect(result.cancelled, isTrue);
+      controller.dispose();
+    });
+
+    testWidgets('#288: הודעת ביטול מציינת גם בדיקה שנכשלה', (tester) async {
+      final t = stringsOf().customApps;
+      late CustomAppsController c;
+      await tester.runAsync(() async {
+        final built = await fakeController({'b': '2.0'}, ids: ['a', 'b']);
+        c = built.controller;
+        built.fake.failFor.add('a');
+        built.fake.duringDownload = (_) => c.cancelDownload();
+      });
+      addTearDown(c.dispose);
+      useViewSize(tester, const Size(1400, 2800));
+      await tester.pumpWidget(wrap(
+        CustomAppsScreen(controller: c),
+        navigatorKey: navigatorKey,
+      ));
+
+      await tester.tap(find.text(t.downloadAllButton));
+      await tester.pump();
+      expect(find.textContaining(t.downloadCancelledSnack), findsOneWidget);
+      expect(
+          find.textContaining(t.checkAllOnlineSomeFailed(1)), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
     // "לא נבדק" אינו "מעודכן" — הוא נספר בנפרד ונאמר למשתמש.
     testWidgets('תוכנה שהבדיקה שלה נכשלה נספרת ואינה יורדת', (tester) async {
-      late ({int checked, int downloaded, int failed, int notChecked}) result;
+      late CustomAppsBatchDownloadResult result;
       late _FakeManager fake;
       await tester.runAsync(() async {
         final built = await fakeController(
@@ -2822,10 +3354,18 @@ class _FakeManager extends CustomAppsManager {
 
   Completer<void>? peekGate;
 
+  /// רץ באמצע ההורדה — כאן הבדיקה לוחצת "ביטול ההורדה".
+  void Function(String id)? duringDownload;
+  Completer<void>? downloadGate;
+
   @override
-  Future<GithubRelease?> peekLatestOnline(AppDescriptor descriptor) async {
+  Future<GithubRelease?> peekLatestOnline(
+    AppDescriptor descriptor, {
+    bool Function()? isCancelled,
+  }) async {
     peeked.add(descriptor.id);
     if (peekGate case final gate?) await gate.future;
+    CustomAppDownloadCancelled.check(isCancelled);
     if (failFor.contains(descriptor.id)) throw const SocketException('אין רשת');
     final version = online[descriptor.id];
     return version == null
@@ -2843,10 +3383,14 @@ class _FakeManager extends CustomAppsManager {
     GithubRelease? release,
     GithubSource? releaseSource,
     void Function(int received, int total)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     downloaded.add(id);
     passedReleases[id] = release;
     passedSources[id] = releaseSource;
+    duringDownload?.call(id);
+    if (downloadGate case final gate?) await gate.future;
+    if (isCancelled?.call() ?? false) throw const CustomAppDownloadCancelled();
     return attachInstaller(
       id,
       sourcePath: sourceFile.path,

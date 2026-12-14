@@ -49,7 +49,6 @@ class _Assets extends SemanticSearchAssets {
     required super.removableProbe,
     required super.writeProbe,
   }) : super(
-         models: fakeModels,
          scheduler: DownloadScheduler(maxConcurrent: 4),
          freeBytesFor: (_) => null,
        );
@@ -74,7 +73,7 @@ void main() {
 
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('semantic-conn-test-');
-    github = FakeVectorsGithub()..legacyBase(version);
+    github = FakeVectorsGithub()..base(version);
   });
 
   tearDown(() async {
@@ -100,7 +99,6 @@ void main() {
       await assets.sync(
         mirrorDir: p.join(temp.path, mirrorName),
         libraryTag: libraryTagOf(version),
-        libraryTagFor: libraryTagOf,
       );
     } finally {
       assets.dispose();
@@ -179,7 +177,9 @@ void main() {
     test('a live state of asset A does not spare asset B', () async {
       final dests = await destsUnder('second');
       final live = dests['model.json']!;
-      final token = fakeModels.firstWhere((a) => a.name == 'model.json').sha256;
+      final token = fixtureModel.files
+          .firstWhere((a) => a.name == 'model.json')
+          .sha256;
       writeState(live, token);
 
       final assets = await sync(
@@ -227,7 +227,6 @@ void main() {
         assets.sync(
           mirrorDir: p.join(temp.path, 'mirror'),
           libraryTag: libraryTagOf(version),
-          libraryTagFor: libraryTagOf,
           isCancelled: () => cancelled,
         ),
         throwsA(anything),

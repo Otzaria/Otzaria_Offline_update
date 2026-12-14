@@ -332,17 +332,6 @@ class OtzariaManager {
     return best;
   }
 
-  /// The app versions of the installers the drive carries; their model
-  /// generations are what a new install there will read.
-  Future<List<String>> mirroredInstallerVersions() async {
-    final stored = await _stateStore.load();
-    final current = stored == null ? null : _verifyStoredState(stored);
-    return [
-      for (final entry in (await _mirrorFor(current)).all)
-        entry.release.tagName,
-    ];
-  }
-
   Future<OtzariaLatestRelease> peekOnlineRelease() async {
     final online = await _releaseClient.fetchLatestRelease();
     return OtzariaLatestRelease(
@@ -467,7 +456,10 @@ class OtzariaManager {
 
   OtzariaInstallState? _verifyStoredState(OtzariaInstallState stored) {
     // העתק של הלאנצ'ר שנשמר כאוצריא אינו התקנה: מזהים מחדש.
-    if (OtzariaAppLocator.isOurOwnExe(stored.launchPath)) return null;
+    if (OtzariaAppLocator.isOurOwnExe(stored.launchPath) ||
+        OtzariaAppLocator.isDownloadAssistant(p.basename(stored.launchPath))) {
+      return null;
+    }
     if (FileSystemEntity.typeSync(stored.launchPath) ==
         FileSystemEntityType.notFound) {
       return null;
@@ -605,6 +597,9 @@ class OtzariaManager {
 
   bool _verifyIsOtzaria(String candidatePath) {
     if (OtzariaAppLocator.isOurOwnExe(candidatePath)) return false;
+    if (OtzariaAppLocator.isDownloadAssistant(p.basename(candidatePath))) {
+      return false;
+    }
     if (OtzariaAppLocator.nameLooksLikeOtzaria(candidatePath)) return true;
 
     if (_platform == OtzariaTargetPlatform.macos) {

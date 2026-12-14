@@ -34,7 +34,11 @@ Future<void> _dropMediaVersion(String root) async {
   );
 }
 
-Future<void> _ageTargets(String root, Duration age) async {
+Future<void> _ageTargets(
+  String root,
+  Duration age, {
+  String? version,
+}) async {
   final store = PluginMirrorStore(root);
   final old = await store.load();
   final when = DateTime.now().subtract(age);
@@ -48,7 +52,9 @@ Future<void> _ageTargets(String root, Duration age) async {
           plugin.copyWith(
             localFiles: {
               for (final entry in plugin.localFiles.entries)
-                entry.key: entry.value.copyWith(targetedAt: when),
+                entry.key: version == null || version == entry.key
+                    ? entry.value.copyWith(targetedAt: when)
+                    : entry.value,
             },
           ),
       ],
@@ -479,6 +485,138 @@ void main() {
         expect(events.last.phase, PluginSyncPhase.done);
       },
     );
+
+    test('כל תוסף שירד מדווח את הבתים שירדו לו ואת משך ההורדה', () async {
+      final events = <PluginSyncProgress>[];
+      final site = _Site(
+        plugins: _Site.defaultPlugins(
+          screenshots: ['/api/plugins/a/s0', '/api/plugins/a/s1'],
+        ),
+      );
+      final catalog = await sync(site, events: events);
+
+      final finished = {
+        for (final e in events)
+          if (e.phase == PluginSyncPhase.pluginFinished) e.message: e,
+      };
+      int buildSize(String id) => catalog.plugins
+          .firstWhere((x) => x.id == id)
+          .localFiles
+          .values
+          .single
+          .size;
+      const pngSize = 8;
+      expect(finished.keys, unorderedEquals(['אלף', 'בית']));
+      expect(finished['אלף']!.bytes, buildSize('a') + 3 * pngSize);
+      expect(finished['בית']!.bytes, buildSize('b'));
+      expect(finished.values.every((e) => e.elapsed != null), isTrue);
+      expect(finished.values.every((e) => e.fraction == null), isTrue);
+
+      final again = <PluginSyncProgress>[];
+      await sync(site, events: again);
+      expect(
+        again.where((e) => e.phase == PluginSyncPhase.pluginFinished),
+        isEmpty,
+      );
+    });
+
+    test('סנכרון שבוטל באמצע אינו מדווח זמנים של תוספים חלקיים', () async {
+      final events = <PluginSyncProgress>[];
+      var cancelled = false;
+      await manager(_Site()).sync(
+        onProgress: (e) {
+          events.add(e);
+          if (e.phase == PluginSyncPhase.plugin) cancelled = true;
+        },
+        isCancelled: () => cancelled,
+      );
+      expect(
+        events.where((e) => e.phase == PluginSyncPhase.pluginFinished),
+        isEmpty,
+      );
+    });
+
+    for (final acceptsRange in [true, false]) {
+      test('המשך הורדה מודד רק תעבורה חדשה (Range=$acceptsRange)', () async {
+        final bytes = pluginBytes('{"id":"manifest-a","version":"1.0.0"}');
+        final prefix = bytes.length * 3 ~/ 4;
+        final store = PluginMirrorStore(temp.path);
+        final staging = '${store.pluginFilePathNoExt('a', '1.0.0')}.download';
+        final part = File('$staging.part');
+        await part.parent.create(recursive: true);
+        await part.writeAsBytes(bytes.sublist(0, prefix));
+        await File('$staging.resume').writeAsString(jsonEncode({
+          'url': 'https://otzaria.test/api/plugins/a/download',
+          'expectedSize': null,
+          'etag': '"v1"',
+          'total': bytes.length,
+          'headers': <String, String>{},
+        }));
+        final site = _Site(plugins: [
+          {
+            'id': 'a',
+            'name': 'אלף',
+            'version': '1.0.0',
+            'downloadUrl': '/api/plugins/a/download',
+          },
+        ]);
+        final fallback = site.build();
+        addTearDown(fallback.close);
+        final transport = MockClient((request) async {
+          if (!request.url.path.endsWith('/download')) {
+            return fallback.get(request.url);
+          }
+          expect(request.headers['Range'], 'bytes=$prefix-');
+          return http.Response.bytes(
+            acceptsRange ? bytes.sublist(prefix) : bytes,
+            acceptsRange ? 206 : 200,
+            headers: {
+              if (acceptsRange)
+                'content-range':
+                    'bytes $prefix-${bytes.length - 1}/${bytes.length}',
+            },
+          );
+        });
+        final client = PluginStoreClient(
+          baseUrl: 'https://otzaria.test',
+          client: transport,
+        );
+        addTearDown(client.dispose);
+        final events = <PluginSyncProgress>[];
+        final outcome = await PluginMirrorSync(client: client, store: store)
+            .sync(onProgress: events.add);
+
+        expect(outcome.failed, isEmpty);
+        final finished = events.singleWhere(
+          (event) => event.phase == PluginSyncPhase.pluginFinished,
+        );
+        expect(finished.bytes,
+            acceptsRange ? bytes.length - prefix : bytes.length);
+        final build = outcome.catalog.plugins.single.localFiles.values.single;
+        expect(build.size, bytes.length);
+        expect(await File(store.absolutePath(build.relativePath)).readAsBytes(),
+            bytes);
+      });
+    }
+
+    test('גם מדיה שנדחתה אחרי ההורדה נכללת בתעבורה שנמדדה', () async {
+      final site = _Site()
+        ..bodies['/api/plugins/a/image'] = utf8.encode('<html>blocked</html>');
+      final events = <PluginSyncProgress>[];
+      final outcome = await syncOutcome(site, events: events);
+
+      expect(outcome.incompleteMedia, ['אלף']);
+      final finished = events.singleWhere((event) =>
+          event.phase == PluginSyncPhase.pluginFinished &&
+          event.message == 'אלף');
+      final build = outcome.catalog.plugins
+          .firstWhere((plugin) => plugin.id == 'a')
+          .localFiles
+          .values
+          .single;
+      expect(finished.bytes,
+          build.size + site.bodies['/api/plugins/a/image']!.length);
+    });
 
     test('דף קטגוריה שנופל שומר את החברות הקודמת מהמראה', () async {
       await sync(_Site());
@@ -1240,10 +1378,11 @@ void main() {
 
       expect(outcome.catalog.plugins.first.localFiles, isEmpty);
       expect(outcome.failed, ['אלף']);
-      expect(
-        warningsOf(events).single,
-        strings.syncPluginFileFailed('אלף', strings.downloadedFileNotPlugin),
-      );
+      final warning = warningsOf(events).single;
+      expect(warning, contains('אלף'));
+      expect(warning, contains(strings.downloadedFileNotPlugin));
+      expect(warning, contains('size=24'));
+      expect(warning, contains('head=3c68746d6c3e6d61'));
       final store = PluginMirrorStore(temp.path);
       expect(
         File(store.absolutePath('files/a/plugin-1.0.0.otzplugin')).existsSync(),
@@ -1639,6 +1778,243 @@ void main() {
         File(store.absolutePath('files/a/plugin-2.0.0.otzplugin')).existsSync(),
         isTrue,
       );
+    });
+
+    List<Map<String, dynamic>> site(String latest, List<String> older) => [
+          {
+            'id': 'a',
+            'name': 'אלף',
+            'version': latest,
+            'compatibleWith': '0.9.97',
+            'downloadUrl': '/api/plugins/a/download',
+            'versions': [
+              {
+                'version': latest,
+                'compatibleWith': '0.9.97',
+                'downloadUrl': '/api/plugins/a/download',
+                'isLatest': true,
+              },
+              for (final v in older)
+                {
+                  'version': v,
+                  'compatibleWith': '0.9.97',
+                  'downloadUrl': '/api/plugins/a@$v/download',
+                },
+            ],
+          },
+        ];
+
+    List<Map<String, dynamic>> splitSite() {
+      final result = site('3.0.0', ['2.0.0', '1.0.0']);
+      final plugin = result.single;
+      plugin['compatibleWith'] = '0.9.98';
+      final versions = plugin['versions'] as List<Map<String, dynamic>>;
+      versions.first['compatibleWith'] = '0.9.98';
+      for (final entry in versions.skip(1)) {
+        entry['maxAppVersion'] = '0.9.97';
+      }
+      return result;
+    }
+
+    const afterWeek = Duration(days: 8);
+
+    test('#335: מחליף בקטלוג שלא ירד אינו מוחק את הבילד הישן', () async {
+      await sync(_Site(plugins: site('1.0.0', [])), appVersions: ['0.9.97']);
+      await _ageTargets(temp.path, afterWeek);
+
+      final remote = _Site(plugins: splitSite());
+      final catalog = await sync(remote, appVersions: ['0.9.98']);
+      final plugin = catalog.plugins.single;
+      final store = PluginMirrorStore(temp.path);
+      expect(plugin.localFiles.keys.toSet(), {'1.0.0', '3.0.0'});
+      expect(plugin.installTarget('0.9.97')?.version, '1.0.0');
+      expect(await store.hasFileFor(plugin, '1.0.0'), isTrue);
+      expect(remote.requestsMatching('/download'), ['/api/plugins/a/download']);
+    });
+
+    test('#335: קישור הורדה חסר אינו מקצר את תקופת השמירה', () async {
+      await sync(_Site(plugins: site('1.0.0', [])), appVersions: ['0.9.97']);
+      await _ageTargets(temp.path, afterWeek);
+      final remote = site('2.0.0', ['1.0.0']);
+      remote.single['downloadUrl'] = '';
+      final versions = remote.single['versions'] as List<Map<String, dynamic>>;
+      versions.first['downloadUrl'] = '';
+
+      final catalog = await sync(
+        _Site(plugins: remote),
+        appVersions: ['0.9.97'],
+      );
+      final plugin = catalog.plugins.single;
+      expect(plugin.installTarget('0.9.97')?.version, '1.0.0');
+      expect(
+        await PluginMirrorStore(temp.path).hasFileFor(plugin, '1.0.0'),
+        isTrue,
+      );
+    });
+
+    test('#335: כשל בהורדת המחליף משאיר את הקובץ הישן', () async {
+      await sync(_Site(plugins: site('1.0.0', [])), appVersions: ['0.9.97']);
+      await _ageTargets(temp.path, afterWeek);
+      final failing = _Site(plugins: site('2.0.0', ['1.0.0']))
+        ..failures['/api/plugins/a/download'] = 500;
+
+      final outcome = await syncOutcome(failing, appVersions: ['0.9.97']);
+      final plugin = outcome.catalog.plugins.single;
+      expect(outcome.failed, isNotEmpty);
+      expect(plugin.localFiles.keys, ['1.0.0']);
+      expect(
+        await PluginMirrorStore(temp.path).hasFileFor(plugin, '1.0.0'),
+        isTrue,
+      );
+    });
+
+    for (final corrupt in [false, true]) {
+      test('#335: מחליף מקומי שאינו יעד סנכרון (פגום=$corrupt)', () async {
+        await sync(_Site(plugins: site('1.0.0', [])), appVersions: ['0.9.97']);
+        await sync(
+          _Site(plugins: site('2.0.0', ['1.0.0'])),
+          appVersions: ['0.9.97'],
+        );
+        await _ageTargets(temp.path, afterWeek);
+        final store = PluginMirrorStore(temp.path);
+        if (corrupt) {
+          final file =
+              File(store.absolutePath('files/a/plugin-2.0.0.otzplugin'));
+          file.writeAsBytesSync(List<int>.filled(file.lengthSync(), 0));
+        }
+
+        final catalog = await sync(
+          _Site(plugins: splitSite()),
+          appVersions: ['0.9.98'],
+        );
+        final plugin = catalog.plugins.single;
+        expect(await store.hasFileFor(plugin, '1.0.0'), corrupt);
+        expect(plugin.localFiles.containsKey('1.0.0'), corrupt);
+        expect(await store.hasFileFor(plugin, '2.0.0'), isTrue);
+      });
+    }
+
+    test('#335: שינוי SHA-256 במחליף מקומי אינו מוחק את הישן', () async {
+      await sync(_Site(plugins: site('1.0.0', [])), appVersions: ['0.9.97']);
+      await sync(
+        _Site(plugins: site('2.0.0', ['1.0.0'])),
+        appVersions: ['0.9.97'],
+      );
+      await _ageTargets(temp.path, afterWeek);
+      final remote = splitSite();
+      final versions = remote.single['versions'] as List<Map<String, dynamic>>;
+      versions[1]['sha256'] = List<String>.filled(64, '0').join();
+
+      final catalog = await sync(
+        _Site(plugins: remote),
+        appVersions: ['0.9.98'],
+      );
+      final plugin = catalog.plugins.single;
+      expect(plugin.localFiles.keys.toSet(), {'1.0.0', '2.0.0', '3.0.0'});
+      expect(
+        await PluginMirrorStore(temp.path).hasFileFor(plugin, '1.0.0'),
+        isTrue,
+      );
+    });
+
+    test('#335: ביטול אחרי ההורדה אינו מקצר את תקופת השמירה', () async {
+      await sync(_Site(plugins: site('1.0.0', [])), appVersions: ['0.9.97']);
+      await _ageTargets(temp.path, afterWeek);
+      var cancelled = false;
+      final remote = _Site(plugins: site('2.0.0', ['1.0.0']))
+        ..beforeResponse = (path) async {
+          if (path == '/api/plugins/store-home') cancelled = true;
+        };
+
+      final catalog = await sync(
+        remote,
+        appVersions: ['0.9.97'],
+        isCancelled: () => cancelled,
+      );
+      final plugin = catalog.plugins.single;
+      expect(cancelled, isTrue);
+      expect(plugin.localFiles.keys.toSet(), {'1.0.0', '2.0.0'});
+      expect(
+        await PluginMirrorStore(temp.path).hasFileFor(plugin, '1.0.0'),
+        isTrue,
+      );
+    });
+
+    test('#335: מחליף שפג תוקפו בעצמו אינו משמש למחיקה', () async {
+      await sync(_Site(plugins: site('1.0.0', [])), appVersions: ['0.9.97']);
+      await sync(
+        _Site(plugins: site('2.0.0', ['1.0.0'])),
+        appVersions: ['0.9.97'],
+      );
+      await _ageTargets(temp.path, afterWeek);
+      await _ageTargets(
+        temp.path,
+        const Duration(days: 61),
+        version: '2.0.0',
+      );
+
+      final catalog = await sync(
+        _Site(plugins: splitSite()),
+        appVersions: ['0.9.98'],
+      );
+      final plugin = catalog.plugins.single;
+      final store = PluginMirrorStore(temp.path);
+      expect(plugin.localFiles.keys.toSet(), {'1.0.0', '3.0.0'});
+      expect(plugin.installTarget('0.9.97')?.version, '1.0.0');
+      expect(await store.hasFileFor(plugin, '1.0.0'), isTrue);
+      expect(
+        File(store.absolutePath('files/a/plugin-2.0.0.otzplugin')).existsSync(),
+        isFalse,
+      );
+    });
+
+    test('#335: בילד שהוחלף נשאר בתוך השבוע הראשון', () async {
+      await sync(_Site(plugins: site('2.0.0', [])), appVersions: ['0.9.97']);
+      final store = PluginMirrorStore(temp.path);
+      final old = File(store.absolutePath('files/a/plugin-2.0.0.otzplugin'));
+      await _ageTargets(
+        temp.path,
+        PluginMirrorSync.supersededBuildRetention - const Duration(days: 1),
+      );
+
+      await sync(
+        _Site(plugins: site('2.1.0', ['2.0.0'])),
+        appVersions: ['0.9.97'],
+      );
+
+      expect(old.existsSync(), isTrue);
+    });
+
+    test('#335: בילד שעדיין עשוי להיבחר נשאר אחרי שבוע', () async {
+      await sync(_Site(plugins: versioned()), appVersions: ['0.9.96']);
+      final store = PluginMirrorStore(temp.path);
+      final old = File(store.absolutePath('files/a/plugin-1.5.0.otzplugin'));
+      await _ageTargets(
+        temp.path,
+        PluginMirrorSync.supersededBuildRetention + const Duration(days: 1),
+      );
+
+      await sync(_Site(plugins: versioned()), appVersions: ['0.9.97']);
+
+      expect(old.existsSync(), isTrue);
+    });
+
+    test('#335: בילד שבילד חדש מכסה את הטווח שלו נמחק אחרי שבוע', () async {
+      await sync(_Site(plugins: site('2.0.0', [])), appVersions: ['0.9.97']);
+      final store = PluginMirrorStore(temp.path);
+      final old = File(store.absolutePath('files/a/plugin-2.0.0.otzplugin'));
+      await _ageTargets(
+        temp.path,
+        PluginMirrorSync.supersededBuildRetention + const Duration(days: 1),
+      );
+
+      final catalog = await sync(
+        _Site(plugins: site('2.1.0', ['2.0.0'])),
+        appVersions: ['0.9.97'],
+      );
+
+      expect(catalog.plugins.single.localFiles.keys, ['2.1.0']);
+      expect(old.existsSync(), isFalse);
     });
 
     test('אוצריא שעודכנה זה עתה — הבילד הקודם נשאר לתקופת החסד', () async {

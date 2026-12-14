@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 
 import 'package:flutter/foundation.dart';
 import 'package:library_manager/library_manager.dart';
@@ -8,6 +9,7 @@ import 'package:seforim_library_updater/seforim_library_updater.dart';
 
 import '../services/app_logger.dart';
 import '../services/elevation.dart';
+import '../services/failure_text.dart';
 import '../services/storage_failure.dart';
 import '../settings/app_settings.dart' show SemanticDownloadPreference;
 import 'dispose_guard.dart';
@@ -80,8 +82,8 @@ class LibraryModuleController extends ChangeNotifier
     Future<String?> Function()? otzariaAppVersion,
     Future<String?> Function()? mirroredOtzariaUpdate,
     Future<int?> Function()? mirroredReadableDbSchema,
-    Future<List<String>> Function()? mirroredOtzariaVersions,
     OtzariaInstanceLock? instanceLock,
+    bool mirrorReadOnly = false,
     LibraryManager? manager,
   })  : _mirroredOtzariaUpdate = mirroredOtzariaUpdate,
         _mirroredReadableDbSchema = mirroredReadableDbSchema,
@@ -93,9 +95,11 @@ class LibraryModuleController extends ChangeNotifier
               otzariaLaunchPath: otzariaLaunchPath,
               otzariaAppVersion: otzariaAppVersion,
               mirroredReadableDbSchema: mirroredReadableDbSchema,
-              mirroredOtzariaVersions: mirroredOtzariaVersions,
               instanceLock: instanceLock,
-            );
+              mirrorReadOnly: mirrorReadOnly,
+            ) {
+    _manager.onPostCrashVerify = _setVerifyingAfterInterruption;
+  }
 
   final Future<String?> Function()? _mirroredOtzariaUpdate;
 
@@ -222,6 +226,20 @@ class LibraryModuleController extends ChangeNotifier
 
   /// כשל בקריאת המסד המקומי מובחן מכשל במראה כדי להציג את המקור הנכון.
   bool localDbUnreadable = false;
+
+  /// בדיקת התקינות אחרי עדכון שנקטע רצה עכשיו; המסך מסביר את ההמתנה.
+  bool verifyingAfterInterruption = false;
+
+  void _setVerifyingAfterInterruption(bool verifying) {
+    if (isDisposed || verifyingAfterInterruption == verifying) return;
+    verifyingAfterInterruption = verifying;
+    AppLogger.maybeInstance?.info(
+      verifying
+          ? 'post-interruption db check: started'
+          : 'post-interruption db check: finished',
+    );
+    notifyListeners();
+  }
 
   /// `true` אם checkForUpdate האחרון זיהה שאין DB בכלל עדיין (התקנה
   /// טרייה) — ה-UI יכול להציג "מוריד ספרייה בפעם הראשונה" במקום "מעדכן".
@@ -489,6 +507,17 @@ class LibraryModuleController extends ChangeNotifier
     await checkForUpdate(fresh: true);
   }
 
+  /// "הוספת מחשב ידנית" בהגדרות: מחשב שהכונן לא חובר אליו.
+  Future<void> registerMachineManually(String name, int version) async {
+    try {
+      await _manager.registerMachineManually(name: name, version: version);
+    } catch (e, st) {
+      AppLogger.instance.error('רישום מחשב ידנית נכשל', e, st);
+    }
+    _refreshDownloadSize();
+    await checkForUpdate(fresh: true);
+  }
+
   int _sizeRun = 0;
 
   /// מחשב את החסם מחדש אחרי שינוי מצב או רישום — מההצצה האחרונה בלבד, בלי
@@ -721,6 +750,10 @@ class LibraryModuleController extends ChangeNotifier
   bool get _hasOnlineDbUpdate {
     final online = onlineLatestVersion;
     if (online == null) return false;
+    if (personalUpdateMode &&
+        (_lastCheck?.personalMirrorNeedsDownload ?? false)) {
+      return true;
+    }
     if (_readableMirrorCurrent) return false;
     // מראה ריקה = יש מה להוריד, נקודה. הנפילה לגרסת המסד החי השוותה את הרשת
     // למחשב הזה במקום לכונן, ולכן כונן ריק במחשב שיש עליו אוצריא מעודכנת
@@ -1034,6 +1067,8 @@ class LibraryModuleController extends ChangeNotifier
               CompanionAsset.talmud => t.companionTalmudName,
               CompanionAsset.catalog => t.companionCatalogName,
               CompanionAsset.dictionary => t.companionDictionaryName,
+              CompanionAsset.biographies => t.companionBiographiesName,
+              CompanionAsset.biographyLinks => t.companionBiographyLinksName,
             })
         .join(', ');
   }
@@ -1087,8 +1122,7 @@ class LibraryModuleController extends ChangeNotifier
       _lastCheck = check;
       if (check.semanticStatus case final s? when !check.semanticAllClear) {
         AppLogger.maybeInstance?.info(
-          'חיפוש חכם בכונן: מצב=${s.state.name} סיבה=${s.reason.name} '
-          'drive=${s.driveGenerations} installed=${s.installedGeneration}',
+          'חיפוש חכם בכונן: מצב=${s.state.name} סיבה=${s.reason.name}',
         );
       }
       isFreshInstall = check.isFreshInstall;
@@ -1153,7 +1187,7 @@ class LibraryModuleController extends ChangeNotifier
       targetVersion = null;
     } catch (e, st) {
       status = LibraryModuleStatus.error;
-      errorMessage = e.toString();
+      errorMessage = describeFailure(e);
       _lastCheck = null;
       mirrorSemanticIncompatibility = null;
       localDbUnreadable = e is LocalDbUnreadableException;
@@ -1248,20 +1282,16 @@ class LibraryModuleController extends ChangeNotifier
   Future<String?> _otzariaFirstVersion(LibraryUpdateCheckResult check) async {
     final version = await _mirroredOtzariaUpdate?.call();
     if (version == null) return null;
-    final semantic = check.semanticStatus;
-    final generation = semantic?.required?.generation;
-    final changesSemantic = semantic != null &&
-        semantic.state != SmartSearchState.notInUse &&
-        OtzariaCapabilities.semanticGenerationForAppVersion(version) !=
-            generation;
-    if (!changesSemantic) {
-      if (!check.needsNewerOtzaria) return null;
-      final readable =
-          OtzariaCapabilities.readableDbSchemaForAppVersion(version);
-      final current = check.readableDbSchemaVersion;
-      if (readable == null || current == null || readable <= current) {
-        return null;
-      }
+    final reason = check.semanticIncompatibility?.reason;
+    if (reason == SemanticIncompatibilityReason.updateOtzaria ||
+        reason == SemanticIncompatibilityReason.otzariaUnproven) {
+      return version;
+    }
+    if (!check.needsNewerOtzaria) return null;
+    final readable = OtzariaCapabilities.readableDbSchemaForAppVersion(version);
+    final current = check.readableDbSchemaVersion;
+    if (readable == null || current == null || readable <= current) {
+      return null;
     }
     return version;
   }
@@ -1410,7 +1440,7 @@ class LibraryModuleController extends ChangeNotifier
               companionFailures.containsKey(
                   AppL10n.strings.libraryDomain.companionSemanticName))) {
         errorMessage = applyNote =
-            _companionFailureNote(companionFailures.keys, semanticUnconfirmed);
+            _companionFailureNote(companionFailures, semanticUnconfirmed);
         needsElevation = companionFailures.values.any(Elevation.isAccessDenied);
         if (companionFailures
             .containsKey(AppL10n.strings.libraryDomain.companionSemanticName)) {
@@ -1434,7 +1464,7 @@ class LibraryModuleController extends ChangeNotifier
       status = LibraryModuleStatus.error;
       // מסד שיושב בתיקייה מוגנת (Program Files) נכשל כאן, וההודעה של מערכת
       // ההפעלה לבדה אינה אומרת למשתמש מה לעשות.
-      errorMessage = Elevation.describe(e);
+      errorMessage = describeFailure(e);
       needsElevation = Elevation.isAccessDenied(e);
       canRetryWithFullDownload =
           !useFullDownloadFallback && check.canFallBackToFullDownload;
@@ -1457,20 +1487,34 @@ class LibraryModuleController extends ChangeNotifier
       };
 
   String _companionFailureNote(
-    Iterable<String> names,
+    Map<String, Object> failures,
     SmartSearchStatus? unconfirmed,
   ) {
     final t = AppL10n.strings.libraryDomain;
     final semantic = t.companionSemanticName;
-    final others = names.where((name) => name != semantic);
+    final others = failures.keys.where((name) => name != semantic);
     final unconfirmedNote =
         unconfirmed == null ? null : smartSearchNote(unconfirmed);
+    // בלי הסיבה עצמה המשתמש רואה רק "נכשלה", ואין לו מה לתקן או לדווח.
+    final reasons = [
+      for (final MapEntry(:key, :value) in failures.entries)
+        if (key != semantic || unconfirmedNote == null)
+          '$key: ${_failureReason(value)}',
+    ];
     return [
       if (others.isNotEmpty) t.companionsInstallFailed(others.join(', ')),
-      if (names.contains(semantic))
+      if (failures.containsKey(semantic))
         unconfirmedNote ?? t.companionsInstallFailed(semantic),
+      ...reasons,
     ].join('\n');
   }
+
+  static String _failureReason(Object error) => switch (error) {
+        StateError(:final message) => message,
+        FileSystemException(:final message, :final path, osError: null) =>
+          path == null || message.contains(path) ? message : '$message ($path)',
+        _ => '$error',
+      };
 
   /// שלב שיכול להימשך דקות בלי לדווח בייטים ובלי אחוזים. אימות ה-hash
   /// שבמסלול הדלתא **אינו** כזה — הוא מדווח `verifyProgress`.
@@ -1576,6 +1620,7 @@ class LibraryModuleController extends ChangeNotifier
   @override
   void dispose() {
     _stopStageClock();
+    _manager.onPostCrashVerify = null;
     _manager.dispose();
     super.dispose();
   }

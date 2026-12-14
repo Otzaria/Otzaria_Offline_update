@@ -348,6 +348,36 @@ void main() {
       expect(body, isNot(contains('מוכנות ללימוד')));
     });
 
+    testWidgets('הערה עם סיבה גולמית — הסיבה בפרטים הטכניים, לא בשורה',
+        (tester) async {
+      await show(tester, 'libraryNoteWithReason');
+      expect(find.text('התקנת החיפוש החכם נכשלה.'), findsOneWidget);
+      final details = tester.widget<TechDetails>(find.byType(TechDetails));
+      expect(details.text, contains('FileSystemException'));
+    });
+
+    test('הערה מקומית בכמה שורות נשארת גלויה כולה', () {
+      const note = 'התקנת החיפוש החכם נכשלה.\nלא הצלחתי לשמור את ההסכמה.';
+      expect(splitNoteAtRawError(note), (body: note, details: null));
+      expect(
+        splitNoteAtRawError('א\nב: FileSystemException: x\nלא נשמרה ההסכמה'),
+        (body: 'א\nלא נשמרה ההסכמה', details: 'ב: FileSystemException: x'),
+      );
+    });
+
+    test('שם תיקייה אינו הופך סיבה מתורגמת לשגיאה גולמית', () {
+      final reason = stringsOf().libraryDomain.semanticFolderNotOwned(
+            r'C:\Error\vectors',
+          );
+      final note = 'התקנת החיפוש החכם נכשלה.\n$reason';
+      expect(splitNoteAtRawError(note), (body: note, details: null));
+    });
+
+    test('הערה גולמית כולה עוברת לפרטים הטכניים', () {
+      const note = 'FileSystemException: denied\nOS Error: 5';
+      expect(splitNoteAtRawError(note), (body: null, details: note));
+    });
+
     testWidgets('ספרייה שדולגה עם הערה — לא "מעודכנת" בוי ירוק',
         (tester) async {
       await show(tester, 'librarySkippedNote');

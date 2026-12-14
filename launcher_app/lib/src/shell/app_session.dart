@@ -38,6 +38,7 @@ import '../services/app_logger.dart';
 import '../services/app_paths.dart';
 import '../services/background_priority.dart';
 import '../services/byte_size.dart';
+import '../services/drive_mode.dart';
 import '../services/elevation.dart';
 import '../services/file_reveal.dart';
 import '../services/mirror_junk_sweeper.dart';
@@ -68,6 +69,8 @@ class AppSession extends ChangeNotifier {
     required this.prompts,
     this.readOnly = false,
     this.driveFull = false,
+    this.mirrorLocked = false,
+    String? prefsDir,
     this.runningLocator = const RunningOtzariaLocator(),
     NoticesSeenStore? noticesStore,
     this.appReports,
@@ -82,10 +85,13 @@ class AppSession extends ChangeNotifier {
     @visibleForTesting LibraryManager? libraryManager,
     @visibleForTesting PluginsManager? pluginsManager,
     @visibleForTesting LauncherSelfUpdater? launcherUpdater,
+    @visibleForTesting AfterLauncherUpdateStore? afterLauncherUpdate,
     @visibleForTesting this.closeDeliveryPatience = const Duration(seconds: 10),
     @visibleForTesting WriteBehindPool? driveWrites,
-  })  : _noticesStore = noticesStore,
+  })  : _prefsDir = prefsDir,
+        _noticesStore = noticesStore,
         _injectedDriveWrites = driveWrites,
+        _injectedAfterLauncherUpdate = afterLauncherUpdate,
         _injectedSleepInhibitor = sleepInhibitor,
         _backgroundPriority =
             backgroundPriority ?? BackgroundPriority.instance {
@@ -93,6 +99,7 @@ class AppSession extends ChangeNotifier {
       dataDir: dataDir,
       stateDir: stateFilesDir,
       readOnly: readOnly,
+      mirrorLocked: mirrorLocked,
       manager: androidManager,
     )
       ..blockedElsewhere = (() => exitPending || _closing)
@@ -114,17 +121,19 @@ class AppSession extends ChangeNotifier {
       otzariaLaunchPath: () async => _otzaria.launchPath,
       otzariaAppVersion: () async => _otzaria.currentVersion,
       mirroredReadableDbSchema: () => _otzaria.mirroredReadableDbSchema(),
-      mirroredOtzariaVersions: () => _otzaria.mirroredInstallerVersions(),
       mirroredOtzariaUpdate: () async =>
           _otzaria.status == OtzariaModuleStatus.updateAvailable
               ? _otzaria.latestVersion
               : null,
       instanceLock: const OtzariaInstanceLock(),
+      mirrorReadOnly: readOnly,
       manager: libraryManager,
     )..addListener(_onChange);
     _plugins = PluginsModuleController(
       mirrorRootDir: p.join(dataDir, 'mirror'),
       stateDir: stateFilesDir,
+      prefsDir: readOnly ? dataDir : this.prefsDir,
+      groupsReadOnly: readOnly,
       otzariaLaunchPath: () async => _otzaria.launchPath,
       locatePluginsDb: PluginsModuleController.locateOtzariaPluginsDb,
       mirroredAppVersions: () async => [
@@ -164,7 +173,10 @@ class AppSession extends ChangeNotifier {
     _launcherUpdate =
         LauncherUpdateController(dataDir: dataDir, updater: launcherUpdater)
           ..addListener(_onChange);
-    _faq = FaqController(dataDir: stateDir);
+    _faq = FaqController(
+      dataDir: this.prefsDir,
+      readOnlyDriveDir: readOnly ? dataDir : null,
+    );
     _errorReports = (errorReports ??
         ErrorReportsController.forDrive(
           stateDir: stateDir,
@@ -192,8 +204,21 @@ class AppSession extends ChangeNotifier {
 
   String get stateFilesDir => p.join(stateDir, AppPaths.logsDirName);
 
+  final String? _prefsDir;
+
+  /// היכן ההגדרות וה-FAQ — ראו [AppPaths.prefsDir].
+  String get prefsDir => _prefsDir ?? stateDir;
+
+  /// מקור ההורדות כבוי (כונן מוגן או `mirror/` נעולה).
   final bool readOnly;
   final bool driveFull;
+
+  /// `mirror/` נעולה אך תיקיות הנתונים כתיבות — ראו [AppPaths.mirrorLocked].
+  final bool mirrorLocked;
+
+  /// איסוף ושליחה של דוחות ומשוב כבויים רק כשגם הנתונים אינם כתיבים.
+  bool get reportsBlocked =>
+      reportsBlockedFor(readOnly: readOnly, mirrorLocked: mirrorLocked);
   final SettingsController settings;
   final SessionPrompts prompts;
   final RunningOtzariaLocator runningLocator;
@@ -434,7 +459,10 @@ class AppSession extends ChangeNotifier {
     runDialog: prompts.runDialog,
     perform: recountReportsToCollect,
     onResume: () {
-      if (!readOnly) _feedbackSync.resume();
+      if (!reportsBlocked) _feedbackSync.resume();
+    },
+    onStateChanged: () {
+      if (isActive) notifyListeners();
     },
   );
 
@@ -488,7 +516,7 @@ class AppSession extends ChangeNotifier {
     unawaited(_faq.load());
     // ספירה בלבד — גם בכונן מוגן, כדי שהבית יאמר שיש בו דיווחים.
     unawaited(_errorReports.refreshOutbox());
-    if (!readOnly) _errorReports.startAutomaticPluginUpload();
+    if (!reportsBlocked) _errorReports.startAutomaticPluginUpload();
     _errorReportsIntro = _loadReportsIntro();
     unawaited(loadSemanticConsentAnswer());
     settings.addListener(_onChange);
@@ -533,6 +561,7 @@ class AppSession extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _wakeSynchronization?.call();
     _sleepInhibitor.dispose();
     _setBackground(false);
     if (LauncherCrashSession.closeGuard == confirmClose) {
@@ -581,7 +610,7 @@ class AppSession extends ChangeNotifier {
       if (running && _checkedAt != null) unawaited(_offers.request());
     }
     _offers.onRunningState(running: running);
-    if (!readOnly) _feedbackSync.onRunningState(running: running);
+    if (!reportsBlocked) _feedbackSync.onRunningState(running: running);
     _offers.resume();
     _applySettings(settings.settings);
     _syncRunningPoll();
@@ -599,6 +628,20 @@ class AppSession extends ChangeNotifier {
       _plugins.status == PluginsModuleStatus.ready
           ? _plugins.newPluginsForHome
           : const [];
+
+  /// תוספים חדשים שהסינון מחכה להחלטה עליהם. הבחירה צריכה רשת, ולכן רק במחשב
+  /// שהוכיח בריצה הזו שהוא מקוון; נשאר עד שהמשתמש מחליט.
+  List<StorePlugin> get pendingPluginDecisionsForHome {
+    if (_plugins.status != PluginsModuleStatus.ready ||
+        readOnly ||
+        !_plugins.downloadFilter.isActive ||
+        _plugins.pendingFilterDecisions.isEmpty) {
+      return const [];
+    }
+    final online =
+        onlineState(this) == true || _plugins.lastSyncOutcome != null;
+    return online ? _plugins.pendingFilterDecisions : const [];
+  }
 
   /// הכניסה לחנות: התוספים החדשים נרשמים כמוזכרים, פעם אחת במחשב.
   Future<void> markPluginsVisited() async {
@@ -647,7 +690,7 @@ class AppSession extends ChangeNotifier {
 
   /// סופר מה ממתין באוצריא לאיסוף. אם הספירה אינה זמינה נשאר המספר הקודם.
   Future<void> recountReportsToCollect() async {
-    if (readOnly || !isActive) return;
+    if (reportsBlocked || !isActive) return;
     final revision = ++_reportCountRevision;
     final counted =
         await _errorReports.countWaiting(otzariaRunning: _otzariaIsRunning);
@@ -675,6 +718,7 @@ class AppSession extends ChangeNotifier {
     final s = settings.settings;
     return {
       'readOnly': readOnly,
+      'mirrorLocked': mirrorLocked,
       'otzaria': _otzaria.status.name,
       'otzariaVersion': _otzaria.currentVersion,
       'otzariaRunning': _otzariaIsRunning,
@@ -827,6 +871,13 @@ class AppSession extends ChangeNotifier {
     await _library.forgetMachine(machineKey);
   }
 
+  /// "הוספת מחשב ידנית" בהגדרות. הרישום האוטומטי שממתין כבר לא נחוץ: יש מחשב
+  /// שקובע מאיזו גרסה מורידים.
+  Future<void> registerMachineManually(String name, int version) async {
+    await _library.registerMachineManually(name, version);
+    await afterManualRegistration();
+  }
+
   /// אחרי "רישום המחשב הזה" (לחיצה מפורשת): הרישום האוטומטי כבר לא נחוץ.
   Future<void> afterManualRegistration() async {
     if (!await _library.hasNoRegisteredMachine()) await _clearAutoRegister();
@@ -928,7 +979,11 @@ class AppSession extends ChangeNotifier {
     if (!readOnly) return false;
     final t = AppL10n.strings.readOnlyDrive;
     UiSnack.show(
-      driveFull ? t.downloadsDisabledSnackDriveFull : t.downloadsDisabledSnack,
+      mirrorLocked
+          ? t.downloadsDisabledSnackMirrorLocked
+          : driveFull
+              ? t.downloadsDisabledSnackDriveFull
+              : t.downloadsDisabledSnack,
     );
     return true;
   }
@@ -964,7 +1019,7 @@ class AppSession extends ChangeNotifier {
   }
 
   void _requestFeedbackSync() {
-    if (!readOnly && isActive) unawaited(_feedbackSync.request());
+    if (!reportsBlocked && isActive) unawaited(_feedbackSync.request());
   }
 
   Future<void> grantSemanticConsent() async {
@@ -1003,22 +1058,148 @@ class AppSession extends ChangeNotifier {
     return problem;
   }
 
-  Future<void> uploadReports() => _offers.guardedUpload(
-        blocked: () => _blockedByReadOnly() || !isActive,
-        run: (onActive) => prompts.uploadReports(
-          isCancelled: () => _reportsStopRequested,
-          onActiveChanged: onActive,
-          onUploadingChanged: (uploading) {
-            if (!isActive) return;
-            if (uploading) _reportsStopRequested = false;
-            _update(() => _uploadingReports = uploading);
-            _syncSleepInhibition();
-            _offers.resume();
-          },
-        ),
+  Future<void> uploadReports({bool confirmLargeBatch = true}) =>
+      _offers.guardedUpload(
+        blocked: () => _blockedByReadOnly() || !isActive || _closing,
+        run: (onActive) {
+          _reportsStopRequested = false;
+          return prompts.uploadReports(
+            confirmLargeBatch: confirmLargeBatch,
+            isCancelled: () => _reportsStopRequested || !isActive || _closing,
+            onActiveChanged: onActive,
+            onUploadingChanged: (uploading) {
+              if (!isActive) return;
+              _update(() => _uploadingReports = uploading);
+              _syncSleepInhibition();
+              _offers.resume();
+            },
+          );
+        },
       );
 
-  void stopReports() => _reportsStopRequested = true;
+  void stopReports() {
+    _reportsStopRequested = true;
+    _errorReports.stop();
+    if (_synchronizingAll) {
+      _update(() => _synchronizationCancelled = true);
+    }
+  }
+
+  bool _synchronizingAll = false;
+  bool _synchronizationCancelled = false;
+  VoidCallback? _wakeSynchronization;
+
+  bool get synchronizingAll => _synchronizingAll;
+  bool get synchronizationCancelling =>
+      _synchronizingAll && _synchronizationCancelled;
+  bool get canCancelSynchronization =>
+      _synchronizingAll && !_synchronizationCancelled && !exitPending;
+
+  bool get canSynchronizeAll =>
+      isActive &&
+      !_closing &&
+      !readOnly &&
+      !_provenOffline &&
+      !shouldAskPersonalScope &&
+      !_synchronizingAll &&
+      !updatingLauncherFirst &&
+      !isCheckingNow &&
+      !exitWouldInterrupt &&
+      !_offers.busy &&
+      !tasks.anyRunning &&
+      !_downloads.isPreparing;
+
+  /// The Home disclosure makes this one explicit request for selected downloads
+  /// and the existing outbox. It does not collect reports or change preferences.
+  Future<void> synchronizeAll() async {
+    if (!canSynchronizeAll) return;
+    await _withSynchronization(
+      () => launcherFirst(AfterLauncherUpdate.synchronizeAll),
+    );
+  }
+
+  Future<void> _withSynchronization(Future<void> Function() action) async {
+    _update(() {
+      _synchronizingAll = true;
+      _synchronizationCancelled = false;
+    });
+    try {
+      await _offers.holdFor(action);
+    } finally {
+      if (isActive) {
+        _update(() => _synchronizingAll = false);
+        _syncSleepInhibition();
+      }
+    }
+  }
+
+  Future<void> _continueSynchronization() async {
+    if (!_synchronizingAll) {
+      while (!canSynchronizeAll) {
+        if (!await _waitForSynchronization(() => canSynchronizeAll)) return;
+      }
+      await _withSynchronization(_synchronizeDownloadsAndReports);
+    } else {
+      await _synchronizeDownloadsAndReports();
+    }
+  }
+
+  Future<bool> _waitForSynchronization(bool Function() ready) async {
+    bool stopped() =>
+        !isActive || _closing || readOnly || _synchronizationCancelled;
+    if (stopped()) return false;
+    final changed = Completer<void>();
+    void wake() {
+      if (!changed.isCompleted && (stopped() || ready())) changed.complete();
+    }
+
+    final signals = Listenable.merge([this, _errorReports, tasks]);
+    signals.addListener(wake);
+    _wakeSynchronization = wake;
+    try {
+      wake();
+      await changed.future;
+      return !stopped();
+    } finally {
+      signals.removeListener(wake);
+      _wakeSynchronization = null;
+    }
+  }
+
+  Future<void> _synchronizeDownloadsAndReports() async {
+    if (!isActive || _closing || _synchronizationCancelled || readOnly) return;
+    if (settings.settings.hasSyncSelection) {
+      await downloadAll(forceSemantic: true);
+    }
+    if (!isActive || _closing || _synchronizationCancelled || reportsBlocked) {
+      return;
+    }
+    bool reportsReady() =>
+        !_errorReports.isUploading &&
+        !_errorReports.isCollecting &&
+        !_offers.uploadActive;
+    while (!reportsReady()) {
+      if (!await _waitForSynchronization(reportsReady)) return;
+    }
+    await uploadReports(confirmLargeBatch: false);
+  }
+
+  /// Explicit cancellation needs no second confirmation. Existing download
+  /// rollback and uploader cancellation still own the actual I/O cleanup.
+  Future<void> cancelSynchronization() async {
+    if (!isActive || !canCancelSynchronization) return;
+    _update(() => _synchronizationCancelled = true);
+    stopReports();
+    abandonPreparingDownload();
+    try {
+      await Future.wait([
+        _downloads.cancelAndWait(),
+        _launcherUpdate.cancelAndWait(),
+      ]);
+    } finally {
+      await _afterLauncherUpdate.clear();
+    }
+  }
 
   Future<void> checkOnline() async {
     if (readOnly || _isCheckingOnline) return;
@@ -1050,11 +1231,17 @@ class AppSession extends ChangeNotifier {
   bool get longTaskRunning => _downloads.isDownloading || _otherLongTask;
 
   bool get _otherLongTask =>
+      _otherLongTaskBesidesDelivery || _plugins.isUpdatingAll;
+
+  /// בלי מסירת התוספים לאוצריא: שם העבודה בתהליך אחר והמשגר רק ממתין, ולכן
+  /// אין סיבה להוריד את עדיפות הממשק שלו.
+  bool get _otherLongTaskBesidesDelivery =>
       _android.isBusy ||
-      _installingHere ||
+      _installingHereBesidesDelivery ||
       _customApps.isLearning ||
       _customApps.isDownloadingAll ||
       _plugins.isExporting ||
+      _plugins.isApplyingFilter ||
       // הסנכרון שבתוך ההורדה הוא ההורדה עצמה, לא משימה נוספת.
       (_plugins.isSyncing &&
           !_downloads.pendingComponents.contains(MirrorComponent.plugins)) ||
@@ -1062,11 +1249,13 @@ class AppSession extends ChangeNotifier {
 
   /// התקנה במחשב הזה רצה — אוצריא נסגרת, מוחלפת או נפתחת באמצעה.
   bool get _installingHere =>
+      _installingHereBesidesDelivery || _plugins.isUpdatingAll;
+
+  bool get _installingHereBesidesDelivery =>
       _library.isApplying ||
       _library.status == LibraryModuleStatus.updating ||
       _otzaria.status == OtzariaModuleStatus.installing ||
-      _customApps.isBusy ||
-      _plugins.isUpdatingAll;
+      _customApps.isBusy;
 
   /// אזורי המראה שההורדה עוד עשויה לכתוב. לפני שהתוכנית ידועה ובזמן
   /// הניקוי — כולם.
@@ -1088,6 +1277,7 @@ class AppSession extends ChangeNotifier {
         // מסירה נדחית גם בזמן העתקת החנות (`deliver`), ולכן השלב ממתין.
         if (_plugins.isSyncing ||
             _plugins.isExporting ||
+            _plugins.isApplyingFilter ||
             // רצף מסירות שממשיך ברקע — שלב שני היה שולח אותם שוב.
             _plugins.isDeliveryRunActive)
           GuidanceItem.plugins,
@@ -1158,13 +1348,14 @@ class AppSession extends ChangeNotifier {
   }
 
   void _syncSleepInhibition() {
-    // חיפוש חכם ודוחות קלים; רק עבודה כבדה מורידה עדיפות.
+    // חיפוש חכם, דוחות ומסירת תוספים לאוצריא קלים. עדיפות נמוכה בזמן שאוצריא
+    // מתקינה מרעיבה את הממשק: עצירות של 4–5 שניות (#349, #385).
     _setBackground(
-      longTaskRunning ||
+      _downloads.isDownloading ||
+          _otherLongTaskBesidesDelivery ||
           _launcherUpdate.isDownloading ||
           _library.downloadStatus == MirrorDownloadStatus.downloading ||
-          _otzaria.downloadStatus == OtzariaDownloadStatus.downloading ||
-          _plugins.isInInstallWindow,
+          _otzaria.downloadStatus == OtzariaDownloadStatus.downloading,
     );
     _syncSleep();
   }
@@ -1192,8 +1383,9 @@ class AppSession extends ChangeNotifier {
   Future<void> installLauncherUpdate() =>
       _fromLauncherPage(_launcherFlow.install);
 
+  final AfterLauncherUpdateStore? _injectedAfterLauncherUpdate;
   late final AfterLauncherUpdateStore _afterLauncherUpdate =
-      AfterLauncherUpdateStore(stateFilesDir);
+      _injectedAfterLauncherUpdate ?? AfterLauncherUpdateStore(stateFilesDir);
 
   /// הכפתור הראשי של הבית מעדכן את הכלי לפני השאר.
   bool get updatingLauncherFirst => _launcherFirstThen != null;
@@ -1203,7 +1395,28 @@ class AppSession extends ChangeNotifier {
   /// בהפעלה החדשה — או מיד, כשהכלי לא הופעל מחדש (ביטול, כשל, macOS).
   Future<void> launcherFirst(AfterLauncherUpdate then) async {
     if (_launcherFirstThen != null || !isActive) return;
+    if (then == AfterLauncherUpdate.synchronizeAll && !_synchronizingAll) {
+      return;
+    }
     final c = _launcherUpdate;
+    // בדיקה שנכשלה בעלייה או ישנה אינה הוכחה שאין גרסה חדשה — כמו בשאר הרכיבים.
+    if ((then == AfterLauncherUpdate.download ||
+            then == AfterLauncherUpdate.synchronizeAll) &&
+        !readOnly &&
+        !c.isDownloading &&
+        !(c.hasUpdateReady && c.canInstall) &&
+        OnlineCheckStamp(
+          checkedAt: c.onlineCheckedAt,
+          error: c.onlineCheckError,
+        ).needsRefresh()) {
+      _update(() => _launcherFirstThen = then);
+      try {
+        await c.checkOnline();
+      } finally {
+        if (isActive) _update(() => _launcherFirstThen = null);
+      }
+      if (!isActive || _closing) return;
+    }
     final Future<void> Function()? update = readOnly || c.isDownloading
         ? null
         : c.hasUpdateReady && c.canInstall
@@ -1236,6 +1449,8 @@ class AppSession extends ChangeNotifier {
         final items =
             deriveHomeGuidance(guidanceFactsFromSession(this)).hereItems;
         if (items.isNotEmpty) await updateHere(items);
+      case AfterLauncherUpdate.synchronizeAll:
+        await _continueSynchronization();
     }
   }
 
@@ -1272,14 +1487,28 @@ class AppSession extends ChangeNotifier {
   /// מ-[launcherFirst] הסימון נשמר רק אחרי האישור, כדי שהגיל שלו יימדד מההחלפה;
   /// סימון שלא נשמר נחשב סירוב — אחרת ההמשך היה הולך לאיבוד בהפעלה מחדש.
   Future<bool> _confirmLauncherInstall(String version) async {
-    final approved = await prompts.confirmLauncherInstall(
-      version,
-      whatsNew:
-          _whatsNewAlreadyShown ? null : _launcherUpdate.downloadedWhatsNew,
-    );
     final then = _launcherFirstThen;
+    final combined = then == AfterLauncherUpdate.synchronizeAll;
+    // This action's visible disclosure includes updating and restarting the tool.
+    // The install flow still rechecks active work before replacing it.
+    final approved = combined
+        ? _synchronizingAll &&
+            !_synchronizationCancelled &&
+            isActive &&
+            !_closing
+        : await prompts.confirmLauncherInstall(
+            version,
+            whatsNew: _whatsNewAlreadyShown
+                ? null
+                : _launcherUpdate.downloadedWhatsNew,
+          );
     if (!approved || then == null) return approved;
-    return _afterLauncherUpdate.save(then);
+    final saved = await _afterLauncherUpdate.save(then);
+    if (combined && (_synchronizationCancelled || !isActive || _closing)) {
+      await _afterLauncherUpdate.clear();
+      return false;
+    }
+    return saved;
   }
 
   Future<void> _autoInstallIfEnabled() async {
@@ -1306,6 +1535,9 @@ class AppSession extends ChangeNotifier {
     }
     final approved = await prompts.confirmCancelDownload();
     if (!approved || !isActive || !_downloads.isDownloading) return;
+    if (_synchronizingAll) {
+      _update(() => _synchronizationCancelled = true);
+    }
     _downloads.requestCancel();
   }
 
@@ -1382,6 +1614,7 @@ class AppSession extends ChangeNotifier {
   Future<bool> _closeApproved(bool approved) async {
     if (!approved) return false;
     _closing = true;
+    _wakeSynchronization?.call();
     if (_launcherFirstThen != null) await _afterLauncherUpdate.clear();
     return true;
   }
@@ -1432,6 +1665,9 @@ class AppSession extends ChangeNotifier {
 
   /// "ביטול" ב"מתכונן להורדה": המסך נסגר, והזרימה עוצרת אחרי הבדיקה ברשת.
   void abandonPreparingDownload() {
+    if (_synchronizingAll && _downloads.isPreparing) {
+      _update(() => _synchronizationCancelled = true);
+    }
     _downloads.abandonPreparing();
     tasks.abandonDownload();
   }
@@ -1491,6 +1727,7 @@ class AppSession extends ChangeNotifier {
     final t = AppL10n.strings.plugins;
     if (_plugins.isSyncing) return t.actionsBlockedSyncing;
     if (_plugins.isExporting) return t.actionsBlockedExporting;
+    if (_plugins.isApplyingFilter) return t.actionsBlockedElsewhere;
     return t.actionsBlockedDelivering;
   }
 
@@ -1671,6 +1908,7 @@ class _SessionDownloadHost implements MirrorDownloadHost {
   bool blocksComponent(MirrorComponent component) => switch (component) {
         MirrorComponent.plugins => _session._plugins.isSyncing ||
             _session._plugins.isReadingMirror ||
+            _session._plugins.isApplyingFilter ||
             _session._plugins.isUpdatingAll,
         // סנכרון עצמאי בוחר גרסאות לפי המתקין שהיה מתחלף תחתיו.
         MirrorComponent.app => _session._plugins.isSyncing,
@@ -1683,7 +1921,8 @@ class _SessionDownloadHost implements MirrorDownloadHost {
       _session.tasks.updateInProgress ||
       _session._installingHere ||
       _session._plugins.isSyncing ||
-      _session._plugins.isReadingMirror;
+      _session._plugins.isReadingMirror ||
+      _session._plugins.isApplyingFilter;
 
   @override
   void downloadBlocked() =>
@@ -1871,7 +2110,10 @@ class _SessionLauncherHost implements LauncherUpdateHost {
   final AppSession _session;
 
   @override
-  bool get isActive => _session.isActive;
+  bool get isActive =>
+      _session.isActive &&
+      (_session._launcherFirstThen != AfterLauncherUpdate.synchronizeAll ||
+          !_session._synchronizationCancelled);
 
   @override
   bool get isReadOnly => _session.readOnly;

@@ -24,11 +24,14 @@ class HomeActions {
     this.onUpdateHere = _noop,
     this.onDownload = _noop,
     this.onDownloadSemantic = _noop,
+    this.onSynchronizeAll = _noop,
+    this.onCancelSynchronization = _noop,
     this.onRetryFailedDownloads = _noop,
     this.onLaunch = _noop,
     this.onRecheck = _noop,
     this.onOpenSection = _noopSection,
     this.onOpenNewPlugins = _noop,
+    this.onOpenPluginFilter = _noop,
     this.onOpenSettings = _noop,
     this.onHelp = _noop,
     this.onToggleLanguage = _noop,
@@ -53,6 +56,8 @@ class HomeActions {
 
   /// "חיפוש חכם זמין להורדה" — מוריד בלי לשאול.
   final VoidCallback onDownloadSemantic;
+  final VoidCallback onSynchronizeAll;
+  final VoidCallback onCancelSynchronization;
 
   /// "נסה שוב" בהערה על קבצים שלא ירדו.
   final VoidCallback onRetryFailedDownloads;
@@ -62,6 +67,9 @@ class HomeActions {
 
   /// מהפס שבבית: החנות נפתחת על "חדשים".
   final VoidCallback onOpenNewPlugins;
+
+  /// מהפס של תוספים שממתינים לבחירה: דף סינון ההורדה.
+  final VoidCallback onOpenPluginFilter;
   final VoidCallback onOpenSettings;
   final VoidCallback onHelp;
   final VoidCallback onToggleLanguage;
@@ -134,6 +142,8 @@ class HomePage extends StatelessWidget {
               ..._driveNotices(context),
               ..._notices(context),
               ..._libraryNotices(context),
+              if (model.showSynchronizeAll && !model.readOnly)
+                _synchronizeAllBanner(context),
               if (foundNothingText(context, model) case final text?)
                 NoticeBanner(
                   key: ShellKeys.heroFoundNothing,
@@ -155,8 +165,12 @@ class HomePage extends StatelessWidget {
         }
         const padding = LayoutConstraints.pagePadding;
         final below = [
+          if (model.showSynchronizeAll && !model.readOnly)
+            _synchronizeAllBanner(context),
           ..._libraryNotices(context),
           if (model.showsNewPlugins) _newPluginsBanner(context),
+          if (model.showsPendingPluginDecisions)
+            _pendingPluginDecisionsBanner(context),
         ];
         final list = Center(
           child: ConstrainedBox(
@@ -207,10 +221,54 @@ class HomePage extends StatelessWidget {
     );
   }
 
+  Widget _synchronizeAllBanner(BuildContext context) {
+    final g = context.strings.guide;
+    return NoticeBanner(
+      key: ShellKeys.synchronizeAllNotice,
+      leading: const IconTile(icon: FluentIcons.arrow_sync_24_regular),
+      title: model.synchronizationCancelling
+          ? g.synchronizeAllCancelling
+          : model.synchronizingAll
+              ? g.synchronizeAllRunning
+              : g.synchronizeAllTitle,
+      body: g.synchronizeAllBody,
+      actions: [
+        if (model.synchronizingAll)
+          ActionButton.neutral(
+            key: ShellKeys.cancelSynchronization,
+            text: g.synchronizeAllCancel,
+            onPressed: model.canCancelSynchronization
+                ? actions.onCancelSynchronization
+                : null,
+          )
+        else
+          ActionButton.neutral(
+            key: ShellKeys.synchronizeAll,
+            text: g.synchronizeAllButton,
+            onPressed:
+                model.canSynchronizeAll ? actions.onSynchronizeAll : null,
+          ),
+      ],
+    );
+  }
+
   List<Widget> _driveNotices(BuildContext context) {
     if (!model.readOnly) return const [];
     final t = context.strings.readOnlyDrive;
     final full = model.driveFull;
+    if (model.mirrorLocked) {
+      return [
+        NoticeBanner(
+          key: ShellKeys.mirrorLockedNotice,
+          leading: const IconTile(
+            icon: FluentIcons.lock_closed_24_regular,
+            tone: IconTileTone.quiet,
+          ),
+          title: t.bannerTitleMirrorLocked,
+          body: t.bannerSubtitleMirrorLocked,
+        ),
+      ];
+    }
     return [
       NoticeBanner(
         key: full ? ShellKeys.driveFullNotice : ShellKeys.readOnlyNotice,
@@ -393,7 +451,7 @@ class HomePage extends StatelessWidget {
       ),
       title: t.introDialogTitle,
       // הנוסח נכתב לדו-שיח; בהודעה הפסקאות מתחברות לאחת.
-      body: (!model.readOnly
+      body: (!model.reportsBlocked
               ? t.introDialogContent
               : model.driveFull
                   ? t.introDialogContentReadOnlyDriveFull
@@ -429,6 +487,28 @@ class HomePage extends StatelessWidget {
       ],
     );
   }
+
+  Widget _pendingPluginDecisionsBanner(BuildContext context) {
+    final t = context.strings.pluginFilter;
+    final names = model.pendingPluginDecisions;
+    const shown = 3;
+    return NoticeBanner(
+      key: const ValueKey('home.pendingPluginDecisions'),
+      kind: NoticeKind.banner,
+      leading: const IconTile(icon: FluentIcons.filter_24_regular),
+      title: t.homePendingTitle(names.length),
+      body: t.homePendingBody(
+        names.take(shown).toList(),
+        names.length > shown ? names.length - shown : 0,
+      ),
+      actions: [
+        ActionButton.ghost(
+          text: t.homePendingButton,
+          onPressed: actions.onOpenPluginFilter,
+        ),
+      ],
+    );
+  }
 }
 
 /// הגיבור מציג את הכלי ברשימה שלו, ושורת המצב לא חוזרת עליו — מלבד אחוז
@@ -457,7 +537,7 @@ String _elsewhereBody(BuildContext context, HomeViewModel m, String from) {
   );
   // כמו בדף הספרייה: בכונן מוגן אין לאן לרשום.
   return m.readOnly
-      ? '$body ${context.strings.pages.libPersonalReadOnly}'
+      ? '$body ${m.mirrorLocked ? context.strings.pages.libPersonalMirrorLocked : context.strings.pages.libPersonalReadOnly}'
       : body;
 }
 
@@ -1958,7 +2038,7 @@ class _Tiles extends StatelessWidget {
           m.reportsSending
               ? (StatusKind.working, g.chipReportsSending, null)
               // בכונן מוגן אין איסוף ואין שליחה: שליחה מוחקת מהכונן.
-              : m.readOnly
+              : m.reportsBlocked
                   ? (StatusKind.locked, g.chipReportsLocked, null)
                   : m.reportsToCollect > 0
                       ? (
@@ -1970,9 +2050,7 @@ class _Tiles extends StatelessWidget {
                         )
                       : (
                           StatusKind.updateAvailable,
-                          g.chipReportsToSend(
-                            m.reportsToSend + m.toolReportsPending,
-                          ),
+                          g.chipReportsToSend(m.reportsToSend),
                           FluentIcons.send_16_regular,
                         ),
         ),
@@ -2139,8 +2217,11 @@ class _StatusBar extends StatelessWidget {
                 icon: model.driveFull
                     ? FluentIcons.storage_16_regular
                     : FluentIcons.lock_closed_16_regular,
-                label:
-                    model.driveFull ? g.driveFullSuffix : g.driveReadOnlySuffix,
+                label: model.mirrorLocked
+                    ? g.driveMirrorLockedSuffix
+                    : model.driveFull
+                        ? g.driveFullSuffix
+                        : g.driveReadOnlySuffix,
               ),
             ],
           ],

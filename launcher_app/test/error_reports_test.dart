@@ -921,6 +921,250 @@ void main() {
     });
   });
 
+  group('explicit outbox upload', () {
+    testWidgets(
+        'explicit action sends queued reports with the existing batch delay',
+        (tester) async {
+      for (var i = 0; i < 10; i++) {
+        outbox.add('queued$i');
+      }
+      final requests = <String>[];
+      final delays = <Duration>[];
+      var collectionLookups = 0;
+      final c = ErrorReportsController(
+        outbox: outbox,
+        resolveQueue: () async {
+          collectionLookups++;
+          throw StateError('must not collect from Otzaria');
+        },
+        uploader: ErrorReportUploader(
+          httpClient: MockClient((request) async {
+            requests.add(request.body);
+            return http.Response('{"success":true}', 200);
+          }),
+          clock: () => now,
+          delay: (duration) async {
+            delays.add(duration);
+            now = now.add(duration);
+          },
+        ),
+      );
+      try {
+        await c.refreshOutbox();
+        final context = await host(tester);
+        final run = uploadAllReports(
+          context,
+          errorReports: c,
+          confirmLargeBatch: false,
+        );
+        await tester.pumpAndSettle();
+        final result = await run;
+        expect(find.text(t.uploadLongDialogTitle), findsNothing);
+        expect(requests, hasLength(10));
+        expect(delays, isNotEmpty);
+        expect(outbox.reports, isEmpty);
+        expect(collectionLookups, 0);
+        expect(result?.severity, ReportsUploadSeverity.success);
+      } finally {
+        try {
+          await tester.pump(const Duration(seconds: 7));
+        } finally {
+          try {
+            await tester.pumpWidget(const SizedBox.shrink());
+          } finally {
+            c.dispose();
+          }
+        }
+      }
+    });
+
+    testWidgets('cancelled request never opens a prompt or calls the uploader',
+        (tester) async {
+      for (var i = 0; i < 10; i++) {
+        outbox.add('queued$i');
+      }
+      var requests = 0;
+      final active = <bool>[];
+      final c = controller(client: MockClient((_) async {
+        requests++;
+        return http.Response('{"success":true}', 200);
+      }));
+      try {
+        await c.refreshOutbox();
+        final context = await host(tester);
+        expect(
+          await uploadAllReports(
+            context,
+            errorReports: c,
+            isCancelled: () => true,
+            onActiveChanged: active.add,
+          ),
+          isNull,
+        );
+        expect(requests, 0);
+        expect(active, isEmpty);
+        expect(outbox.reports, hasLength(10));
+        expect(find.text(t.uploadLongDialogTitle), findsNothing);
+      } finally {
+        try {
+          await tester.pump(const Duration(seconds: 7));
+        } finally {
+          try {
+            await tester.pumpWidget(const SizedBox.shrink());
+          } finally {
+            c.dispose();
+          }
+        }
+      }
+    });
+
+    testWidgets(
+        'cancellation during the ordinary batch prompt wins over approval',
+        (tester) async {
+      for (var i = 0; i < 10; i++) {
+        outbox.add('queued$i');
+      }
+      var cancelled = false;
+      var requests = 0;
+      final active = <bool>[];
+      final c = controller(client: MockClient((_) async {
+        requests++;
+        return http.Response('{"success":true}', 200);
+      }));
+      Future<ReportsUploadOutcome?>? run;
+      try {
+        await c.refreshOutbox();
+        final context = await host(tester);
+        run = uploadAllReports(
+          context,
+          errorReports: c,
+          isCancelled: () => cancelled,
+          onActiveChanged: active.add,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(t.uploadLongDialogTitle), findsOneWidget);
+        cancelled = true;
+        await tester.tap(find.text(t.uploadLongDialogConfirm));
+        await tester.pumpAndSettle();
+        expect(await run, isNull);
+        expect(requests, 0);
+        expect(active, [true, false]);
+        expect(outbox.reports, hasLength(10));
+      } finally {
+        cancelled = true;
+        try {
+          if (find.text(t.uploadLongDialogConfirm).evaluate().isNotEmpty) {
+            await tester.tap(find.text(t.uploadLongDialogConfirm));
+            await tester.pumpAndSettle();
+          }
+          await run;
+        } finally {
+          try {
+            await tester.pump(const Duration(seconds: 7));
+          } finally {
+            try {
+              await tester.pumpWidget(const SizedBox.shrink());
+            } finally {
+              c.dispose();
+            }
+          }
+        }
+      }
+    });
+
+    testWidgets('cancellation from the uploading callback cannot start a batch',
+        (tester) async {
+      outbox.add('queued');
+      var cancelled = false;
+      var requests = 0;
+      final uploading = <bool>[];
+      final c = controller(client: MockClient((_) async {
+        requests++;
+        return http.Response('{"success":true}', 200);
+      }));
+      try {
+        await c.refreshOutbox();
+        final context = await host(tester);
+        final result = await uploadAllReports(
+          context,
+          errorReports: c,
+          confirmLargeBatch: false,
+          isCancelled: () => cancelled,
+          onUploadingChanged: (value) {
+            uploading.add(value);
+            if (value) cancelled = true;
+          },
+        );
+        expect(result, isNull);
+        expect(requests, 0);
+        expect(uploading, [true, false]);
+        expect(outbox.reports, hasLength(1));
+      } finally {
+        try {
+          await tester.pump(const Duration(seconds: 7));
+        } finally {
+          try {
+            await tester.pumpWidget(const SizedBox.shrink());
+          } finally {
+            c.dispose();
+          }
+        }
+      }
+    });
+
+    testWidgets('controller Stop cancels an explicit upload between batches',
+        (tester) async {
+      for (var i = 0; i < 10; i++) {
+        outbox.add('queued$i');
+      }
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final c = controller(delay: (_) {
+        if (!entered.isCompleted) entered.complete();
+        return release.future;
+      });
+      Future<ReportsUploadOutcome?>? run;
+      try {
+        await c.refreshOutbox();
+        final context = await host(tester);
+        run = uploadAllReports(
+          context,
+          errorReports: c,
+          confirmLargeBatch: false,
+        );
+        await tester.pumpAndSettle();
+        expect(entered.isCompleted, isTrue);
+        expect(c.isUploading, isTrue);
+        expect(outbox.reports, hasLength(2));
+        expect(find.text(t.uploadLongDialogTitle), findsNothing);
+        c.stop();
+        release.complete();
+        await tester.pumpAndSettle();
+        final result = await run;
+        expect(c.isUploading, isFalse);
+        expect(outbox.reports, hasLength(2));
+        expect(result?.severity, ReportsUploadSeverity.info);
+      } finally {
+        try {
+          c.stop();
+          if (!release.isCompleted) release.complete();
+          await tester.pumpAndSettle();
+          await run;
+        } finally {
+          try {
+            await tester.pump(const Duration(seconds: 7));
+          } finally {
+            try {
+              await tester.pumpWidget(const SizedBox.shrink());
+            } finally {
+              c.dispose();
+            }
+          }
+        }
+      }
+    });
+  });
+
   group('הבקר', () {
     group('איתור התור', () {
       late Directory temp;

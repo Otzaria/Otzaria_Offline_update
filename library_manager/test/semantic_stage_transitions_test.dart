@@ -13,10 +13,11 @@ import 'support/semantic_fixtures.dart';
 /// One vectors file over loopback, with Range + If-Range on a fixed ETag. A
 /// chunk delay keeps the body in flight while other assets work.
 class _Server {
-  _Server(this.body, {this.chunkDelay = Duration.zero});
+  _Server(this.body, {this.chunkDelay = Duration.zero, this.interruptAt});
 
   final Uint8List body;
   final Duration chunkDelay;
+  final int? interruptAt;
   final ranges = <String?>[];
   late final HttpServer _server;
 
@@ -42,6 +43,13 @@ class _Server {
           'content-range',
           'bytes $from-${body.length - 1}/${body.length}',
         );
+      }
+      if (ranges.length == 1 && interruptAt != null) {
+        // Keep the advertised length and ETag so the retry resumes from disk.
+        final socket = await response.detachSocket();
+        socket.add(chunk.sublist(0, interruptAt));
+        await socket.close();
+        return;
       }
       for (var at = 0; at < chunk.length; at += 50) {
         response.add(chunk.sublist(at, (at + 50).clamp(0, chunk.length)));
@@ -82,7 +90,6 @@ class _Assets extends SemanticSearchAssets {
     required this.onAssetProgress,
     int concurrent = 1,
   }) : super(
-         models: fakeModels,
          scheduler: DownloadScheduler(maxConcurrent: concurrent),
          freeBytesFor: (_) => null,
        );
@@ -99,7 +106,11 @@ class _ObservedDownloader extends PatchDownloader {
   _ObservedDownloader({
     required super.httpClient,
     required this.onAssetProgress,
-  }) : super(decompress: (_) async => null, maxConnections: 1);
+  }) : super(
+         decompress: (_) async => null,
+         maxConnections: 1,
+         networkRetryDelays: const [Duration.zero],
+       );
 
   final void Function(String url) onAssetProgress;
 
@@ -136,7 +147,7 @@ class _ObservedDownloader extends PatchDownloader {
 
 void main() {
   const version = 30;
-  const segmentName = 'legacy-v$version.oxv.zst';
+  final segmentName = baseSegmentName(version);
   final tag = libraryTagOf(version);
   final downloading = AppL10n.strings.libraryDomain.semanticDownloading;
 
@@ -149,12 +160,12 @@ void main() {
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('semantic-stage-');
     mirror = p.join(temp.path, 'mirror');
-    github = FakeVectorsGithub()..legacyBase(version);
+    github = FakeVectorsGithub()..base(version);
     segment = Uint8List.fromList(
       await github.client.readBytes(
         Uri.parse(
           'https://github.com/Otzaria/SeforimLibrary/releases/download/'
-          'vectors-$tag/$segmentName',
+          '${fixtureModel.prefix}$tag/$segmentName',
         ),
       ),
     );
@@ -177,7 +188,7 @@ void main() {
   }
 
   Future<void> models() =>
-      installModels(p.join(mirror, tag, SemanticSearchAssets.modelFolder));
+      installModels(p.join(mirror, tag, fixtureModel.folder));
 
   /// Every stage seen, and the one showing at each arrival of new bytes.
   Future<
@@ -203,7 +214,6 @@ void main() {
       await assets.sync(
         mirrorDir: mirror,
         libraryTag: tag,
-        libraryTagFor: libraryTagOf,
         onStage: (value) {
           stage = value;
           stages.add(value);
@@ -241,6 +251,40 @@ void main() {
       expect(File(vectorDest()).readAsBytesSync(), segment);
     },
   );
+
+  test('a retry finishes with a visible full-file verification', () async {
+    server = _Server(segment, interruptAt: 50);
+    await server.start();
+    await models();
+
+    final run = await sync();
+
+    expect(server.ranges, [null, 'bytes=50-']);
+    expect(run.atVectorBytes, isNotEmpty);
+    expect(run.atVectorBytes, everyElement(downloading));
+    expect(
+      run.stages,
+      contains(
+        AppL10n.strings.libraryDomain.exportVerifying(tag, segmentName, 100),
+      ),
+    );
+    expect(run.stages.last, downloading);
+    expect(File(vectorDest()).readAsBytesSync(), segment);
+  });
+
+  test('a corrupt prefix triggers one clean download', () async {
+    server = _Server(segment);
+    await server.start();
+    final corrupt = Uint8List.fromList(segment.sublist(0, 10))..[3] ^= 0xff;
+    await leave(vectorDest(), corrupt, Sha256Stream.ofBytes(segment));
+    await models();
+
+    final run = await sync();
+
+    expect(server.ranges, ['bytes=10-', null]);
+    expect(run.atBytes, everyElement(downloading));
+    expect(File(vectorDest()).readAsBytesSync(), segment);
+  });
 
   test('a corrupt whole file: verified, dropped, then downloaded', () async {
     server = _Server(segment);
@@ -285,13 +329,8 @@ void main() {
     );
     // A complete but corrupt model file: the engine verifies it, drops it and
     // downloads it again while the vectors are still streaming.
-    final model = fakeModels.first;
-    final modelDest = p.join(
-      mirror,
-      tag,
-      SemanticSearchAssets.modelFolder,
-      model.name,
-    );
+    final model = fixtureModel.files.first;
+    final modelDest = p.join(mirror, tag, fixtureModel.folder, model.name);
     await leave(modelDest, Uint8List(model.size), model.sha256);
 
     final run = await sync(concurrent: 3);

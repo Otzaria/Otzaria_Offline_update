@@ -11,6 +11,7 @@ import 'package:launcher_app/src/app_report/launcher_crash_session.dart';
 import 'package:launcher_app/src/controllers/app_reports_controller.dart';
 import 'package:launcher_app/src/controllers/custom_apps_controller.dart';
 import 'package:launcher_app/src/controllers/download_plan.dart';
+import 'package:launcher_app/src/controllers/error_reports_controller.dart';
 import 'package:launcher_app/src/controllers/launcher_update_controller.dart';
 import 'package:launcher_app/src/controllers/launcher_update_flow.dart';
 import 'package:launcher_app/src/controllers/library_module_controller.dart';
@@ -20,7 +21,7 @@ import 'package:launcher_app/src/controllers/search_feedback_controller.dart';
 import 'package:launcher_app/src/screens/home/home_view_model.dart';
 import 'package:launcher_app/src/self_update/launcher_release.dart';
 import 'package:launcher_app/src/self_update/launcher_release_client.dart'
-    show LauncherDownloadCancelled;
+    show LauncherDownloadCancelled, LauncherUpdateException;
 import 'package:launcher_app/src/self_update/launcher_self_updater.dart';
 import 'package:launcher_app/src/self_update/launcher_update_mirror.dart'
     show MirroredLauncherRelease;
@@ -30,6 +31,7 @@ import 'package:launcher_app/src/services/app_paths.dart';
 import 'package:launcher_app/src/services/background_priority.dart';
 import 'package:launcher_app/src/services/byte_size.dart';
 import 'package:launcher_app/src/services/notices_seen_store.dart';
+import 'package:launcher_app/src/services/plugin_groups_store.dart';
 import 'package:launcher_app/src/services/sleep_inhibitor.dart';
 import 'package:launcher_app/src/settings/app_settings.dart';
 import 'package:launcher_app/src/settings/safer_mode.dart';
@@ -54,6 +56,7 @@ import 'package:plugins_manager/plugins_manager.dart'
     show
         MirroredStoreApp,
         PluginCatalog,
+        PluginDownloadFilter,
         PluginInstallResult,
         PluginSyncOutcome,
         PluginSyncProgress,
@@ -65,6 +68,23 @@ import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import 'storage_real_engine_support.dart';
 import 'test_support.dart';
+
+OtzariaManager? _linuxOtzaria({
+  required String dataDir,
+  required String stateDir,
+  RunningOtzariaLocator runningLocator = const _NeverRunningLocator(),
+  OtzariaLauncher launcher = const OtzariaLauncher(),
+}) =>
+    Platform.isLinux
+        ? OtzariaManager(
+            dataDir: dataDir,
+            stateDir: p.join(stateDir, AppPaths.logsDirName),
+            platform: OtzariaTargetPlatform.windows,
+            runningLocator: runningLocator,
+            launcher: launcher,
+            onStateNotSaved: OtzariaModuleController.logStateNotSaved,
+          )
+        : null;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -106,7 +126,9 @@ void main() {
     LibraryManager? libraryManager,
     PluginsManager? pluginsManager,
     LauncherSelfUpdater? launcherUpdater,
+    AfterLauncherUpdateStore? afterLauncherUpdate,
     SearchFeedbackController? searchFeedback,
+    ErrorReportsController? errorReports,
     Duration closeDeliveryPatience = const Duration(seconds: 10),
     WriteBehindPool? driveWrites,
   }) {
@@ -123,11 +145,18 @@ void main() {
       backgroundPriority:
           background ?? BackgroundPriority(platformSwitch: (_) => true),
       otzariaLauncher: launcher,
-      otzariaManager: otzariaManager,
+      otzariaManager: otzariaManager ??
+          _linuxOtzaria(
+            dataDir: tempDir.path,
+            stateDir: tempDir.path,
+            launcher: launcher,
+          ),
       libraryManager: libraryManager,
       pluginsManager: pluginsManager,
       launcherUpdater: launcherUpdater,
+      afterLauncherUpdate: afterLauncherUpdate,
       searchFeedback: searchFeedback,
+      errorReports: errorReports,
       closeDeliveryPatience: closeDeliveryPatience,
       driveWrites: driveWrites,
     );
@@ -143,6 +172,51 @@ void main() {
     for (var i = 0; i < 200 && !done(); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
+  }
+
+  for (final mirrorLocked in [false, true]) {
+    test(
+        'locked drive keeps its plugin groups visible: mirrorLocked=$mirrorLocked',
+        () async {
+      final drive = Directory(p.join(tempDir.path, 'drive'))..createSync();
+      final machine = Directory(p.join(tempDir.path, 'machine'))..createSync();
+      const group = PluginGroup(name: 'Drive group', ids: ['plugin-a']);
+      await PluginGroupsStore(drive.path).save([group]);
+      await PluginGroupsStore(machine.path).save([
+        const PluginGroup(name: 'Unrelated machine group', ids: ['plugin-b']),
+      ]);
+      final s = AppSession(
+        dataDir: drive.path,
+        stateDir: mirrorLocked ? drive.path : machine.path,
+        prefsDir: machine.path,
+        settings: settings,
+        prompts: prompts,
+        readOnly: true,
+        mirrorLocked: mirrorLocked,
+        runningLocator: const _NeverRunningLocator(),
+        otzariaManager: _linuxOtzaria(
+          dataDir: drive.path,
+          stateDir: machine.path,
+        ),
+      );
+      sessions.add(s);
+      s.otzaria.status = OtzariaModuleStatus.upToDate;
+      await s.plugins.load();
+
+      expect(s.plugins.groups.map((g) => g.name), ['Drive group']);
+      await s.plugins.deleteGroup(s.plugins.groups.single);
+      expect(s.plugins.groups.map((g) => g.name), ['Drive group']);
+      s.plugins.plugins = [
+        StorePlugin.fromApi(
+            const {'id': 'plugin-a'}, 'https://example.invalid'),
+      ];
+      s.plugins.selectPlugins(s.plugins.plugins);
+      expect(await s.plugins.saveSelectionAsGroup('New group'), isFalse);
+      expect((await PluginGroupsStore(drive.path).load()).map((g) => g.name),
+          ['Drive group']);
+      expect((await PluginGroupsStore(machine.path).load()).map((g) => g.name),
+          ['Unrelated machine group']);
+    });
   }
 
   test('startup reads wait for the first frame', () async {
@@ -294,59 +368,6 @@ void main() {
       expect(s.library.downloadError, isNotNull,
           reason: 'Network is forbidden in this test');
     }
-  });
-
-  group('the smart-search plan of a drive with no recorded computers', () {
-    Future<void> mirrorInstaller(String tag) async {
-      final mirror = p.join(tempDir.path, 'mirror', 'app');
-      const relative = 'installers/otzaria.exe';
-      final installer = File(p.join(mirror, relative));
-      await installer.parent.create(recursive: true);
-      await installer.writeAsString('installer');
-      final release = OtzariaRelease(
-        tagName: tag,
-        name: 'Otzaria',
-        isPrerelease: false,
-        isDraft: false,
-        publishedAt: null,
-        installerKind: OtzariaInstallerKind.windowsSetupExe,
-        installerAssetName: 'otzaria.exe',
-        installerDownloadUrl: 'https://example.test/installer',
-        installerSizeBytes: 9,
-      );
-      await File(p.join(mirror, 'latest-release.json'))
-          .writeAsString(jsonEncode({
-        'schemaVersion': 3,
-        'source': 'github-latest',
-        'latest': release.toJson()..['installerPath'] = relative,
-      }));
-    }
-
-    test('an installer of the QA491 generation on the drive plans QA491',
-        () async {
-      await mirrorInstaller('0.9.98.3');
-      final s = session();
-      expect(
-          await s.library.managerForTest.semanticFleetForTest().then(
-                (f) => [for (final g in f.groups) g.generation],
-              ),
-          [SemanticModelGeneration.qa491]);
-    }, skip: Platform.isWindows ? false : 'a Windows installer kind');
-
-    test('an installer of an unproven version plans no invented generation',
-        () async {
-      await mirrorInstaller('0.9.98.3-rc1');
-      final s = session();
-      final fleet = await s.library.managerForTest.semanticFleetForTest();
-      expect(fleet.groups, isEmpty);
-      expect(fleet.fallbackGenerations, isEmpty);
-    }, skip: Platform.isWindows ? false : 'a Windows installer kind');
-
-    test('the Otzaria module reports the versions of the drive installers',
-        () async {
-      await mirrorInstaller('0.9.98.3');
-      expect(await session().otzaria.mirroredInstallerVersions(), ['0.9.98.3']);
-    }, skip: Platform.isWindows ? false : 'a Windows installer kind');
   });
 
   group('השאלה "מחשבים מרובים או רק המחשב שלי"', () {
@@ -720,6 +741,16 @@ void main() {
       expect(s.showsReportsIntro, isFalse);
     });
 
+    test('readOnly עובר עד מנהל הספרייה: אין מחיקת נכס פגום מהמראה', () {
+      expect(session(readOnly: true).library.managerForTest.mirrorReadOnly,
+          isTrue);
+      expect(session().library.managerForTest.mirrorReadOnly, isFalse);
+      final direct =
+          LibraryModuleController(dataDir: tempDir.path, mirrorReadOnly: true);
+      addTearDown(direct.dispose);
+      expect(direct.managerForTest.mirrorReadOnly, isTrue);
+    });
+
     test('כונן לקריאה בלבד אינו סופר דיווחים לאיסוף', () async {
       final s = session(readOnly: true);
       await s.recountReportsToCollect();
@@ -750,6 +781,47 @@ void main() {
       final s = session();
       expect(s.newPluginsForHome, isEmpty);
       await s.markPluginsVisited();
+    });
+
+    test('החלטות סינון ממתינות: רק במחשב שהוכיח שהוא מקוון, ולא בכונן מוגן',
+        () {
+      StorePlugin pending() => StorePlugin.fromApi(const {
+            'id': 'n',
+            'name': 'חדש',
+            'status': 'stable',
+            'version': '1.0.0',
+          }, 'https://otzaria.org')
+              .copyWith(filteredOut: true);
+
+      AppSession prepared({bool readOnly = false}) {
+        final s = session(readOnly: readOnly);
+        s.plugins.status = PluginsModuleStatus.ready;
+        s.plugins.downloadFilter = const PluginDownloadFilter(
+          decisions: {'x': false},
+        );
+        s.plugins.pendingFilterDecisions = [pending()];
+        return s;
+      }
+
+      final s = prepared();
+      // לא הוכח שהמחשב מקוון: אין פס.
+      expect(s.pendingPluginDecisionsForHome, isEmpty);
+
+      s.plugins.onlineCheckedAt = DateTime(2026, 1, 1);
+      expect([for (final p in s.pendingPluginDecisionsForHome) p.id], ['n']);
+      expect(homeViewModelOf(s).pendingPluginDecisions, ['חדש']);
+
+      s.plugins.onlineCheckError = 'offline';
+      expect(s.pendingPluginDecisionsForHome, isEmpty);
+
+      s.plugins.onlineCheckedAt = DateTime(2026, 1, 1);
+      s.plugins.onlineCheckError = null;
+      s.plugins.downloadFilter = PluginDownloadFilter.none;
+      expect(s.pendingPluginDecisionsForHome, isEmpty);
+
+      final locked = prepared(readOnly: true);
+      locked.plugins.onlineCheckedAt = DateTime(2026, 1, 1);
+      expect(locked.pendingPluginDecisionsForHome, isEmpty);
     });
   });
 
@@ -1234,6 +1306,36 @@ void main() {
         expect(s.semanticConsentUnanswered, isTrue);
       });
 
+      test('עדכון שהתחיל בזמן הבדיקה — לא זורק ולא פותח משימה שנייה (#384)',
+          () async {
+        final gate = Completer<void>();
+        final notices = _GatedNoticesStore(gate.future);
+        final s = withPendingConsent(notices);
+        final pending = s.updateHere(const [GuidanceItem.library]);
+        await Future<void>.delayed(Duration.zero);
+        final id = s.tasks.startUpdateHere(const [GuidanceItem.library]);
+        gate.complete();
+        await pending;
+
+        expect(s.tasks.isCurrentUpdate(id), isTrue);
+        expect(prompts.calls, isNot(contains('askSemantic')));
+      });
+
+      test('שתי לחיצות בזמן קריאת ההסכמה שואלות ורושמות תשובה פעם אחת',
+          () async {
+        final gate = Completer<void>();
+        final notices = _GatedNoticesStore(gate.future);
+        final s = withPendingConsent(notices);
+        final first = s.updateHere(const [GuidanceItem.library]);
+        final second = s.answerSemanticConsent();
+        gate.complete();
+        await Future.wait([first, second]);
+
+        expect(
+            prompts.calls.where((call) => call == 'askSemantic'), hasLength(1));
+        expect(notices.marked, [answered]);
+      });
+
       test('הסכמה שלא נכתבה (אין אוצריא לכתוב אליה) — לא נרשמת', () async {
         final notices = MemoryNoticesStore();
         final s = withPendingConsent(notices);
@@ -1257,6 +1359,11 @@ void main() {
           readOnly: true,
           runningLocator: const _NeverRunningLocator(),
           otzariaLauncher: const _FailingLauncher(),
+          otzariaManager: _linuxOtzaria(
+            dataDir: drive.path,
+            stateDir: machine.path,
+            launcher: const _FailingLauncher(),
+          ),
         );
         sessions.add(s);
         s.otzaria.currentVersion = '0.9.90';
@@ -1321,6 +1428,11 @@ void main() {
               runningLocator: const _NeverRunningLocator(),
               noticesStore: notices,
               otzariaLauncher: const _FailingLauncher(),
+              otzariaManager: _linuxOtzaria(
+                dataDir: tempDir.path,
+                stateDir: tempDir.path,
+                launcher: const _FailingLauncher(),
+              ),
               searchFeedback: SearchFeedbackController(
                 transport: SearchFeedbackTransport(p.join(tempDir.path, 'sf')),
                 resolveSource: () async => null,
@@ -1359,6 +1471,11 @@ void main() {
             runningLocator: const _NeverRunningLocator(),
             noticesStore: notices,
             otzariaLauncher: const _FailingLauncher(),
+            otzariaManager: _linuxOtzaria(
+              dataDir: tempDir.path,
+              stateDir: tempDir.path,
+              launcher: const _FailingLauncher(),
+            ),
             searchFeedback: SearchFeedbackController(
               transport: SearchFeedbackTransport(p.join(tempDir.path, 'sf')),
               resolveSource: () async => null,
@@ -1646,6 +1763,472 @@ void main() {
       expect(s.library.downloadStatus, isNot(MirrorDownloadStatus.idle));
     });
 
+    group('explicit one-step synchronization', () {
+      Future<(AppSession, _Engines)> ready({
+        SemanticDownloadPreference semantic = SemanticDownloadPreference.ask,
+        bool library = true,
+        LauncherSelfUpdater? launcher,
+        AfterLauncherUpdateStore? continuation,
+        ErrorReportsController? reports,
+        bool readOnly = false,
+      }) async {
+        await settings.update(settings.settings.copyWith(
+          personalModeAsked: true,
+          syncApp: false,
+          syncLibrary: library,
+          syncPlugins: false,
+          semanticDownload: semantic,
+        ));
+        final engines = _Engines(tempDir.path);
+        final s = session(
+          readOnly: readOnly,
+          otzariaManager: engines.otzaria,
+          libraryManager: engines.library,
+          pluginsManager: engines.plugins,
+          launcherUpdater: launcher ?? (_SteppedLauncher()..ready = null),
+          afterLauncherUpdate: continuation,
+          errorReports: reports,
+          searchFeedback: SearchFeedbackController(
+            transport: SearchFeedbackTransport(p.join(tempDir.path, 'sf')),
+            resolveSource: () async => null,
+          ),
+        );
+        allProven(s);
+        s.library
+          ..status = LibraryModuleStatus.upToDate
+          ..onlineLatestVersion = 9;
+        s.launcherUpdate.onlineCheckedAt = DateTime.now();
+        await s.launcherUpdate.checkForUpdate();
+        return (s, engines);
+      }
+
+      File marker() => File(p.join(
+            tempDir.path,
+            AppPaths.logsDirName,
+            'after_launcher_update.json',
+          ));
+
+      Future<void> release(Completer<void> gate, Future<void> run) async {
+        if (!gate.isCompleted) gate.complete();
+        await run;
+      }
+
+      test(
+          'selected downloads finish before one outbox upload; settings stay unchanged',
+          () async {
+        final (s, engines) = await ready();
+        final before = settings.settings.toJson();
+        final gate = engines.library.downloadGate = Completer<void>();
+        final run = s.synchronizeAll();
+        try {
+          await waitFor(() => engines.library.downloadCalls == 1);
+          expect(engines.library.downloadCalls, 1);
+          expect(s.synchronizingAll, isTrue);
+          expect(homeViewModelOf(s).canSynchronizeAll, isFalse);
+          expect(prompts.calls, isNot(contains('uploadReports')));
+          await release(gate, run);
+          expect(prompts.uploadConfirmations, [false]);
+          expect(engines.plugins.syncCalls, 0);
+          expect(engines.plugins.storeAppCalls, 0);
+          expect(settings.settings.toJson(), before);
+          expect(s.synchronizingAll, isFalse);
+        } finally {
+          await release(gate, run);
+        }
+      });
+
+      for (final preference in [
+        SemanticDownloadPreference.ask,
+        SemanticDownloadPreference.never,
+      ]) {
+        test(
+            'one-step semantic choice respects $preference without saving consent',
+            () async {
+          final (s, engines) = await ready(semantic: preference);
+          s.library.onlineSemanticPending = true;
+          final before = settings.settings.toJson();
+          await s.synchronizeAll();
+          expect(
+            engines.library.semanticDownloads,
+            [preference == SemanticDownloadPreference.ask],
+          );
+          expect(
+              s.tasks.downloadTask?.phase, isNot(DownloadTaskPhase.question));
+          expect(prompts.calls, isNot(contains('askSemantic')));
+          expect(settings.settings.toJson(), before);
+          expect(prompts.uploadConfirmations, [false]);
+        });
+      }
+
+      test(
+          'no selected downloads still sends the existing outbox without collecting',
+          () async {
+        final reports = _StopRecordingReports(tempDir.path);
+        final (s, engines) = await ready(library: false, reports: reports);
+        await s.synchronizeAll();
+        expect(engines.library.downloadCalls, 0);
+        expect(prompts.calls, isNot(contains('noSyncSelection')));
+        expect(prompts.uploadConfirmations, [false]);
+        expect(reports.queueLookups, 0);
+      });
+
+      test('normal report action keeps the large-batch confirmation', () async {
+        final (s, _) = await ready(library: false);
+        await s.uploadReports();
+        expect(prompts.uploadConfirmations, [true]);
+      });
+
+      test('a second click cannot start another synchronization', () async {
+        final (s, _) = await ready(library: false);
+        final gate = prompts.uploadGate = Completer<void>();
+        final run = s.synchronizeAll();
+        try {
+          await waitFor(() => prompts.uploadConfirmations.isNotEmpty);
+          expect(prompts.uploadConfirmations, [false]);
+          await s.synchronizeAll();
+          expect(prompts.uploadConfirmations, [false]);
+          expect(s.synchronizingAll, isTrue);
+        } finally {
+          await release(gate, run);
+        }
+        expect(s.synchronizingAll, isFalse);
+      });
+
+      test('cancelling downloads stops the remaining combined action',
+          () async {
+        final reports = _StopRecordingReports(tempDir.path);
+        final (s, engines) = await ready(reports: reports);
+        final gate = engines.library.downloadGate = Completer<void>();
+        final run = s.synchronizeAll();
+        Future<void>? cancel;
+        try {
+          await waitFor(() => engines.library.downloadCalls == 1);
+          expect(engines.library.downloadCalls, 1);
+          cancel = s.cancelSynchronization();
+          expect(s.synchronizationCancelling, isTrue);
+          await release(gate, run);
+          await cancel;
+          expect(prompts.uploadConfirmations, isEmpty);
+          expect(reports.stopCalls, greaterThanOrEqualTo(1));
+          expect(s.tasks.downloadTask?.phase, DownloadTaskPhase.cancelled);
+          expect(await marker().exists(), isFalse);
+          expect(s.synchronizationCancelling, isFalse);
+        } finally {
+          await release(gate, run);
+          await cancel;
+        }
+      });
+
+      test(
+          'Stop during report sending reaches the real controller and stays cancelled',
+          () async {
+        final reports = _StopRecordingReports(tempDir.path);
+        final (s, _) = await ready(library: false, reports: reports);
+        final gate = prompts.uploadGate = Completer<void>();
+        prompts.announceUpload = true;
+        final run = s.synchronizeAll();
+        try {
+          await waitFor(() => prompts.uploadCancellationChecks.isNotEmpty);
+          expect(s.uploadingReports, isTrue);
+          s.stopReports();
+          expect(reports.stopCalls, 1);
+          expect(prompts.uploadCancellationChecks.single(), isTrue);
+          expect(s.synchronizationCancelling, isTrue);
+        } finally {
+          await release(gate, run);
+        }
+        expect(s.synchronizingAll, isFalse);
+        expect(s.uploadingReports, isFalse);
+      });
+
+      test(
+          'cancellation while checking the updater prevents install and upload',
+          () async {
+        final launcher = _SteppedLauncher()
+          ..ready = null
+          ..queuePeeks = true;
+        final (s, _) = await ready(library: false, launcher: launcher);
+        s.launcherUpdate.onlineCheckedAt = null;
+        final run = s.synchronizeAll();
+        try {
+          await waitFor(() => launcher.queuedPeeks.length == 1);
+          expect(launcher.queuedPeeks, hasLength(1));
+          await s.cancelSynchronization();
+          launcher.queuedPeeks.single.complete(
+            _SteppedLauncher._release('v9.0.0'),
+          );
+          await run;
+          expect(launcher.calls, isNot(contains('download')));
+          expect(launcher.calls, isNot(contains('apply')));
+          expect(prompts.uploadConfirmations, isEmpty);
+          expect(await marker().exists(), isFalse);
+        } finally {
+          for (final gate in launcher.queuedPeeks) {
+            if (!gate.isCompleted) gate.complete(null);
+          }
+          if (!launcher.gate.isCompleted) launcher.gate.complete();
+          await run;
+        }
+      });
+
+      test(
+          'cancel while saving restart intent removes a late marker and never installs',
+          () async {
+        final entered = Completer<void>();
+        final identity = Completer<String>();
+        final store = AfterLauncherUpdateStore(
+          p.join(tempDir.path, AppPaths.logsDirName),
+          machineKey: () {
+            entered.complete();
+            return identity.future;
+          },
+        );
+        final launcher = _SteppedLauncher()..restarts = true;
+        final (s, _) = await ready(
+          library: false,
+          launcher: launcher,
+          continuation: store,
+        );
+        final run = s.synchronizeAll();
+        try {
+          await entered.future;
+          await s.cancelSynchronization();
+          identity.complete('machine|account');
+          await run;
+          expect(launcher.calls, isNot(contains('apply')));
+          expect(prompts.uploadConfirmations, isEmpty);
+          expect(await marker().exists(), isFalse);
+        } finally {
+          if (!identity.isCompleted) identity.complete('machine|account');
+          await run;
+        }
+      });
+
+      test(
+          'self-update records same-machine intent before restart and resumes once',
+          () async {
+        final launcher = _SteppedLauncher()..restarts = true;
+        final (s, engines) = await ready(library: false, launcher: launcher);
+        await s.synchronizeAll();
+        expect(launcher.calls, contains('apply'));
+        expect(prompts.calls, isNot(contains('confirmLauncherInstall')));
+        expect(prompts.uploadConfirmations, isEmpty);
+        expect(engines.library.downloadCalls, 0);
+        final saved = jsonDecode(await marker().readAsString()) as Map;
+        expect(saved['then'], 'synchronizeAll');
+        expect(
+            saved['machineKey'], await LibraryStateStore.currentMachineKey());
+        s.dispose();
+        sessions.remove(s);
+
+        final resumed = session(
+          launcherUpdater: _SteppedLauncher()..ready = null,
+        )..start();
+        try {
+          await waitFor(() => prompts.uploadConfirmations.isNotEmpty);
+          expect(prompts.uploadConfirmations, [false]);
+          expect(await marker().exists(), isFalse);
+          expect(resumed.synchronizingAll, isFalse);
+        } finally {
+          // Startup loads plugins independently of the selected sync stages.
+          // Join that load before the shared teardown disposes this session.
+          await resumed.plugins.refreshInstalled();
+        }
+      });
+
+      test('resumed synchronization waits for an existing automatic upload',
+          () async {
+        await settings.update(settings.settings.copyWith(
+          personalModeAsked: true,
+          syncApp: false,
+          syncLibrary: false,
+          syncPlugins: false,
+        ));
+        final store = AfterLauncherUpdateStore(
+          p.join(tempDir.path, AppPaths.logsDirName),
+        );
+        expect(await store.save(AfterLauncherUpdate.synchronizeAll), isTrue);
+        final reports = _StopRecordingReports(tempDir.path)..isUploading = true;
+        final resumed = session(
+          launcherUpdater: _SteppedLauncher()..ready = null,
+          errorReports: reports,
+        )..start();
+        await waitFor(() => resumed.lastCheckedAt != null);
+        await resumed.plugins.refreshInstalled();
+        await pumpEventQueue();
+        expect(await marker().exists(), isFalse);
+        reports.isUploading = false;
+        reports.notifyListeners();
+        await pumpEventQueue();
+        expect(prompts.uploadConfirmations, [false]);
+      });
+
+      for (final disposeWhileWaiting in [false, true]) {
+        test(
+            'startup synchronization stops waiting on '
+            '${disposeWhileWaiting ? 'dispose' : 'close'}', () async {
+          await settings.update(settings.settings.copyWith(
+            personalModeAsked: true,
+            syncApp: false,
+            syncLibrary: false,
+            syncPlugins: false,
+          ));
+          final store = AfterLauncherUpdateStore(
+            p.join(tempDir.path, AppPaths.logsDirName),
+          );
+          expect(await store.save(AfterLauncherUpdate.synchronizeAll), isTrue);
+          final reports = _StopRecordingReports(tempDir.path)
+            ..isUploading = true;
+          final resumed = session(
+            launcherUpdater: _SteppedLauncher()..ready = null,
+            errorReports: reports,
+          )..start();
+          await waitFor(() => resumed.lastCheckedAt != null);
+          await resumed.plugins.refreshInstalled();
+          await pumpEventQueue();
+          if (disposeWhileWaiting) {
+            sessions.remove(resumed);
+            resumed.dispose();
+          } else {
+            expect(await resumed.confirmClose(), isTrue);
+            reports.isUploading = false;
+            reports.notifyListeners();
+          }
+          await pumpEventQueue();
+          expect(prompts.uploadConfirmations, isEmpty);
+        });
+      }
+
+      test('Home is notified when synchronization becomes available again',
+          () async {
+        final (s, _) = await ready(library: false);
+        final buttonValues = <bool>[];
+        s.addListener(
+            () => buttonValues.add(homeViewModelOf(s).canSynchronizeAll));
+        await s.synchronizeAll();
+        expect(s.canSynchronizeAll, isFalse);
+        await Future<void>.delayed(const Duration(milliseconds: 3200));
+        expect(s.canSynchronizeAll, isTrue);
+        expect(buttonValues.last, isTrue,
+            reason: 'Home must rebuild after the coordinator grace timer');
+      });
+
+      test('synchronization waits for an upload started during downloads',
+          () async {
+        final reports = _StopRecordingReports(tempDir.path);
+        final (s, engines) = await ready(reports: reports);
+        final gate = engines.library.downloadGate = Completer<void>();
+        final run = s.synchronizeAll();
+        try {
+          await waitFor(() => engines.library.downloadCalls == 1);
+          reports.isUploading = true;
+          reports.notifyListeners();
+          gate.complete();
+          await pumpEventQueue();
+          expect(prompts.uploadConfirmations, isEmpty);
+          expect(s.synchronizingAll, isTrue);
+          reports.isUploading = false;
+          reports.notifyListeners();
+          await run;
+          expect(prompts.uploadConfirmations, [false]);
+        } finally {
+          reports.isUploading = false;
+          reports.notifyListeners();
+          await release(gate, run);
+        }
+      });
+
+      test('synchronization waits for a competing report confirmation',
+          () async {
+        final (s, engines) = await ready();
+        final downloadGate = engines.library.downloadGate = Completer<void>();
+        final uploadGate = prompts.uploadGate = Completer<void>();
+        final run = s.synchronizeAll();
+        Future<void>? competing;
+        try {
+          await waitFor(() => engines.library.downloadCalls == 1);
+          competing = s.uploadReports();
+          expect(prompts.uploadConfirmations, [true]);
+          downloadGate.complete();
+          await pumpEventQueue();
+          expect(prompts.uploadConfirmations, [true]);
+          expect(s.synchronizingAll, isTrue);
+          uploadGate.complete();
+          await competing;
+          await run;
+          expect(prompts.uploadConfirmations, [true, false]);
+        } finally {
+          if (!uploadGate.isCompleted) uploadGate.complete();
+          await competing;
+          await release(downloadGate, run);
+        }
+      });
+
+      test(
+          'cancelling while waiting for another upload prevents the next stage',
+          () async {
+        final reports = _StopRecordingReports(tempDir.path);
+        final (s, engines) = await ready(reports: reports);
+        final gate = engines.library.downloadGate = Completer<void>();
+        final run = s.synchronizeAll();
+        try {
+          await waitFor(() => engines.library.downloadCalls == 1);
+          reports.isUploading = true;
+          gate.complete();
+          await pumpEventQueue();
+          await s.cancelSynchronization();
+          await run;
+          expect(prompts.uploadConfirmations, isEmpty);
+          expect(s.synchronizingAll, isFalse);
+        } finally {
+          reports.isUploading = false;
+          reports.notifyListeners();
+          await release(gate, run);
+        }
+      });
+
+      test(
+          'manual-restart platform continues in this process without another prompt',
+          () async {
+        final launcher = _SteppedLauncher();
+        final (s, _) = await ready(library: false, launcher: launcher);
+        await s.synchronizeAll();
+        expect(launcher.calls, contains('apply'));
+        expect(prompts.calls, isNot(contains('confirmLauncherInstall')));
+        expect(prompts.uploadConfirmations, [false]);
+        expect(await marker().exists(), isFalse);
+      });
+
+      test('read-only, initial-scope and active report work refuse the action',
+          () async {
+        final (readOnly, readOnlyEngines) = await ready(readOnly: true);
+        expect(readOnly.canSynchronizeAll, isFalse);
+        await readOnly.synchronizeAll();
+        expect(readOnlyEngines.library.downloadCalls, 0);
+        final (s, engines) = await ready();
+        await settings
+            .update(settings.settings.copyWith(personalModeAsked: false));
+        expect(s.canSynchronizeAll, isFalse);
+        await s.synchronizeAll();
+        await settings
+            .update(settings.settings.copyWith(personalModeAsked: true));
+        s.errorReports.isCollecting = true;
+        expect(s.canSynchronizeAll, isFalse);
+        await s.synchronizeAll();
+        expect(engines.library.downloadCalls, 0);
+        expect(prompts.uploadConfirmations, isEmpty);
+      });
+
+      test(
+          'a failed upload releases the one-step guard without masking the error',
+          () async {
+        final (s, _) = await ready(library: false);
+        prompts.uploadFailure = StateError('fixture upload failure');
+        await expectLater(s.synchronizeAll(), throwsStateError);
+        expect(s.synchronizingAll, isFalse);
+      });
+    });
+
     group('הכפתור הראשי מעדכן את הכלי קודם', () {
       Future<void> settled(AppSession s) => waitFor(() =>
           s.plugins.status != PluginsModuleStatus.loading &&
@@ -1733,6 +2316,207 @@ void main() {
         expect(launcher.calls, contains('stopped'));
         expect(prompts.calls, isNot(contains('noSyncSelection')));
         expect(marker().existsSync(), isFalse);
+      });
+
+      test('בדיקת הכלי שנכשלה בעלייה נבדקת שוב לפני ההורדה', () async {
+        final launcher = _SteppedLauncher()
+          ..ready = null
+          ..online = 'v9.0.0'
+          ..peekFailures = 1;
+        final s = await started(launcher);
+        await s.launcherUpdate.checkOnline();
+        expect(s.launcherUpdate.onlineCheckError, isNotNull);
+        expect(s.launcherUpdate.hasOnlineUpdate, isFalse);
+        launcher.gate.complete();
+        prompts.launcherInstallAnswer = false;
+        await s.launcherFirst(AfterLauncherUpdate.download);
+        expect(launcher.calls, contains('downloaded'));
+      });
+
+      group('בדיקות כלי חופפות', () {
+        Future<void> until(bool Function() done) async {
+          for (var i = 0; i < 200 && !done(); i++) {
+            WidgetsBinding.instance
+              ..handleBeginFrame(null)
+              ..handleDrawFrame();
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+          expect(done(), isTrue);
+        }
+
+        Future<(AppSession, _Engines, _SteppedLauncher)> ready() async {
+          await settings.update(settings.settings.copyWith(
+            syncApp: false,
+            syncLibrary: true,
+            syncPlugins: false,
+            semanticDownload: SemanticDownloadPreference.never,
+          ));
+          final engines = _Engines(tempDir.path);
+          engines.library.downloadGate = Completer<void>();
+          final launcher = _SteppedLauncher()
+            ..ready = null
+            ..queuePeeks = true;
+          final s = session(
+            launcherUpdater: launcher,
+            otzariaManager: engines.otzaria,
+            libraryManager: engines.library,
+            pluginsManager: engines.plugins,
+          )..start();
+          await settled(s);
+          s.otzaria
+            ..currentVersion = 'v1'
+            ..status = OtzariaModuleStatus.upToDate;
+          s.library
+            ..status = LibraryModuleStatus.upToDate
+            ..onlineLatestVersion = 9
+            ..onlineCheckedAt = DateTime.now();
+          s.launcherUpdate
+            ..onlineCheckedAt = DateTime.now()
+            ..onlineCheckError = 'earlier timeout';
+          expect(homeViewModelOf(s).guidance.primary,
+              GuidancePrimary.downloadToDrive);
+          expect(s.downloadBlocked, isFalse);
+          return (s, engines, launcher);
+        }
+
+        for (final newestFirst in [false, true]) {
+          test('בדוק עכשיו בזמן ההמתנה — חדשה קודם: $newestFirst', () async {
+            final (s, engines, launcher) = await ready();
+            final download = s.launcherFirst(AfterLauncherUpdate.download);
+            await until(() => launcher.queuedPeeks.length == 1);
+            await s.launcherFirst(AfterLauncherUpdate.download);
+            expect(launcher.peeks, 1);
+            expect(s.updatingLauncherFirst, isTrue);
+            final home = homeViewModelOf(s);
+            expect(home.checkingNow, isFalse);
+            expect(home.readOnly || home.checkBlocked, isFalse);
+            expect(
+                home.guidance.primary, isNot(GuidancePrimary.taskInProgress));
+            final recheck = s.checkNow();
+            await until(() => launcher.queuedPeeks.length == 2);
+
+            final firstIndex = newestFirst ? 1 : 0;
+            launcher.queuedPeeks[firstIndex].complete(
+                _SteppedLauncher._release(newestFirst ? 'v9.0.0' : 'v8.0.0'));
+            await Future<void>.delayed(Duration.zero);
+            final launcherStarted = launcher.calls.contains('download');
+            final ordinaryDownloadStarted = s.tasks.downloadInProgress;
+            launcher.queuedPeeks[1 - firstIndex].complete(
+                _SteppedLauncher._release(newestFirst ? 'v8.0.0' : 'v9.0.0'));
+            await until(() =>
+                launcher.calls.contains('download') ||
+                engines.library.downloadCalls > 0);
+            final libraryBeforeLauncher = engines.library.downloadCalls;
+            launcher.gate.complete();
+            engines.library.downloadGate!.complete();
+            await Future.wait([download, recheck]);
+
+            expect(launcherStarted, newestFirst);
+            expect(ordinaryDownloadStarted, isFalse);
+            expect(libraryBeforeLauncher, 0);
+            expect(launcher.calls.where((call) => call == 'download'),
+                hasLength(1));
+            expect(launcher.calls, contains('downloaded'));
+            expect(engines.library.downloadCalls, 1);
+            expect(s.launcherUpdate.onlineRelease?.tagName, 'v9.0.0');
+            expect(s.updatingLauncherFirst, isFalse);
+          });
+        }
+
+        test('כשל בבדיקה החדשה מאפשר להמשיך בלי עדכון הכלי', () async {
+          final (s, engines, launcher) = await ready();
+          final download = s.launcherFirst(AfterLauncherUpdate.download);
+          await until(() => launcher.queuedPeeks.length == 1);
+          final recheck = s.checkNow();
+          await until(() => launcher.queuedPeeks.length == 2);
+          launcher.queuedPeeks[0].complete(_SteppedLauncher._release('v8.0.0'));
+          await Future<void>.delayed(Duration.zero);
+          final ordinaryDownloadStarted = s.tasks.downloadInProgress;
+          launcher.queuedPeeks[1].completeError(
+              const LauncherUpdateException('latest request failed'));
+          await until(() => engines.library.downloadCalls > 0);
+          launcher.gate.complete();
+          engines.library.downloadGate!.complete();
+          await Future.wait([download, recheck]);
+
+          expect(ordinaryDownloadStarted, isFalse);
+          expect(launcher.calls, isNot(contains('download')));
+          expect(engines.library.downloadCalls, 1);
+          expect(s.launcherUpdate.onlineCheckError,
+              contains('latest request failed'));
+          expect(s.updatingLauncherFirst, isFalse);
+        });
+
+        test('סגירה בזמן ההמתנה לבדיקה החדשה אינה מתחילה הורדות', () async {
+          final (s, engines, launcher) = await ready();
+          final download = s.launcherFirst(AfterLauncherUpdate.download);
+          await until(() => launcher.queuedPeeks.length == 1);
+          final recheck = s.checkNow();
+          await until(() => launcher.queuedPeeks.length == 2);
+          expect(await s.confirmClose(), isTrue);
+          launcher.queuedPeeks[0].complete(_SteppedLauncher._release('v8.0.0'));
+          launcher.queuedPeeks[1].complete(_SteppedLauncher._release('v9.0.0'));
+          launcher.gate.complete();
+          engines.library.downloadGate!.complete();
+          await Future.wait([download, recheck]);
+
+          expect(launcher.calls, isEmpty);
+          expect(engines.library.downloadCalls, 0);
+          expect(s.updatingLauncherFirst, isFalse);
+        });
+      });
+
+      test('גרסה שכבר מוכנה להתקנה — אין בדיקה חוזרת ברשת', () async {
+        final launcher = _SteppedLauncher();
+        final s = await started(launcher);
+        final before = launcher.peeks;
+        prompts.launcherInstallAnswer = false;
+        await s.launcherFirst(AfterLauncherUpdate.download);
+        expect(launcher.peeks, before);
+        expect(prompts.calls, contains('confirmLauncherInstall'));
+      });
+
+      test('בדיקה טרייה שהצליחה — אין בדיקה חוזרת', () async {
+        final launcher = _SteppedLauncher()
+          ..ready = null
+          ..online = 'v9.0.0';
+        final s = await started(launcher);
+        await s.launcherUpdate.checkOnline();
+        expect(s.launcherUpdate.hasOnlineUpdate, isTrue);
+        final before = launcher.peeks;
+        launcher.gate.complete();
+        prompts.launcherInstallAnswer = false;
+        await s.launcherFirst(AfterLauncherUpdate.download);
+        expect(launcher.peeks, before);
+        expect(launcher.calls, contains('downloaded'));
+      });
+
+      test('כונן מוגן — אין בדיקה חוזרת ברשת', () async {
+        await settings.update(settings.settings.copyWith(
+          syncApp: false,
+          syncLibrary: false,
+          syncPlugins: false,
+        ));
+        final launcher = _SteppedLauncher()
+          ..ready = null
+          ..online = 'v9.0.0';
+        final s = session(launcherUpdater: launcher, readOnly: true)..start();
+        await settled(s);
+        await s.launcherFirst(AfterLauncherUpdate.download);
+        expect(launcher.peeks, 0);
+        expect(launcher.calls, isNot(contains('download')));
+      });
+
+      test('עדכון במחשב הזה אינו בודק את הכלי ברשת', () async {
+        final launcher = _SteppedLauncher()
+          ..ready = null
+          ..online = 'v9.0.0'
+          ..peekFailures = 1;
+        final s = await started(launcher);
+        final before = launcher.peeks;
+        await s.launcherFirst(AfterLauncherUpdate.updateHere);
+        expect(launcher.peeks, before);
+        expect(launcher.calls, isNot(contains('download')));
       });
 
       for (final then in AfterLauncherUpdate.values) {
@@ -2862,6 +3646,53 @@ void main() {
     s.dispose();
     expect(calls, [true, false, true, false]);
   });
+
+  test('מסירת תוספים לאוצריא אינה מורידה עדיפות (#349, #385)', () {
+    final calls = <bool>[];
+    final bg = BackgroundPriority(
+      platformSwitch: (enter) {
+        calls.add(enter);
+        return true;
+      },
+    );
+    final sleep = SleepInhibitor(acquire: () => () {});
+    final s = session(background: bg, sleep: sleep);
+
+    s.plugins.updateAllRun = (done: 0, total: 2);
+    s.plugins.notifyListeners();
+    expect(s.longTaskRunning, isTrue);
+    expect(calls, isEmpty);
+
+    s.plugins.updateAllRun = null;
+    s.plugins.watchForInstall(
+      StorePlugin.fromApi({'id': 'a', 'name': 'a'}, 'https://example.invalid')
+          .copyWith(manifestId: 'a'),
+    );
+    expect(s.plugins.isInInstallWindow, isTrue);
+    expect(sleep.isActive, isTrue);
+    expect(calls, isEmpty);
+
+    s.library.downloadStatus = MirrorDownloadStatus.downloading;
+    s.library.notifyListeners();
+    expect(calls, [true]);
+    s.library.downloadStatus = MirrorDownloadStatus.done;
+    s.library.notifyListeners();
+    expect(calls, [true, false]);
+    expect(sleep.isActive, isTrue);
+  });
+}
+
+/// קריאת ההסכמה נתקעת עד [gate] — חלון הזמן שבו משימה אחרת יכולה להתחיל.
+class _GatedNoticesStore extends MemoryNoticesStore {
+  _GatedNoticesStore(this.gate);
+
+  final Future<void> gate;
+
+  @override
+  Future<bool> hasSeen(String key) async {
+    await gate;
+    return super.hasSeen(key);
+  }
 }
 
 /// הורדת לאנצ'ר מדומה: מתקדמת בצעדים, בודקת עצירה בין צעד לצעד, ומסתיימת
@@ -2924,9 +3755,26 @@ class _SteppedLauncher implements LauncherSelfUpdater {
   /// גרסה שבאתר ועוד לא ירדה — `launcherFirst` מוריד אותה לפני ההתקנה.
   String? online;
 
+  /// כמה בדיקות ראשונות ברשת ייכשלו, ואיתן ספירת הבדיקות.
+  int peekFailures = 0;
+  int peeks = 0;
+  bool queuePeeks = false;
+  final queuedPeeks = <Completer<LauncherRelease?>>[];
+
   @override
-  Future<LauncherRelease?> peekLatestOnline() async =>
-      online == null ? null : _release(online!);
+  Future<LauncherRelease?> peekLatestOnline() async {
+    peeks++;
+    if (queuePeeks) {
+      final next = Completer<LauncherRelease?>();
+      queuedPeeks.add(next);
+      return next.future;
+    }
+    if (peekFailures > 0) {
+      peekFailures--;
+      throw const LauncherUpdateException('offline');
+    }
+    return online == null ? null : _release(online!);
+  }
 
   @override
   Future<LauncherRelease> withChangelog(LauncherRelease release) async =>
@@ -3050,21 +3898,31 @@ class _FakePrompts implements SessionPrompts {
 
   @override
   Future<void> uploadReports({
+    bool confirmLargeBatch = true,
     required bool Function() isCancelled,
     required void Function(bool active) onActiveChanged,
     required void Function(bool uploading) onUploadingChanged,
   }) async {
     calls.add('uploadReports');
+    uploadConfirmations.add(confirmLargeBatch);
+    uploadCancellationChecks.add(isCancelled);
     // כמו `uploadAllReports`: הסימון נדלק לפני כל await.
     onActiveChanged(true);
     try {
+      if (announceUpload) onUploadingChanged(true);
       await uploadGate?.future;
+      if (uploadFailure case final error?) throw error;
     } finally {
+      if (announceUpload) onUploadingChanged(false);
       onActiveChanged(false);
     }
   }
 
   Completer<void>? uploadGate;
+  final uploadConfirmations = <bool>[];
+  final uploadCancellationChecks = <bool Function()>[];
+  bool announceUpload = false;
+  Object? uploadFailure;
 }
 
 class _RecordingStartupSession extends AppSession {
@@ -3075,7 +3933,13 @@ class _RecordingStartupSession extends AppSession {
     required super.prompts,
     super.runningLocator,
     super.noticesStore,
-  });
+  }) : super(
+          otzariaManager: _linuxOtzaria(
+            dataDir: dataDir,
+            stateDir: stateDir,
+            runningLocator: runningLocator,
+          ),
+        );
 
   final checks = <String>[];
 
@@ -3096,7 +3960,13 @@ class _OfflineCheckSession extends AppSession {
     required super.prompts,
     super.runningLocator,
     super.noticesStore,
-  });
+  }) : super(
+          otzariaManager: _linuxOtzaria(
+            dataDir: dataDir,
+            stateDir: stateDir,
+            runningLocator: runningLocator,
+          ),
+        );
 
   @override
   Future<void> checkAll() async {}
@@ -3128,7 +3998,11 @@ class _TrackedSettings extends SettingsController {
 }
 
 class _QuietOtzaria extends OtzariaManager {
-  _QuietOtzaria(String dir) : super(dataDir: dir);
+  _QuietOtzaria(String dir)
+      : super(
+          dataDir: dir,
+          platform: Platform.isLinux ? OtzariaTargetPlatform.windows : null,
+        );
 
   @override
   Future<void> downloadToMirror({
@@ -3161,6 +4035,7 @@ class _ScriptedLibrary extends LibraryManager {
   /// מחסום: ההורדה ממתינה לו — כדי להחזיק אותה פתוחה בזמן פעולה אחרת.
   Completer<void>? downloadGate;
   int downloadCalls = 0;
+  final semanticDownloads = <bool>[];
 
   /// מה שהמוריד האמיתי זרק; `null` = ההורדה מצליחה.
   Object? error;
@@ -3187,6 +4062,7 @@ class _ScriptedLibrary extends LibraryManager {
     bool Function()? isCancelled,
   }) async {
     downloadCalls++;
+    semanticDownloads.add(includeSemanticSearch);
     await downloadGate?.future;
     if (error case final failure?) throw failure;
     return const MirrorDownloadOutcome();
@@ -3338,4 +4214,28 @@ class _Engines {
 class _ThrowingDropPool extends WriteBehindPool {
   @override
   int abandonPending() => throw StateError('drop failed');
+}
+
+class _StopRecordingReports extends ErrorReportsController {
+  _StopRecordingReports(String root)
+      : super(
+          outbox: DirectoryReportOutbox(p.join(root, 'sync-outbox')),
+          resolveQueue: () async =>
+              throw StateError('collection is out of scope'),
+        );
+
+  int stopCalls = 0;
+  int queueLookups = 0;
+
+  @override
+  Future<ReportCollectOutcome> collect() async {
+    queueLookups++;
+    throw StateError('collection is out of scope');
+  }
+
+  @override
+  void stop() {
+    stopCalls++;
+    super.stop();
+  }
 }

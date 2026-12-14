@@ -7,6 +7,7 @@ import 'package:otzaria_manager/otzaria_manager.dart';
 
 import '../services/app_logger.dart';
 import '../services/elevation.dart';
+import '../services/failure_text.dart';
 import '../services/storage_failure.dart';
 import 'dispose_guard.dart';
 import 'progress_notifier.dart';
@@ -282,9 +283,6 @@ class OtzariaModuleController extends ChangeNotifier
   Future<int?> mirroredReadableDbSchema() =>
       _manager.mirroredReadableDbSchema();
 
-  Future<List<String>> mirroredInstallerVersions() =>
-      _manager.mirroredInstallerVersions();
-
   Future<void> download({bool Function()? isCancelled}) async {
     downloadStatus = OtzariaDownloadStatus.downloading;
     downloadReceived = null;
@@ -319,7 +317,7 @@ class OtzariaModuleController extends ChangeNotifier
         AppLogger.instance.info('הורדת גרסת אוצריא בוטלה: $e');
       } else {
         downloadStatus = OtzariaDownloadStatus.error;
-        downloadError = e.toString();
+        downloadError = describeFailure(e);
         downloadCause = e;
         AppLogger.instance.error('הורדת גרסת אוצריא נכשלה', e, st);
       }
@@ -376,7 +374,7 @@ class OtzariaModuleController extends ChangeNotifier
       errorMessage = null;
     } catch (e, st) {
       status = OtzariaModuleStatus.error;
-      errorMessage = e.toString();
+      errorMessage = describeFailure(e);
       AppLogger.instance
           .error('OtzariaModuleController.checkForUpdate נכשל', e, st);
     }
@@ -440,7 +438,7 @@ class OtzariaModuleController extends ChangeNotifier
     } catch (e, st) {
       status = OtzariaModuleStatus.error;
       lastInstallResult = OtzariaInstallResult.failed;
-      errorMessage = Elevation.describe(e);
+      errorMessage = describeFailure(e);
       needsElevation = Elevation.isAccessDenied(e);
       installNotDetected = e is OtzariaInstallNotDetected;
       _recheckAfterInstall = false;
@@ -492,7 +490,7 @@ class OtzariaModuleController extends ChangeNotifier
       }
       return true;
     } catch (e, st) {
-      errorMessage = e.toString();
+      errorMessage = describeFailure(e);
       AppLogger.instance.error('בקשת עדכון האינדקס לאוצריא נכשלה', e, st);
       notifyListeners();
       return false;

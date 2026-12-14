@@ -50,8 +50,8 @@ class WorkflowContractTests(unittest.TestCase):
         coverage = job("coverage")
         self.assertEqual(coverage.count("- shard:"), 4)
         self.assertIn('REQUIRE_NATIVE_ENGINE: "1"', coverage)
-        for name in ("native_engine", "native_install_identity", "native_vector_install", "native_pending",
-                     "native_manifest_identity", "native_qa491_install", "native_work_cleanup"):
+        for name in ("native_engine", "native_install_identity", "native_vector_install",
+                     "native_manifest_identity", "native_work_cleanup"):
             self.assertIn("test/" + name + "_test.dart", coverage)
         self.assertIn("--min=60 --target=0", coverage)
         self.assertIn("--min=60 --target=80", job("coverage_total"))

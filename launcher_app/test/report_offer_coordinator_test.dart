@@ -159,6 +159,31 @@ void main() {
     expect(resumed, 2);
   });
 
+  testWidgets('hold expiry and upload transitions notify availability',
+      (tester) async {
+    final busyStates = <bool>[];
+    late ReportOfferCoordinator observed;
+    observed = ReportOfferCoordinator(
+      isTaskRunning: () => false,
+      isActive: () => true,
+      prepare: () async => false,
+      runDialog: (body) => body(),
+      perform: () async {},
+      onStateChanged: () => busyStates.add(observed.busy),
+    );
+    addTearDown(observed.dispose);
+    await observed.holdFor(() async {});
+    expect(busyStates.last, isTrue);
+    await tester.pump(const Duration(seconds: 3));
+    expect(busyStates.last, isFalse);
+    observed.setUploadActive(true);
+    expect(observed.uploadActive, isTrue);
+    expect(busyStates.last, isTrue);
+    observed.setUploadActive(false);
+    expect(observed.uploadActive, isFalse);
+    expect(busyStates.last, isFalse);
+  });
+
   testWidgets('a new hold cancels the previous grace timer', (tester) async {
     coordinator.onRunningState(running: true);
     await coordinator.holdFor(() async {

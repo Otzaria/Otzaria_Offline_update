@@ -269,6 +269,7 @@ class DownloadTaskView extends StatelessWidget {
           },
           actions: [retry, home],
         ),
+      DownloadFailureKind.fatVolume => _fatResult(context, failure, tech, home),
       DownloadFailureKind.driveDamaged => TaskResult(
           badge: const ResultBadge(
             kind: ResultBadgeKind.error,
@@ -298,11 +299,31 @@ class DownloadTaskView extends StatelessWidget {
             icon: FluentIcons.important_24_filled,
           ),
           title: t.otherTitle(name),
-          body: t.otherBody,
+          body: failure.message ?? t.otherBody,
           extra: tech,
           actions: [retry, home],
         ),
     };
+  }
+
+  Widget _fatResult(
+    BuildContext context,
+    DownloadFailure failure,
+    List<Widget> tech,
+    Widget home,
+  ) {
+    final t = context.strings.task;
+    final dir = failure.dir ?? '';
+    return TaskResult(
+      badge: const ResultBadge(
+        kind: ResultBadgeKind.error,
+        icon: FluentIcons.storage_24_regular,
+      ),
+      title: t.fatTitle,
+      body: '${t.fatBody(dir)}\n\n${t.fatManualHint}',
+      extra: tech,
+      actions: [home],
+    );
   }
 
   Widget _done(BuildContext context) {

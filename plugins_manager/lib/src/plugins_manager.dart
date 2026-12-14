@@ -5,6 +5,10 @@ import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 
 import 'models/plugin_catalog.dart';
+import 'models/plugin_download_filter.dart';
+import 'models/plugin_filter_impact.dart';
+import 'models/plugin_selection_snapshot.dart';
+import 'models/plugin_service.dart';
 import 'models/plugin_sync_outcome.dart';
 import 'models/plugin_sync_progress.dart';
 import 'models/plugin_version_entry.dart';
@@ -15,10 +19,14 @@ import 'services/installed_plugins_registry.dart';
 import 'services/installed_plugins_scanner.dart';
 import 'services/plugin_build_check.dart';
 import 'services/plugin_direct_installer.dart';
+import 'services/plugin_download_filter_store.dart';
 import 'services/plugin_manifest_reader.dart';
 import 'services/plugin_mirror_store.dart';
 import 'services/plugin_mirror_sync.dart';
 import 'services/plugin_online_peek.dart';
+import 'services/plugin_service_detector.dart';
+import 'services/plugin_service_installer.dart';
+import 'services/plugin_service_mirror.dart';
 import 'services/plugin_store_client.dart';
 import 'services/store_app_exporter.dart';
 import 'services/store_app_mirror.dart';
@@ -97,11 +105,18 @@ class PluginsManager {
     _networkTimeout = value;
   }
 
-  Future<void> _catalogLock = Future<void>.value();
+  // נוצר רק בשימוש ומתאפס כשמתפנה: Future מוכן מהבנאי נתקע כשהמנהל נבנה
+  // באזור אחר (בדיקות testWidgets) והנעילה נלקחת מתוך runAsync.
+  Future<void>? _catalogLock;
 
   Future<T> _withCatalogLock<T>(Future<T> Function() action) {
-    final result = _catalogLock.then((_) => action());
-    _catalogLock = result.then((_) {}, onError: (Object _) {});
+    final previous = _catalogLock;
+    final result = previous == null ? action() : previous.then((_) => action());
+    late final Future<void> released;
+    released = result.then((_) {}, onError: (Object _) {}).whenComplete(() {
+      if (identical(_catalogLock, released)) _catalogLock = null;
+    });
+    _catalogLock = released;
     return result;
   }
 
@@ -154,11 +169,96 @@ class PluginsManager {
       store: store,
       catalogGuard: _withCatalogLock,
     );
-    return sync.sync(
+    PluginSyncProgress? done;
+    final outcome = await sync.sync(
       appVersions: appVersions,
-      onProgress: onProgress,
+      onProgress: (progress) {
+        if (progress.phase == PluginSyncPhase.done) {
+          done = progress;
+        } else {
+          onProgress?.call(progress);
+        }
+      },
       isCancelled: isCancelled,
+      filter: await _loadFilter(store),
     );
+    if (outcome.cancelled || outcome.hasStorageFailure) {
+      if (done case final progress?) onProgress?.call(progress);
+      return outcome;
+    }
+
+    final services = await PluginServiceSync(
+      client: _client,
+      mirror: PluginServiceMirror(store),
+    ).sync(
+      outcome.catalog.plugins,
+      isCancelled: isCancelled,
+      onProgress: onProgress,
+      onWarning: (message) => onProgress?.call(
+        PluginSyncProgress(phase: PluginSyncPhase.warning, message: message),
+      ),
+    );
+    if (!services.cancelled && services.storageFailure == null) {
+      if (done case final progress?) onProgress?.call(progress);
+    }
+    return PluginSyncOutcome(
+      catalog: outcome.catalog,
+      fetched: outcome.fetched,
+      skipped: outcome.skipped,
+      failed: {...outcome.failed, ...services.failed}.toList(),
+      serviceInstallersFetched: services.fetched,
+      incompleteMedia: outcome.incompleteMedia,
+      storageFailure: outcome.storageFailure ?? services.storageFailure,
+      incompatible: outcome.incompatible,
+      versionMismatches: outcome.versionMismatches,
+      cancelled: outcome.cancelled || services.cancelled,
+      filteredOut: outcome.filteredOut,
+    );
+  }
+
+  /// פרטי השירות של תוסף כפי שנשמרו במראה, או `null`. מקומי בלבד.
+  Future<PluginServiceInfo?> loadServiceInfo(String pluginId) async =>
+      StorePlugin.isValidId(pluginId)
+          ? PluginServiceMirror(await _store()).load(pluginId)
+          : null;
+
+  /// הקובץ של מתקין השירות שמתאים למחשב הזה ושקיים במראה, או `null`.
+  Future<ServiceInstallerFile?> serviceInstallerFor(
+      PluginServiceInfo info) async {
+    final mirror = PluginServiceMirror(await _store());
+    final os = Platform.operatingSystem;
+    final candidates = [
+      for (final file in info.current.forOs(os))
+        if (await mirror.existingFile(info.pluginId, file) != null) file,
+    ];
+    return PluginServiceInstaller.pick(candidates, os);
+  }
+
+  Future<ServiceDetection> detectService(PluginServiceInfo info) {
+    final detector = PluginServiceDetector();
+    return detector.detect(info).whenComplete(detector.dispose);
+  }
+
+  /// מריץ את מתקין השירות. זורק [PluginServiceInstallException].
+  Future<void> installService(
+      PluginServiceInfo info, ServiceInstallerFile selected) async {
+    final t = AppL10n.strings.pluginsDomain;
+    final mirror = PluginServiceMirror(await _store());
+    final latest = await mirror.load(info.pluginId);
+    if (latest != info ||
+        !info.current.installers.contains(selected) ||
+        PluginServiceInstaller.pick([selected], Platform.operatingSystem) ==
+            null) {
+      throw PluginServiceInstallException(t.serviceInstallerNotOnDrive);
+    }
+    final file = await mirror.existingFile(info.pluginId, selected);
+    if (file == null) {
+      throw PluginServiceInstallException(t.serviceInstallerNotOnDrive);
+    }
+    if (!await PluginServiceMirror.matchesDigest(file, selected)) {
+      throw PluginServiceInstallException(t.downloadedFileHashMismatch);
+    }
+    await PluginServiceInstaller().install(file);
   }
 
   /// בודק ברשת אם יש בחנות תוסף חדש או גרסה חדשה — **בקשה קלה אחת**, בלי
@@ -168,11 +268,181 @@ class PluginsManager {
   /// [appVersions] חייבות להיות אותן גרסאות ש-[sync] יקבל.
   Future<PluginsOnlineStatus> peekOnlineUpdates({
     List<String> appVersions = const [],
-  }) async =>
-      PluginOnlinePeek(
-        client: _client,
-        store: await _store(),
-      ).peek(appVersions: appVersions);
+  }) async {
+    final store = await _store();
+    return PluginOnlinePeek(client: _client, store: store).peek(
+      appVersions: appVersions,
+      filter: await _loadFilter(store),
+    );
+  }
+
+  Future<PluginDownloadFilter> loadDownloadFilter() async =>
+      _loadFilter(await _store());
+
+  /// תחת נעילת הקטלוג: ב-Windows קריאה פתוחה מכשילה את המחיקה שבשמירה.
+  Future<PluginDownloadFilter> _loadFilter(PluginMirrorStore store) =>
+      _withCatalogLock(
+          () => PluginDownloadFilterStore(store.pluginsDir).load());
+
+  /// כתובת מוחלטת לנכס שהאתר החזיר — להצגת תמונות מרוחקות.
+  String absoluteUrl(String url) => _client.absolute(url);
+
+  /// מה שהאתר מציע עכשיו, לבחירת התוספים. **רשת בלבד, לא נכתב דבר.** זורק
+  /// כמו [sync] כשאין רשת; כשל בקטגוריות אינו זורק ונופל לקטגוריות המראה.
+  Future<PluginSelectionSnapshot> fetchSelection() async {
+    final store = await _store();
+    final remote = await _client.fetchCatalog();
+    final local = await store.load();
+    if (remote.isEmpty && local.plugins.isNotEmpty) {
+      throw StateError(AppL10n.strings.pluginsDomain.syncEmptyCatalogRejected);
+    }
+    final raws = [
+      for (final raw in remote)
+        if (raw['id'] is String && StorePlugin.isValidId(raw['id'] as String))
+          raw,
+    ];
+    final fetchedIds = {for (final raw in raws) raw['id'] as String};
+    final categories = await PluginMirrorSync(client: _client, store: store)
+        .fetchCategories(fetchedIds, local);
+    final slugs = <String, List<String>>{};
+    for (final category in categories) {
+      for (final id in category.pluginIds) {
+        if (!fetchedIds.contains(id)) continue;
+        (slugs[id] ??= <String>[]).add(category.slug);
+      }
+    }
+    return PluginSelectionSnapshot(
+      plugins: [
+        for (final raw in raws)
+          StorePlugin.fromApi(raw, _client.baseUrl).copyWith(
+            categorySlugs: slugs[raw['id'] as String] ?? const [],
+          ),
+      ],
+      categories: [
+        for (final category in categories)
+          category.copyWith(
+            pluginIds: [
+              for (final id in category.pluginIds)
+                if (fetchedIds.contains(id)) id,
+            ],
+          ),
+      ],
+      filter: await _loadFilter(store),
+      onDrive: {
+        for (final plugin in local.plugins)
+          if (!plugin.filteredOut && plugin.localFiles.isNotEmpty) plugin.id,
+      },
+    );
+  }
+
+  /// מה יימחק מהכונן אם [next] ייכנס לתוקף. מקומי בלבד.
+  Future<PluginFilterImpact> downloadFilterImpact(
+    PluginDownloadFilter next,
+  ) async {
+    final store = await _store();
+    return _impactOf(store, await store.load(), next);
+  }
+
+  Future<PluginFilterImpact> _impactOf(
+    PluginMirrorStore store,
+    PluginCatalog catalog,
+    PluginDownloadFilter next,
+  ) async {
+    final removed = <({String id, String name, int bytes})>[];
+    for (final plugin in catalog.plugins) {
+      if (!plugin.hasValidId || next.allows(plugin.id, plugin.categorySlugs)) {
+        continue;
+      }
+      final bytes = await _dirBytes(Directory(store.pluginDir(plugin.id))) +
+          await _dirBytes(
+              Directory(PluginServiceMirror(store).dirFor(plugin.id)));
+      if (bytes > 0 || _hasRecordedFiles(plugin)) {
+        removed.add((id: plugin.id, name: plugin.name, bytes: bytes));
+      }
+    }
+    return PluginFilterImpact(removed);
+  }
+
+  static bool _hasRecordedFiles(StorePlugin plugin) =>
+      plugin.localFiles.isNotEmpty ||
+      plugin.imagePath != null ||
+      plugin.screenshotPaths.isNotEmpty;
+
+  static Future<int> _dirBytes(Directory dir) async {
+    var total = 0;
+    try {
+      if (!await dir.exists()) return 0;
+      await for (final entry in dir.list(recursive: true, followLinks: false)) {
+        if (entry is File) total += await entry.length();
+      }
+    } on FileSystemException {
+      // תיקייה שנעלמה או נעולה באמצע הספירה — המספר להערכה בלבד.
+    }
+    return total;
+  }
+
+  /// שומר את [next] ומוחק מהכונן את הנגרעים, בלי רשת. [confirmedRemovals]
+  /// שאינו מכסה את המחיקות כעת: [PluginFilterImpactChanged], בלי לכתוב דבר.
+  Future<PluginFilterImpact> applyDownloadFilter(
+    PluginDownloadFilter next, {
+    Set<String>? confirmedRemovals,
+  }) async {
+    final store = await _store();
+    return _withCatalogLock(() async {
+      final catalog = await store.load();
+      final impact = await _impactOf(store, catalog, next);
+      if (confirmedRemovals != null &&
+          impact.removed
+              .any((entry) => !confirmedRemovals.contains(entry.id))) {
+        throw PluginFilterImpactChanged();
+      }
+      await PluginDownloadFilterStore(store.pluginsDir).save(next);
+
+      var changed = false;
+      final plugins = <StorePlugin>[];
+      for (final plugin in catalog.plugins) {
+        final allowed =
+            !plugin.hasValidId || next.allows(plugin.id, plugin.categorySlugs);
+        if (!allowed && (!plugin.filteredOut || _hasRecordedFiles(plugin))) {
+          changed = true;
+          plugins.add(
+            plugin.copyWith(
+              filteredOut: true,
+              localFiles: const {},
+              clearImagePath: true,
+              screenshotPaths: const [],
+            ),
+          );
+        } else if (allowed && plugin.filteredOut) {
+          changed = true;
+          plugins.add(plugin.copyWith(filteredOut: false));
+        } else {
+          plugins.add(plugin);
+        }
+      }
+      if (changed) {
+        await store.save(
+          PluginCatalog(
+            lastSync: catalog.lastSync,
+            plugins: plugins,
+            categories: catalog.categories,
+            home: catalog.home,
+          ),
+        );
+      }
+
+      for (final entry in impact.removed) {
+        try {
+          final dir = Directory(store.pluginDir(entry.id));
+          if (await dir.exists()) await dir.delete(recursive: true);
+          await PluginServiceMirror(store).remove(entry.id);
+        } catch (_) {
+          // קובץ נעול — נשאר, והסנכרון הבא מנקה אותו.
+        }
+      }
+      return impact;
+    });
+  }
 
   static String storeAppDirIn(String mirrorRootDir) =>
       p.join(mirrorRootDir, 'store-app');
@@ -309,7 +579,7 @@ class PluginsManager {
     if (local == null || !await store.hasFileFor(plugin, target.version)) {
       try {
         local = await _fetchMissingFile(store, plugin, target, onPluginUpdated);
-      } on PluginStoreShabbatException catch (e) {
+      } on PluginStoreException catch (e) {
         return PluginInstallResult.failure(e.message);
       }
       if (local == null) {
@@ -362,13 +632,20 @@ class PluginsManager {
         requiredExt: PluginMirrorStore.pluginFileExt,
         expectedSize: target.fileSize,
         expectedSha256: target.sha256,
-        rejection: (path) {
-          manifest = PluginManifestReader.read(path);
-          return PluginMirrorSync.buildRejection(
+        rejection: (path) async {
+          final read = await PluginManifestReader.readWithRetry(path);
+          manifest = read.manifest;
+          final rejected = PluginMirrorSync.buildRejection(
             manifest,
             target,
             plugin.manifestId,
           );
+          if (rejected != null && manifest == null) {
+            return AppL10n.strings.pluginsDomain.downloadedFileNotPluginDetail(
+              PluginManifestReader.describeFile(path, read.failure),
+            );
+          }
+          return rejected;
         },
       );
 
@@ -405,7 +682,7 @@ class PluginsManager {
       });
       if (updated != null) onPluginUpdated?.call(updated);
       return file;
-    } on PluginStoreShabbatException {
+    } on PluginStoreException {
       rethrow;
     } catch (_) {
       return null;

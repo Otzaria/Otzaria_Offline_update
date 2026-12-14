@@ -57,6 +57,28 @@ void main() {
       expect(p.basename(result!), 'otzaria.exe');
     });
 
+    for (final name in const [
+      'Otzaria-Download-Assistant-windows.exe',
+      'download-assistant.exe',
+    ]) {
+      test('$name אינו נבחר כאוצריא, לא לבדו ולא לצד האפליקציה', () async {
+        File(p.join(tempDir.path, name)).writeAsStringSync('fake');
+        expect(await locator.findIn(tempDir.path), isNull);
+
+        File(p.join(tempDir.path, 'otzaria.exe')).writeAsStringSync('fake');
+        expect(
+            p.basename((await locator.findIn(tempDir.path))!), 'otzaria.exe');
+      });
+    }
+
+    test('תיקיית אב בשם מסייע ההורדה אינה פוסלת התקנה אמיתית', () async {
+      final parent = Directory(p.join(tempDir.path, 'download-assistant'))
+        ..createSync();
+      File(p.join(parent.path, 'otzaria.exe')).writeAsStringSync('fake');
+
+      expect(p.basename((await locator.findIn(parent.path))!), 'otzaria.exe');
+    });
+
     test('helper exes alone are not an install', () async {
       File(p.join(tempDir.path, 'crashpad_handler.exe'))
           .writeAsStringSync('fake');
@@ -166,6 +188,23 @@ void main() {
     /// כל שאר הכלל — פסילת `unins*`, פסילת עזרי Flutter ופסילת ה-exe של
     /// הלאנצ'ר — הוא מה שאין שום סיבה לשכפל.
     group('nameMatches — זיהוי שם מוזרק', () {
+      for (final name in const [
+        'Other-Download-Assistant.exe',
+        'Otzaria-Download-Assistant-windows.exe',
+      ]) {
+        test('למידת תוכנות נוספות יכולה לבחור במפורש את $name', () async {
+          File(p.join(tempDir.path, name)).writeAsStringSync('fake');
+          File(p.join(tempDir.path, 'aaa.exe')).writeAsStringSync('fake');
+
+          final result = await locator.findIn(
+            tempDir.path,
+            nameMatches: (path) => p.basename(path) == name,
+          );
+
+          expect(result, p.join(tempDir.path, name));
+        });
+      }
+
       test('שם תואם לתוכנה שאינה אוצריא מנצח מיד', () async {
         File(p.join(tempDir.path, 'aaa.exe')).writeAsStringSync('fake');
         File(p.join(tempDir.path, 'myapp.exe')).writeAsStringSync('fake');

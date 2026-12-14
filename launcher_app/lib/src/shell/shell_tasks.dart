@@ -25,6 +25,9 @@ enum DownloadFailureKind {
   blocked,
   shabbat,
   diskSpace,
+
+  /// הכונן מפורמט ב-FAT32 והקובץ גדול מ-4GiB: לא חסר מקום, חסרה יכולת.
+  fatVolume,
   driveDamaged,
   snapshot,
   libraryInstaller,
@@ -41,9 +44,13 @@ class DownloadFailure {
     this.dir,
     this.errno,
     this.tool,
+    this.message,
   });
 
   final DownloadFailureKind kind;
+
+  /// ב-[DownloadFailureKind.other]: הסיבה כשהיא מוכרת, במקום הטקסט הכללי.
+  final String? message;
 
   /// הרכיבים שלא ירדו. מה שירד לפניהם נשאר בכונן.
   final List<MirrorComponent> components;

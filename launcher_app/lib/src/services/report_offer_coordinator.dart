@@ -11,6 +11,7 @@ class ReportOfferCoordinator {
     required this.perform,
     this.holdGrace = const Duration(seconds: 3),
     this.onResume,
+    this.onStateChanged,
   }) {
     _trigger = ReportOfferTrigger(_offer, isBusy: () => busy);
   }
@@ -25,6 +26,7 @@ class ReportOfferCoordinator {
   /// נקרא בכל [resume], גם בסוף ההמתנה שאחרי סגירת אוצריא מהלאנצ'ר — מי
   /// שממתין ל-[busy] בלי לעבור דרך הטריגר הזה.
   final void Function()? onResume;
+  final void Function()? onStateChanged;
 
   late final ReportOfferTrigger _trigger;
   bool _uploadActive = false;
@@ -34,6 +36,8 @@ class ReportOfferCoordinator {
 
   bool get busy =>
       isTaskRunning() || _uploadActive || _holds > 0 || _holdTimer != null;
+
+  bool get uploadActive => _uploadActive;
 
   void onRunningState({required bool running}) =>
       _trigger.onRunningState(running: running);
@@ -47,7 +51,9 @@ class ReportOfferCoordinator {
   }
 
   void setUploadActive(bool active) {
+    final changed = _uploadActive != active;
     _uploadActive = active;
+    if (changed) onStateChanged?.call();
     if (!active) resume();
   }
 
@@ -63,6 +69,7 @@ class ReportOfferCoordinator {
     _holdTimer?.cancel();
     _holdTimer = null;
     _holds++;
+    onStateChanged?.call();
     try {
       return await action();
     } finally {
@@ -70,6 +77,7 @@ class ReportOfferCoordinator {
       if (_holds == 0 && !_disposed) {
         _holdTimer = Timer(holdGrace, () {
           _holdTimer = null;
+          onStateChanged?.call();
           resume();
         });
       }

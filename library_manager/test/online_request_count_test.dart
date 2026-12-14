@@ -15,18 +15,25 @@ import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart'
     show
+        kSupportedDbSchemaVersion,
         LibraryRelease,
+        LibraryUpdatePlanKind,
         LocalMirrorLibraryReleaseClient,
+        OfflineLibraryUpdateDiscovery,
+        OfflineLibraryUpdatePlanner,
         DownloadScheduler,
         PatchDownloadCancelled,
         PatchDownloadException;
 
+import 'support/biographies_fixture.dart';
 import 'support/failing_writes.dart';
 import 'support/semantic_fixtures.dart';
 
 const _libraryReleasesPath = '/repos/Otzaria/SeforimLibrary/releases';
 const _talmudPath = '/repos/Otzaria/otzaria-library/releases/latest';
 const _catalogPath = '/repos/Otzaria/otzar-HB_catalog/releases/latest';
+const _biographiesPath =
+    '/repos/Otzaria/toldot-gedolei-yisrael/releases/latest';
 const _dictionaryPath = '/repos/Otzaria/SeforimMagicIndexer/releases/latest';
 
 class _FullDirectory implements Directory {
@@ -50,7 +57,11 @@ class _FullDirectory implements Directory {
 
 class _FakeGithub {
   final requests = <Uri>[];
+  final links = const BiographyMapFixture();
   int libraryTo = 2;
+
+  /// קובצי עדכון מדלגים בגרסה האחרונה: `patch-v<from>-v<libraryTo>`.
+  final skipPatchesFrom = <int>{};
 
   /// `library-changes.md` לפי גרסה; `null` = רשום ברשימת הנכסים אך 404.
   final notes = <int, String?>{};
@@ -64,7 +75,12 @@ class _FakeGithub {
       .length;
 
   int get companionApiCalls =>
-      count(_talmudPath) + count(_catalogPath) + count(_dictionaryPath);
+      count(_talmudPath) +
+      count(_catalogPath) +
+      count(_dictionaryPath) +
+      count(_biographiesPath) +
+      count(BiographyMapFixture.commitsPath) +
+      count(links.treePath);
 
   int get catalogVersionFetches =>
       requests.where((u) => u.path.endsWith('/version.txt')).length;
@@ -95,6 +111,7 @@ class _FakeGithub {
         ],
       });
     }
+    if (name == 'biographies-app.json.gz') return biographyBundle('v0.5.0');
     if (name == 'version.txt') return Uint8List.fromList(utf8.encode('55'));
     return Uint8List.fromList(utf8.encode('payload:$name'));
   }
@@ -128,6 +145,11 @@ class _FakeGithub {
             if (to == libraryTo) 'seforim.db.zst',
             'patch-v${to - 1}-v$to.db.zst.manifest.json',
             'patch-v${to - 1}-v$to.db.zst',
+            if (to == libraryTo)
+              for (final from in skipPatchesFrom) ...[
+                'patch-v$from-v$to.db.zst.manifest.json',
+                'patch-v$from-v$to.db.zst',
+              ],
           ])
             _asset(name, 'https://lib/v$to-20261011/$name'),
           if (notes.containsKey(to))
@@ -142,6 +164,18 @@ class _FakeGithub {
   ];
 
   late final MockClient client = MockClient.streaming((request, _) async {
+    final mapData = links.response(request.url);
+    if (mapData != null) {
+      requests.add(request.url);
+      return http.StreamedResponse(
+        Stream.value(mapData),
+        200,
+        contentLength: mapData.length,
+      );
+    }
+    if (request.url.host == 'raw.githubusercontent.com') {
+      return http.StreamedResponse(const Stream<List<int>>.empty(), 503);
+    }
     requests.add(request.url);
     if (request.url.host == 'dl' &&
         request.url.pathSegments.last == 'talmud_bavli_latest.tar.zst') {
@@ -170,6 +204,8 @@ class _FakeGithub {
             'version.txt',
           ]),
         );
+      } else if (url.path == _biographiesPath) {
+        body = _utf8(_companionRelease('v0.5.0', ['biographies-app.json.gz']));
       } else if (url.path == _dictionaryPath) {
         body = _utf8(_companionRelease('dict-v7', ['lexical.db']));
       }
@@ -304,14 +340,14 @@ void main() {
           await mirror.peekPending(destDir: destDir),
           CompanionAsset.values.toSet(),
         );
-        expect(github.companionApiCalls, 3);
+        expect(github.companionApiCalls, 6);
         expect(github.catalogVersionFetches, 1);
 
         now = now.add(const Duration(minutes: 5));
         final manifest = await mirror.sync(destDir: destDir);
 
         expect(manifest.entries.keys, containsAll(CompanionAsset.values));
-        expect(github.companionApiCalls, 3);
+        expect(github.companionApiCalls, 6);
         expect(github.catalogVersionFetches, 1);
         expect(await mirror.peekPending(destDir: destDir), isEmpty);
       },
@@ -322,7 +358,7 @@ void main() {
       await mirror.sync(destDir: destDir);
       await mirror.sync(destDir: destDir);
 
-      expect(github.companionApiCalls, 6);
+      expect(github.companionApiCalls, 12);
     });
 
     test('plans older than the window are made again', () async {
@@ -330,14 +366,14 @@ void main() {
       now = now.add(const Duration(minutes: 10));
       await mirror.sync(destDir: destDir);
 
-      expect(github.companionApiCalls, 6);
+      expect(github.companionApiCalls, 12);
     });
 
     test('plans peeked for another folder are not reused', () async {
       await mirror.peekPending(destDir: p.join(tempDir.path, 'elsewhere'));
       await mirror.sync(destDir: destDir);
 
-      expect(github.companionApiCalls, 6);
+      expect(github.companionApiCalls, 12);
     });
   });
 
@@ -380,13 +416,13 @@ void main() {
         expect(await manager.peekLatestOnlineVersion(), 2);
         expect(await manager.peekPendingCompanions(), isNotEmpty);
         expect(github.count(_libraryReleasesPath), 1);
-        expect(github.companionApiCalls, 3);
+        expect(github.companionApiCalls, 6);
 
         await manager.downloadToMirror();
 
         expect(await manager.hasMirror, isTrue);
         expect(github.count(_libraryReleasesPath), 1);
-        expect(github.companionApiCalls, 3);
+        expect(github.companionApiCalls, 6);
         expect(github.catalogVersionFetches, 1);
 
         final before = github.requests.length;
@@ -403,14 +439,14 @@ void main() {
         await manager.downloadToMirror();
 
         expect(github.count(_libraryReleasesPath), 1);
-        expect(github.companionApiCalls, 3);
+        expect(github.companionApiCalls, 6);
       });
     });
 
     for (final personal in [false, true]) {
       test('download progress includes smart search before showing a known '
           'total (personal up to date: $personal, issue #156)', () async {
-        final vectors = FakeVectorsGithub()..legacyBase(2);
+        final vectors = FakeVectorsGithub()..base(2);
         addTearDown(vectors.client.close);
         await online(() async {
           if (personal) {
@@ -441,7 +477,10 @@ void main() {
 
           expect(warnings, isEmpty);
           expect(outcome.upToDate, personal);
-          expect(vectors.downloads, contains('legacy-v2.oxv.zst'));
+          expect(vectors.downloads, contains(baseSegmentName(2)));
+          // The one request the catalogue adds: it is fetched once per download
+          // so the drive carries the model the offline install will use.
+          expect(vectors.catalogRequests, 1);
           final beforeSemantic = progress.where((sample) => !sample.$3);
           expect(beforeSemantic, isNotEmpty);
           expect(
@@ -782,7 +821,7 @@ void main() {
           await manager.downloadToMirror(onBytesProgress: (_, t) => total = t);
           expect(total, probed);
           expect(github.count(_libraryReleasesPath), 1);
-          expect(github.companionApiCalls, 3);
+          expect(github.companionApiCalls, 6);
         });
       },
     );
@@ -809,6 +848,174 @@ void main() {
 
         expect(probed, total);
         expect(probed, lessThan(fullBytes!));
+      });
+    });
+
+    test('personal mode skips patches that start below the registered '
+        'version (issue #327)', () async {
+      await online(() async {
+        github
+          ..libraryTo = 4
+          ..skipPatchesFrom.addAll([1, 2]);
+        await LibraryStateStore(
+          p.join(dataDir, 'library_state.json'),
+        ).recordKnownDbVersion(await LibraryStateStore.currentMachineKey(), 3);
+        final manager = LibraryManager(
+          dataDir: dataDir,
+          personalUpdateMode: true,
+        );
+        addTearDown(manager.dispose);
+
+        final probed = await manager.probeMirrorDownloadBytes();
+        int? total;
+        await manager.downloadToMirror(onBytesProgress: (_, t) => total = t);
+
+        final fetched = github.requests
+            .where((u) => u.host == 'lib')
+            .map((u) => u.pathSegments.last)
+            .toSet();
+        expect(fetched, {
+          'patch-v3-v4.db.zst.manifest.json',
+          'patch-v3-v4.db.zst',
+        });
+        final onDrive = Directory(manager.mirrorDir)
+            .listSync(recursive: true)
+            .whereType<File>()
+            .map((f) => p.basename(f.path))
+            .where((name) => name.startsWith('patch-'));
+        expect(onDrive, contains('patch-v3-v4.db.zst'));
+        expect(onDrive.where((name) => !name.startsWith('patch-v3-')), isEmpty);
+        expect(probed, total);
+      });
+    });
+
+    test('personal mode with two computers filters below the lower one, and '
+        'both keep a route to latest (issue #327)', () async {
+      await online(() async {
+        github
+          ..libraryTo = 5
+          ..skipPatchesFrom.addAll([1, 2, 3]);
+        final store = LibraryStateStore(p.join(dataDir, 'library_state.json'));
+        await store.recordKnownDbVersion('OFFLINE|a', 2);
+        await store.recordKnownDbVersion('OFFLINE|b', 4);
+        final manager = LibraryManager(
+          dataDir: dataDir,
+          personalUpdateMode: true,
+        );
+        addTearDown(manager.dispose);
+
+        await manager.downloadToMirror();
+
+        final fetched = github.requests
+            .where((u) => u.host == 'lib')
+            .map((u) => u.pathSegments.last)
+            .toSet();
+        expect(fetched, isNot(contains('patch-v1-v5.db.zst')));
+        expect(fetched, isNot(contains('patch-v1-v5.db.zst.manifest.json')));
+        expect(fetched, contains('patch-v2-v5.db.zst'));
+
+        final discovery = await OfflineLibraryUpdateDiscovery(
+          client: LocalMirrorLibraryReleaseClient(mirrorDir: manager.mirrorDir),
+          supportedDbSchemaVersion: kSupportedDbSchemaVersion,
+        ).discover(allowPrerelease: false);
+        for (final local in [2, 4]) {
+          final plan = const OfflineLibraryUpdatePlanner().plan(
+            localVersion: local,
+            hasLocalVersionMeta: true,
+            latestVersion: discovery.latestVersion,
+            edges: discovery.edges,
+            latestFullDbAsset: discovery.latestFullDbAsset,
+            fullDbReleaseTag: discovery.fullDbReleaseTag,
+            latestFullDbVersion: discovery.latestFullDbVersion,
+          );
+          expect(plan.kind, LibraryUpdatePlanKind.delta, reason: 'v$local');
+          expect(plan.finalTargetVersion, 5, reason: 'v$local');
+        }
+      });
+    });
+
+    test(
+      'manual registration extends an existing personal mirror downwards (#344)',
+      () async {
+        await online(() async {
+          github
+            ..libraryTo = 5
+            ..skipPatchesFrom.addAll([1, 2, 3]);
+          final manager = LibraryManager(
+            dataDir: dataDir,
+            personalUpdateMode: true,
+          );
+          addTearDown(manager.dispose);
+          await manager.registerMachineManually(name: 'first', version: 4);
+          await manager.downloadToMirror();
+          final patch = File(
+            p.join(
+              manager.mirrorDir,
+              'assets',
+              'v5-20261011',
+              'patch-v2-v5.db.zst',
+            ),
+          );
+          expect(patch.existsSync(), isFalse);
+
+          await manager.registerMachineManually(name: 'older', version: 2);
+          await manager.downloadToMirror();
+
+          expect(patch.existsSync(), isTrue);
+          final discovery = await OfflineLibraryUpdateDiscovery(
+            client: LocalMirrorLibraryReleaseClient(
+              mirrorDir: manager.mirrorDir,
+            ),
+            supportedDbSchemaVersion: kSupportedDbSchemaVersion,
+          ).discover(allowPrerelease: false);
+          final plan = const OfflineLibraryUpdatePlanner().plan(
+            localVersion: 2,
+            hasLocalVersionMeta: true,
+            latestVersion: discovery.latestVersion,
+            edges: discovery.edges,
+            latestFullDbAsset: discovery.latestFullDbAsset,
+            fullDbReleaseTag: discovery.fullDbReleaseTag,
+            latestFullDbVersion: discovery.latestFullDbVersion,
+          );
+          expect(plan.kind, LibraryUpdatePlanKind.delta);
+          expect(plan.finalTargetVersion, 5);
+        });
+      },
+    );
+
+    test('repairing a damaged drive in personal mode is a full export, with '
+        'patches from every version (issue #327)', () async {
+      await online(() async {
+        github
+          ..libraryTo = 4
+          ..skipPatchesFrom.addAll([1, 2]);
+        await LibraryStateStore(
+          p.join(dataDir, 'library_state.json'),
+        ).recordKnownDbVersion(await LibraryStateStore.currentMachineKey(), 4);
+        final manager = LibraryManager(
+          dataDir: dataDir,
+          personalUpdateMode: true,
+        );
+        addTearDown(manager.dispose);
+        final releases = File(p.join(manager.mirrorDir, 'releases.json'));
+        await releases.parent.create(recursive: true);
+        await releases.writeAsBytes([0x52, 0x49, 0x46, 0x46, 0xFF, 0xFE]);
+
+        final outcome = await manager.downloadToMirror();
+
+        expect(outcome.repairedDamagedMirror, isTrue);
+
+        final fetched = github.requests
+            .where((u) => u.host == 'lib')
+            .map((u) => u.pathSegments.last)
+            .toSet();
+        expect(
+          fetched,
+          containsAll([
+            'patch-v1-v4.db.zst.manifest.json',
+            'patch-v2-v4.db.zst.manifest.json',
+          ]),
+        );
       });
     });
 
@@ -930,6 +1137,7 @@ void main() {
     test('personal mode already up to date takes the smart-search tag from the '
         'same list', () async {
       await online(() async {
+        await storeCatalog(p.join(dataDir, 'mirror', 'semantic'));
         await LibraryStateStore(
           p.join(dataDir, 'library_state.json'),
         ).recordKnownDbVersion(await LibraryStateStore.currentMachineKey(), 2);
@@ -952,7 +1160,7 @@ void main() {
             (u) =>
                 u.path ==
                 '/repos/Otzaria/SeforimLibrary/releases/tags/'
-                    'vectors-v2-20261011',
+                    '${fixtureModel.prefix}v2-20261011',
           ),
           isNotEmpty,
         );
@@ -1061,7 +1269,7 @@ void main() {
 
     test('a disk-full write inside the real smart-search downloader crosses '
         'the boundary as StorageFullException', () async {
-      final vectors = FakeVectorsGithub()..legacyBase(2);
+      final vectors = FakeVectorsGithub()..base(2);
       addTearDown(vectors.client.close);
       await online(() async {
         final manager = LibraryManager(
@@ -1080,7 +1288,7 @@ void main() {
               includeSemanticSearch: true,
               onCompanionWarning: (name, _) => warnings.add(name),
             ),
-            matches: (path) => p.basename(path) == 'legacy-v2.oxv.zst',
+            matches: (path) => p.basename(path) == baseSegmentName(2),
           ).then(
             (_) => finished.complete(null),
             onError: (Object error) => finished.complete(error),
@@ -1264,6 +1472,45 @@ void main() {
           expect(thrown, isA<PatchDownloadCancelled>(), reason: '$thrown');
         });
       });
+
+      for (final (userCancel, knownMessage) in [
+        (true, true),
+        (false, true),
+        (true, false),
+      ]) {
+        test('export StateError normalization: userCancel=$userCancel, '
+            'knownMessage=$knownMessage', () async {
+          await online(() async {
+            var cancelled = false;
+            var staged = false;
+            final error = StateError(
+              knownMessage
+                  ? AppL10n.strings.libraryDomain.exportCancelled
+                  : 'unrelated failure',
+            );
+            final manager = LibraryManager(dataDir: dataDir);
+            addTearDown(manager.dispose);
+            await expectLater(
+              manager.downloadToMirror(
+                // The first export stage runs before the parallel branch's I/O.
+                onStage: (_) {
+                  staged = true;
+                  cancelled = userCancel;
+                  throw error;
+                },
+                onCompanionStage: (_) {},
+                isCancelled: () => cancelled,
+              ),
+              throwsA(
+                userCancel && knownMessage
+                    ? isA<PatchDownloadCancelled>()
+                    : same(error),
+              ),
+            );
+            expect(staged, isTrue);
+          });
+        });
+      }
     });
 
     test('a disk-full write inside the real downloader crosses the boundary '
@@ -1440,152 +1687,6 @@ void main() {
         expect(manager.peekedSemanticIncompatibility?.lineTextVersion, 1);
       });
     });
-
-    for (final scenario in [
-      (null, [SemanticModelGeneration.round2]),
-      (<String>[], <SemanticModelGeneration>[]),
-      (['v0.9.98.3'], [SemanticModelGeneration.qa491]),
-      (['v0.9.98.3-rc1', 'latest'], <SemanticModelGeneration>[]),
-      // Only the newest installer's generation is planned for.
-      (['v0.9.98.2', 'v0.9.98.3'], [SemanticModelGeneration.qa491]),
-      (['v0.9.98.3', 'v0.9.98.2'], [SemanticModelGeneration.qa491]),
-      (['v0.9.98.2', 'latest'], [SemanticModelGeneration.round2]),
-    ]) {
-      test('a drive without machine records plans for its installers '
-          '${scenario.$1}', () async {
-        await online(() async {
-          final seen = <SemanticFleet>[];
-          final versions = scenario.$1;
-          final manager = LibraryManager(
-            dataDir: dataDir,
-            mirroredOtzariaVersions: versions == null
-                ? null
-                : () async => versions,
-            semanticAssetsFactory: (_) => _RecordingSemanticAssets(seen),
-          );
-          addTearDown(manager.dispose);
-
-          await manager.peekPendingSemanticSearch();
-
-          expect([
-            for (final group in seen.single.groups) group.generation,
-          ], scenario.$2);
-        });
-      });
-    }
-
-    test(
-      'a new installer generation is served beside older recorded machines',
-      () async {
-        await online(() async {
-          await File(p.join(dataDir, LibraryStateStore.fileName)).writeAsString(
-            jsonEncode({
-              'semanticMachines': {
-                'offline-pc|user': const SemanticMachineState(
-                  supportsWindows: false,
-                  family: SemanticVectorsFamily.legacy,
-                  generation: SemanticModelGeneration.round2,
-                ).toJson(),
-              },
-            }),
-          );
-          final manager = LibraryManager(
-            dataDir: dataDir,
-            mirroredOtzariaVersions: () async => ['v0.9.98.3'],
-          );
-          addTearDown(manager.dispose);
-
-          final fleet = await manager.semanticFleetForTest();
-
-          expect(
-            {for (final group in fleet.groups) group.generation},
-            {SemanticModelGeneration.round2, SemanticModelGeneration.qa491},
-          );
-          final persisted = await LibraryStateStore(
-            p.join(dataDir, LibraryStateStore.fileName),
-          ).liveSemanticStates(excludeOwn: true);
-          expect(persisted, hasLength(1));
-          expect(persisted.single.generation, SemanticModelGeneration.round2);
-        });
-      },
-    );
-
-    List<String> vectorTags() => [
-      for (final url in github.requests)
-        if (url.path.startsWith('$_libraryReleasesPath/tags/'))
-          url.pathSegments.last,
-    ];
-
-    test('without a recorded machine only the legacy vectors are asked '
-        'for', () async {
-      await online(() async {
-        final manager = LibraryManager(dataDir: dataDir);
-        addTearDown(manager.dispose);
-
-        await manager.downloadToMirror(
-          includeSemanticSearch: true,
-          onCompanionWarning: (_, _) {},
-        );
-
-        expect(vectorTags(), ['vectors-v2-20261011']);
-        expect(github.count(_libraryReleasesPath), 1);
-      });
-    });
-
-    test(
-      'the online machine\'s own record does not shape the download',
-      () async {
-        await online(() async {
-          await LibraryStateStore(
-            p.join(dataDir, LibraryStateStore.fileName),
-          ).recordOwnSemanticState(
-            const SemanticMachineState(supportsWindows: true, family: null),
-          );
-          final manager = LibraryManager(dataDir: dataDir);
-          addTearDown(manager.dispose);
-
-          await manager.downloadToMirror(
-            includeSemanticSearch: true,
-            onCompanionWarning: (_, _) {},
-          );
-
-          expect(vectorTags(), ['vectors-v2-20261011']);
-        });
-      },
-    );
-
-    test('machines that all support windows vectors cost one more call, and '
-        'only while that family is unpublished', () async {
-      await online(() async {
-        await File(p.join(dataDir, LibraryStateStore.fileName)).writeAsString(
-          jsonEncode({
-            'semanticMachines': {
-              'offline-pc|user': const SemanticMachineState(
-                supportsWindows: true,
-                family: null,
-              ).toJson(),
-            },
-          }),
-        );
-        final manager = LibraryManager(dataDir: dataDir);
-        addTearDown(manager.dispose);
-
-        expect(await manager.peekLatestOnlineVersion(), 2);
-        expect(await manager.peekPendingSemanticSearch(), isFalse);
-        await manager.downloadToMirror(
-          includeSemanticSearch: true,
-          onCompanionWarning: (_, _) {},
-        );
-
-        expect(vectorTags(), [
-          'vectors-windows-v2-20261011',
-          'vectors-v2-20261011',
-          'vectors-windows-v2-20261011',
-          'vectors-v2-20261011',
-        ]);
-        expect(github.count(_libraryReleasesPath), 1);
-      });
-    });
   });
 }
 
@@ -1604,8 +1705,6 @@ class _FailingSemanticAssets extends SemanticSearchAssets {
   Future<void> sync({
     required String mirrorDir,
     required String libraryTag,
-    SemanticFleet fleet = const SemanticFleet(),
-    String? Function(int version)? libraryTagFor,
     void Function(String)? onStage,
     void Function(int, int?)? onBytesProgress,
     bool Function()? isCancelled,
@@ -1614,22 +1713,6 @@ class _FailingSemanticAssets extends SemanticSearchAssets {
       onBytesProgress?.call(done, total);
     }
     throw failure;
-  }
-}
-
-class _RecordingSemanticAssets extends SemanticSearchAssets {
-  _RecordingSemanticAssets(this.fleets);
-
-  final List<SemanticFleet> fleets;
-
-  @override
-  Future<bool> peekPending({
-    required String mirrorDir,
-    required String libraryTag,
-    SemanticFleet fleet = const SemanticFleet(),
-  }) async {
-    fleets.add(fleet);
-    return false;
   }
 }
 
@@ -1646,7 +1729,6 @@ class _UnreadableSemanticAssets extends SemanticSearchAssets {
   Future<bool> peekPending({
     required String mirrorDir,
     required String libraryTag,
-    SemanticFleet fleet = const SemanticFleet(),
   }) async => false;
 }
 
@@ -1660,7 +1742,6 @@ class _RealVectorsAssets extends SemanticSearchAssets {
   }) : super(
          scheduler: scheduler,
          httpClient: client,
-         models: fakeModels,
          freeBytesFor: (_) => null,
        );
 
@@ -1670,8 +1751,6 @@ class _RealVectorsAssets extends SemanticSearchAssets {
   Future<void> sync({
     required String mirrorDir,
     required String libraryTag,
-    SemanticFleet fleet = const SemanticFleet(),
-    String? Function(int version)? libraryTagFor,
     void Function(String)? onStage,
     void Function(int, int?)? onBytesProgress,
     bool Function()? isCancelled,
@@ -1680,8 +1759,6 @@ class _RealVectorsAssets extends SemanticSearchAssets {
     return super.sync(
       mirrorDir: mirrorDir,
       libraryTag: libraryTagOf(2),
-      fleet: fleet,
-      libraryTagFor: libraryTagOf,
       onStage: onStage,
       onBytesProgress: onBytesProgress,
       isCancelled: isCancelled,

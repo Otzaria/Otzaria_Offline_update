@@ -81,6 +81,17 @@ class LibraryApplyException implements Exception {
   String toString() => message;
 }
 
+/// הקובץ גדול ממה שמערכת הקבצים של [dir] מכילה (FAT32: מתחת ל-4GiB). סוג ולא
+/// טקסט, כדי שהמסך יציע פתרון ולא ינחש לפי ההודעה.
+class FileTooLargeForVolumeException extends LibraryApplyException {
+  FileTooLargeForVolumeException(String dir)
+    : this.at(dir, AppL10n.strings.libraryDomain.fileTooLargeForVolume(dir));
+
+  const FileTooLargeForVolumeException.at(this.dir, super.message);
+
+  final String dir;
+}
+
 /// Preserves the applier's message contract and the downloader's cancellation tag.
 class LibraryApplyCancelledException extends LibraryApplyException
     implements PatchDownloadCancelled {
@@ -126,7 +137,9 @@ class LibraryUpdateApplier {
     int maxFullDbBytes = defaultMaxFullDbBytes,
     int? Function(String path)? freeBytesFor,
     bool Function(String path)? isFatVolume,
-  }) : _processGuard = processGuard,
+    bool mirrorReadOnly = false,
+  }) : _mirrorReadOnly = mirrorReadOnly,
+       _processGuard = processGuard,
        _freeBytesFor = freeBytesFor ?? DiskSpaceProbe.freeBytesFor,
        _isFatVolume = isFatVolume ?? DiskSpaceProbe.isKnownFat,
        _recovery = recovery,
@@ -139,6 +152,9 @@ class LibraryUpdateApplier {
     _downloader = StreamingPatchDownloader(extractor: _extractRemotePatch);
   }
 
+  /// `mirror/` נעולה או מוגנת: אין מוחקים ממנה נכס פגום ואין נוגעים בסימון
+  /// האימות שלו. ה-OS אינו הגנה מספקת — הרשאת מחיקה יכולה להיות פתוחה.
+  final bool _mirrorReadOnly;
   final OtzariaProcessGuard _processGuard;
   final OfflineLibraryDbRecoveryService _recovery;
   final ExtractedDbVerifier _verifyExtractedDb;
@@ -1054,9 +1070,7 @@ class LibraryUpdateApplier {
       _throwIfCancelled(isCancelled);
       if (_isCorruptSource(e)) await deleteStaged();
       if (_isFileTooLargeError(e)) {
-        throw LibraryApplyException(
-          AppL10n.strings.libraryDomain.fileTooLargeForVolume(dir.path),
-        );
+        throw FileTooLargeForVolumeException(dir.path);
       }
       // קובץ שנפגם בכונן נופל בחילוץ, לפני השוואת ה-sha256.
       if (isLocalSource && _isCorruptSource(e)) {
@@ -1386,9 +1400,7 @@ class LibraryUpdateApplier {
   void _ensureFileFitsVolume(String dir, int fileSize) {
     if (fileSize <= DiskSpaceProbe.fatMaxFileBytes) return;
     if (!_isFatVolume(dir)) return;
-    throw LibraryApplyException(
-      AppL10n.strings.libraryDomain.fileTooLargeForVolume(dir),
-    );
+    throw FileTooLargeForVolumeException(dir);
   }
 
   static bool _isFileTooLargeError(Object error) =>
@@ -1403,8 +1415,10 @@ class LibraryUpdateApplier {
 
   /// נכס במראה שנכשל ב-sha256: בלי סימון האימות שלידו, ההורדה הבאה במחשב
   /// המקוון מאמתת אותו מחדש ומחליפה אותו — אחרת גודל ו-mtime זהים מדלגים עליו.
-  Future<void> _forgetMirrorVerification(String mirrorPath) =>
-      _deleteQuietly(PatchDownloader.resumeSidecarPath(mirrorPath));
+  Future<void> _forgetMirrorVerification(String mirrorPath) async {
+    if (_mirrorReadOnly) return;
+    await _deleteQuietly(PatchDownloader.resumeSidecarPath(mirrorPath));
+  }
 
   /// קריאה אחת שגויה (גשר USB גבולי) לא מוחקת קובץ תקין של ~1.5GB: נמחק רק
   /// אם גם קריאה שנייה מלאה אינה נותנת את ה-sha256. בלי digest — סימון בלבד.
@@ -1413,6 +1427,7 @@ class LibraryUpdateApplier {
     String? expectedSha256,
     bool Function()? isCancelled,
   ) async {
+    if (_mirrorReadOnly) return;
     if (expectedSha256 == null) {
       await _forgetMirrorVerification(mirrorPath);
       return;

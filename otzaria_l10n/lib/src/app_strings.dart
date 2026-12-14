@@ -23,6 +23,7 @@ abstract class AppStrings {
   SettingsScreenStrings get settings;
   SaferModeStrings get saferMode;
   PluginsStrings get plugins;
+  PluginFilterStrings get pluginFilter;
   FaqStrings get faq;
   CustomAppsStrings get customApps;
   ErrorReportsStrings get errorReports;
@@ -90,6 +91,17 @@ abstract class CommonStrings {
   /// קובץ פגום ואינו קריא (1392 ב-Windows): כשל כונן, לא מחסור במקום ולא רשת.
   String storageDamagedNoDetails(String dir, DriveCheckTool tool, int? errno);
   String storageDamagedUnknownDir(DriveCheckTool tool, int? errno);
+
+  /// כשלי רשת וקבצים שאינם מחסור במקום או כונן פגום: סיבה ופעולה, לא חריגה.
+  String get failureNetwork;
+  String failureFileInUse(String path);
+  String failureWriteProtected(String path);
+  String failurePathTooLong(String path);
+  String failureDriveGone(String path);
+  String failureFileMissing(String path);
+
+  /// חריג שהתוכנה אינה מכירה: תמיד סיבה לפי הידוע, מה לעשות ופרטים לדיווח.
+  String failureUnknown(String detail);
 }
 
 // ── מסגרת האפליקציה ───────────────────────────────────────────────────────────
@@ -265,6 +277,9 @@ abstract class TaskStrings {
   String get shabbatBody;
   String get spaceTitle;
   String spaceBody(String needed, String free);
+  String get fatTitle;
+  String fatBody(String dir);
+  String get fatManualHint;
   String get driveDamagedTitle;
   String driveDamagedBodyFor(DriveCheckTool tool, int? errno);
   String get snapshotTitle;
@@ -456,6 +471,7 @@ abstract class PageStrings {
   String libApplyEstimate(int lowMinutes, int highMinutes);
   String get libFullUnavailable;
   String get libPersonalReadOnly;
+  String get libPersonalMirrorLocked;
   String get libSourceTitle;
   String get repDescription;
   String get repSendingTitle;
@@ -503,6 +519,7 @@ abstract class PageStrings {
   String get selfAdminTitle;
   String get selfAdminBody;
   String get selfReadOnly;
+  String get selfMirrorLocked;
   String selfWhatsNew(String version);
 }
 
@@ -535,6 +552,13 @@ abstract class GuidanceStrings {
   String get downloadTitle;
   String get downloadBody;
   String get downloadButton;
+
+  String get synchronizeAllTitle;
+  String get synchronizeAllBody;
+  String get synchronizeAllButton;
+  String get synchronizeAllRunning;
+  String get synchronizeAllCancelling;
+  String get synchronizeAllCancel;
 
   /// [version] — גרסת אוצריא שבכונן, כשהיא חלק מהעדכון.
   String updateHereTooNote(String? version);
@@ -736,6 +760,7 @@ abstract class GuidanceStrings {
   String drive(String letter);
   String get driveReadOnlySuffix;
   String get driveFullSuffix;
+  String get driveMirrorLockedSuffix;
 
   // ── מסך הפתיחה ──
   String get welcomeTitle;
@@ -872,6 +897,8 @@ abstract class LibraryScreenStrings {
   String get personalPendingNote;
   String get personalPendingRegisterNote;
   String get personalChipElsewhere;
+  String get verifyingAfterInterruptionTitle;
+  String get verifyingAfterInterruptionBody;
   String get personalChange;
 
   /// השורה בכרטיס של דף הספרייה, כשמורידים רק את מה שחסר.
@@ -977,9 +1004,18 @@ abstract class SettingsScreenStrings {
   String personalMachineThisSubtitle(String machineName, String version);
   String get personalMachineNotHere;
   String get personalMachinesReadOnly;
+  String get personalMachinesMirrorLocked;
   String get personalRemoveTitle;
   String get personalRemoveBody;
   String get personalRemoveThisBody;
+  String get personalMachineAddButton;
+  String get personalMachineAddTitle;
+  String get personalMachineAddIntro;
+  String get personalMachineAddNameLabel;
+  String get personalMachineAddVersionLabel;
+  String get personalMachineAddConfirm;
+  String get personalMachineAddNameRequired;
+  String get personalMachineAddVersionInvalid;
 
   // ── מתקדם ──
   String get faqEditTitle;
@@ -1263,12 +1299,62 @@ abstract class PluginsStrings {
   String get actionsBlockedElsewhere;
   String get syncBlockedSnack;
   String get actionsBlockedDelivering;
+  String selectPluginTooltip(String name);
+  String selectedCount(int count);
+  String get installSelectedButton;
+  String selectedInstallableBody(int installable, int skipped);
+  String get selectedNothingToInstallBody;
+  String filterSelected(int count);
+  String get clearSelectionButton;
+  String get selectAllShownButton;
+  String get saveGroupButton;
+  String get saveGroupTitle;
+  String get saveGroupIntro;
+  String get groupNameLabel;
+  String get groupNameRequired;
+  String get saveGroupConfirm;
+  String groupSavedSnack(String name);
+  String get groupsLabel;
+  String groupChipLabel(String name, int count);
+  String deleteGroupTooltip(String name);
+  String deleteGroupPrompt(String name);
+  String get deleteGroupConfirm;
+  String installSelectedSentSnack(int count);
+  String installSelectedPartlySentSnack(int sent, String names);
+  String installSelectedStoppedSnack(int sent);
+  String get installSelectedStoppedNoneSnack;
+  String get installSelectedStoppedPrefix;
   String get howItWorksButton;
   String get updatesSentTitle;
   String get updatesSentBody;
   String installSentSnack(String pluginName);
   String get newChip;
   String get networkChip;
+  String get serviceChip;
+  String get serviceSectionTitle;
+  String get serviceWarning;
+  String get serviceInstallButton;
+  String get serviceInstallConfirmTitle;
+  String get serviceInstallConfirmButton;
+  String get serviceChecking;
+  String serviceDetectedCompatible(String version);
+  String serviceDetectedIncompatible(String version, String range);
+  String get serviceNotDetected;
+  String get serviceNotOnDrive;
+  String serviceVersionsLine(String service, String plugin, String range);
+  String get serviceInstallDoneSnack;
+  String get serviceInstallOpenedSnack;
+  String serviceInstallFailedSnack(String error);
+  String get serviceOptionsButton;
+  String get servicePluginOnlyTitle;
+  String servicePluginOnlyBody(String range);
+  String get serviceInfoUnavailable;
+  String serviceCpu(String arch);
+  String serviceMinOs(String os);
+  String get serviceInstallerButton;
+  String get serviceOpenArchive;
+  String get serviceArchiveOpened;
+  String get serviceNeedsManualInstall;
   String get installInOtzariaButton;
   String updateToButton(String version);
   String get saveFileButton;
@@ -1461,6 +1547,8 @@ abstract class SetupErrorStrings {
   String get runningFromTempTitle;
   String get systemDrive;
   String get systemDriveTitle;
+  String get stateMigrationTitle;
+  String stateMigrationFailed(String details);
 
   /// macOS (TCC) חסם כתיבה לתיקייה שליד התוכנה — EPERM, לא הרשאות קובץ.
   String get macVolumeAccessDenied;
@@ -1485,6 +1573,12 @@ abstract class ReadOnlyDriveStrings {
   String get bannerSubtitleDriveFull;
   String get downloadsDisabledSnackDriveFull;
   String get customAppsManageDisabledDriveFull;
+
+  /// `mirror/` נעולה בהרשאות אך הדוחות והמשוב עדיין נשמרים בכונן.
+  String get bannerTitleMirrorLocked;
+  String get bannerSubtitleMirrorLocked;
+  String get downloadsDisabledSnackMirrorLocked;
+  String get customAppsManageDisabledMirrorLocked;
 }
 
 // ── הרשאות מנהל ───────────────────────────────────────────────────────────────
@@ -1885,6 +1979,9 @@ abstract class LibraryDomainStrings {
   String get companionTalmudName;
   String get companionCatalogName;
   String get companionDictionaryName;
+  String get companionBiographiesName;
+  String get companionBiographyLinksName;
+  String get companionBiographiesDataRootMissing;
   String get companionSemanticName;
 
   /// קובצי החיפוש החכם שבמראה אינם ניתנים להתקנה; ההסבר תלוי במי שצריך לזוז.
@@ -1897,7 +1994,6 @@ abstract class LibraryDomainStrings {
   String get semanticInstalling;
   String get semanticConsentRequired;
   String get semanticFullDownloadNeeded;
-  String get semanticStatusAppUnproven;
   String get semanticStatusDriveNotMatching;
   String get semanticStatusDriveOtherVersion;
   String semanticNotPublishedYet(int version);
@@ -1945,6 +2041,8 @@ abstract class LibraryDomainStrings {
   String get companionsMirrorMissing;
   String companionStillPendingAfterInstall(String name);
   String companionsInstallFailed(String names);
+  String get semanticSettingsWriteFailed;
+  String semanticFolderNotOwned(String path);
 
   /// אחרי התקנה טרייה שלא הצלחנו לכוון אליה את ההגדרה של אוצריא. אוצריא
   /// אינה סורקת את ברירת המחדל שלה, ולכן בלי ההוראה הזו היא נפתחת על
@@ -2086,6 +2184,7 @@ abstract class PluginsDomainStrings {
   String syncScreenshotFailed(String name, String error);
   String syncPluginFileFailed(String name, String error);
   String get downloadedFileNotPlugin;
+  String downloadedFileNotPluginDetail(String detail);
   String get downloadedFileNotImage;
   String get downloadedFileHashMismatch;
   String get downloadedFileWrongBuild;
@@ -2095,6 +2194,17 @@ abstract class PluginsDomainStrings {
   String get whatStoreStructure;
   String whatCategory(String slug);
   String get responseNotPluginList;
+
+  String get whatServiceInfo;
+  String serviceInfoUnreadable(String plugin);
+  String serviceDownloadFailed(String plugin, String error);
+  String serviceInstallerMissing(String name);
+  String serviceInstallerUnsupported(String name);
+  String serviceInstallerExit(int code);
+  String serviceInstallerStartFailed(String error);
+  String get serviceElevationDeclined;
+  String get serviceInstallCancelled;
+  String get serviceInstallerNotOnDrive;
 
   /// מחליפה את הטקסט הגולמי של `TimeoutException` בכל דיווח כשל רשת —
   /// "Future not completed" אינו אומר למשתמש דבר.
@@ -2296,6 +2406,10 @@ abstract class CustomAppsStrings {
   String get downloadButton;
   String get downloadUpdateButton;
   String get downloadingLabel;
+
+  /// עוצר את ההורדה שרצה (ובהורדת הכול גם את הבאות); מה שהושלם נשאר.
+  String get cancelDownloadButton;
+  String get downloadCancelledSnack;
   String get checkOnlineButton;
 
   // ── מצב התוכנה על הכרטיס ──
@@ -2380,12 +2494,17 @@ abstract class CustomAppsStrings {
   String get manageEmptyTitle;
   String get manageEmptyBody;
   String get emptyReadOnlyBody;
+  String get emptyMirrorLockedBody;
   String get noCategoriesTitle;
   String get orderSectionTitle;
   String get formStepSource;
   String get formStepGithubFile;
   String get formStepLocalFile;
   String get formStepDetails;
+  String get formInfoSource;
+  String get formInfoGithubFile;
+  String get formInfoLocalFile;
+  String get formInfoDetails;
   String get sourceGithubOption;
   String get sourceGithubOptionHint;
   String get sourceFileOption;
@@ -2604,6 +2723,15 @@ abstract class AppReportsStrings {
   String get emailInvalid;
   String get sendButton;
 
+  /// טיוטה של הדיווח הידני, כמו בטופס של אוצריא: נשמרת במחשב ונפתחת שוב.
+  String get saveDraftButton;
+  String get discardDraftButton;
+  String get draftSavedSnack;
+  String get draftSaveFailedSnack;
+  String get draftDiscardFailedSnack;
+  String draftCleanupFailedSnack(bool sent);
+  String get draftRestoredNote;
+
   // ── תמונות ──
   String get imagesPrompt;
   String get imagesPromptWithPaste;
@@ -2718,7 +2846,66 @@ abstract class AndroidStrings {
   String get installationBlocked;
   String get verificationFailed;
   String get readOnly;
+  String get readOnlyMirrorLocked;
   String get exportTarget;
   String version(String version, int code);
   String toolsPath(String path);
+}
+
+// ── סינון התוספים להורדה ──────────────────────────────────────────────────────
+
+abstract class PluginFilterStrings {
+  const PluginFilterStrings();
+
+  // ── שורת ההגדרות ──
+  String get settingsRowTitle;
+  String get settingsRowOff;
+
+  /// [count] התוספים שאינם יורדים לכונן.
+  String settingsRowOn(int count);
+
+  /// [count] התוספים החדשים שממתינים לבחירה.
+  String settingsRowPending(int count);
+  String get settingsRowReadOnly;
+
+  // ── דף הבחירה ──
+  String get pageTitle;
+  String get pageIntro;
+  String get loading;
+  String get offlineTitle;
+  String get offlineBody;
+  String errorDetails(String error);
+
+  /// כשל טעינה שאינו רשת (קובץ הסינון, קטלוג ריק שנדחה).
+  String get loadFailedTitle;
+  String get retry;
+  String get searchHint;
+  String get allPlugins;
+  String get categoriesTitle;
+  String get categoriesHint;
+  String get selectShown;
+  String get clearShown;
+  String selectedSummary(int selected, int total);
+  String get newBadge;
+  String get downloadCheckbox;
+  String get noResults;
+  String get save;
+  String get clearFilter;
+  String confirmDeleteTitle(int count);
+
+  /// [size] מגיע מעוצב מ-`formatBytes`; [more] הוא מספר השמות שלא הוצגו.
+  String confirmDeleteBody(List<String> names, int more, String size);
+  String get confirmDeleteButton;
+  String get saved;
+  String get savedFilterOff;
+  String saveFailed(String error);
+  String get busy;
+
+  // ── חנות לא מקוונת ──
+  String storeHiddenNotice(int count);
+
+  // ── באנר במסך הבית ──
+  String homePendingTitle(int count);
+  String homePendingBody(List<String> names, int more);
+  String get homePendingButton;
 }

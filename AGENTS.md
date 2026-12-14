@@ -140,7 +140,7 @@ paths are allowed; dev runs are exempt because only the stub sets
 mirror/library/     releases.json + assets/                               ← LibraryManager.mirrorDir
 mirror/companions/  companions.json + Talmud archive, catalog, dictionary ← LibraryManager.companionsMirrorDir
 mirror/app/         latest-release.json (Latest per platform) + installers/<tag>/ ← OtzariaAppMirror
-mirror/plugins/     catalog.json + files/<id>/plugin-<version>.otzplugin  ← PluginMirrorStore
+mirror/plugins/     catalog.json, download_filter.json + files/<id>/…      ← PluginMirrorStore
 mirror/store-app/   latest-release.json + files/<tag>/<store>.exe         ← StoreAppMirror
 mirror/launcher/    latest-release.json + files/<tag>/                    ← LauncherUpdateMirror
 otzaria-app/        legacy — installs made before the target was fixed
@@ -164,17 +164,17 @@ drive.
 
 It works because **no install writes to the drive** (best-effort exception: a
 smart-search asset failing its sha256, or a library one failing a second full
-read, is deleted, §5.2):
+read, is deleted — except in read-only modes, §5.2):
 Inno writes to the machine, the library applier stages next to the existing DB,
-plugins go into Otzaria's own folder. What moves to `stateDir` is the log, `launcher_settings.json`,
-`faq_customization.json`, `library_state.json`, `otzaria_install_state.json`,
-`custom_apps_announced.json` — and the state files belong there anyway ("which
-version is installed" describes the machine). Preferences are seeded once
-(`AppPaths.seedPreferences`); the state files deliberately are not.
+plugins go into Otzaria's own folder. Logs and machine state move to `stateDir`.
+`AppPaths.seedPreferences` seeds `launcher_settings.json` once. Machine state
+is never seeded from the drive. Read-only FAQ customizations use the per-drive
+local cache below (§5.3).
 
 **State files live in `<stateDir>/logs/`, not the root.** `AppPaths.stateFileNames`
 (`otzaria_install_state`, `library_state`, `custom_apps_announced`,
-`plugins_known`, `notices_seen`) moved there to keep `OtzariaData` clean;
+`plugins_known`, `notices_seen`, `store_app_destination`) moved there to keep
+`OtzariaData` clean;
 `migrateStateFiles` runs in `main` before anything reads them — skipping it makes
 an existing install look new. Use `stateFilesDir`, never the logger's dir (it
 falls back to temp). Preferences stay in the root: they travel with the drive.
@@ -183,9 +183,39 @@ Everything that writes to the drive is off, with no prompt anywhere: `downloadAl
 the plugin sync, custom-app add/download, error-report collect/upload, the
 search-feedback sync, and self-update (it replaces the exe *on
 the drive*). `checkOnline` is skipped too — "there is something new online" with no
-way to bring it is nagging. Detection is free on the normal path: the mirror probe
-runs **only** after the write probe failed. An empty locked folder is still
+way to bring it is nagging. An existing `mirror/` gets its own write probe even
+when the root is writable. An empty locked folder is still
 `SetupErrorScreen` — nothing to install from means the wrong place.
+
+**Mirror locked, data open (#305).** The write probe is per folder: `mirror/`
+(only when it exists) and the folders the launcher writes on an offline PC —
+`logs/`, `reports/outbox`, `reports/launcher`, `search-feedback/`. When
+`mirror/` is not writable but all of those are, `AppPaths` returns
+`readOnly: true` **and** `mirrorLocked: true`: every download gate stays the
+`readOnly` one, but error-report and search-feedback collection use
+`reportsBlocked` (`readOnly && !mirrorLocked`). `stateDir` stays on the drive,
+so logs, locks, state files and reports travel with it. **Preferences are the
+exception:** the root is locked, so `AppPaths.prefsDir` (settings, FAQ) is the
+machine dir, seeded once from the drive's copy by `seedPreferences`; the drive
+copy is never moved or changed, and the online PC keeps using it. A drive
+whose data folders are missing or locked too falls back to plain read-only.
+`mirrorLocked` reflects `mirror/` itself (root locked + `mirror/` writable
+stays plain read-only). The `mirror/` probe retries 3 times (100/200 ms) so a
+transient AV/sharing failure has a chance to clear. A locked mirror without a
+manifest or a writable local profile stops; it must never fall back to writable
+mode. Costs: one probe file in `mirror/` on every normal start.
+
+**Entering `mirrorLocked` migrates records, not whole files.** Under the startup
+locks, `seedStateFromMachine` merges the six schemas and moves pending reports.
+Atomic checkpoints prevent stale state from returning and allow crash recovery;
+failure stops at `SetupErrorScreen` before stores or report flushing start.
+Record grouping, conflict policy, clock alignment and legacy locations are in
+`launcher_app/README.md` § "תיקיית הנתונים צמודה לתוכנה"; queue rules are in
+`error_reports_manager/README.md`. Machine state still follows §5.3.
+**The sha256-failed asset delete is off in both read-only states, by flag, not
+by the OS:** `LibraryManager(mirrorReadOnly:)` (launcher passes `readOnly`)
+makes `LibraryUpdateApplier` and `SemanticSearchAssets` keep the file and its
+resume sidecar (§5.2). `reportsBlockedFor` is the one source for "reports off".
 
 ---
 
@@ -622,8 +652,7 @@ or older than `onlineCheckMaxAge`, 15 minutes): a morning check must not skip an
 app released at noon. The library is never skipped in personal-update mode,
 where the target comes from the recorded DB version. The skip is named on the
 "drive is ready" task screen; a silent one produced the "why did it not
-download the plugins" confusion. The pre-click smart-search peek reads the OLD
-installers' generation: after the app succeeds, in "always" or a forced click,
+download the plugins" confusion. After the app succeeds, in "always" or a forced click,
 `refreshOnlineSemantic` re-peeks it, and smart search joins the run unless the
 library is then blocked (`host.isBlocked`, `blocksComponent`).
 
@@ -815,11 +844,21 @@ full DB included.
   The pre-click bound must include the unpruned fallback: local manifests cannot
   guarantee that the later online fetch succeeds (`mirrorDownloadBytesBound`).
   Personal and readable-schema downloads never prune.
+- **Drop a mirror jump only when verified steps preserve its offline routes.**
+  Overlapping v42 patches cost about 1.4 GB for a 252 MB update (#386).
+  `MirrorReleasesClient` checks actual manifest compatibility, DB content hashes
+  and planner outcomes for each full DB. Jumps readable on older schemas than
+  the routes being compared stay. Ambiguous, personal and limited exports keep
+  their jumps.
+  The cheap size bound covers the unfiltered case. The exact probe shares the
+  export filter and each export reuses its validated manifests.
 
 **"Personal update" is the one setting that changes what a download brings.**
 `AppSettings.personalUpdateMode` → `LibraryManager.personalUpdateMode` →
 `LibraryMirrorExporter.export(fromVersion:)`: only the patches from the user's own
-DB version upwards, and **no full DB** (`personalReleases`). It exists because
+DB version upwards, and **no full DB** (`personalReleases`). Patch arcs that start
+below that version are filtered here, in `MirrorReleasesClient`, since the engine
+is not changed from this repo (#327). Personal mode exists because
 carrying ~1.5GB to update a machine already at v20 is what users objected to (forum
 post 33695). Four things hold it together:
 
@@ -1099,6 +1138,13 @@ it. When the drive refuses writes, the machine-local state dir is
 `~/Library/Application Support/`; `XDG_DATA_HOME` and `~/.local` are a Linux
 convention and hide it from a Mac user.
 
+**Save each locked drive's FAQ and source digest together in one local file.**
+With one machine-wide copy, switching drives could erase a local edit. A
+separate digest write could fail while the copy succeeded, causing the same
+loss on restart. Hash the valid source contents instead of trusting FAT32
+timestamps (#289). `FaqStore` uses `logs/faq/`, keyed by volume and relative
+path when possible.
+
 ### 5.4 Updating the library (the offline machine)
 
 **Smart search must be installed into Otzaria's active model and vector set.**
@@ -1115,30 +1161,26 @@ a removable drive, `SemanticSearchAssets` can verify while copying to local
 scratch, so the ~1.8GB archive is read from the drive once. With insufficient
 scratch space it verifies and installs directly from the drive.
 
-**Smart search has two axes, model generation (Round2/QA491) and vector shape
-(anchor/windows); never fold one into the other or default an unproven
-generation to Round2.**
-Round2 data was installed for a QA491 app and reported "everything up to
-date" (2026-11-03). `OtzariaCapabilities.semanticSupport` proves the
-generation, `SemanticSearchAssets.assess` answers; only `allClear` is done.
-`AppSession` passes `mirroredOtzariaVersions` (`app_session_test.dart`).
-Rest: `library_manager/README.md`; `semantic_generations_test.dart`.
+**Smart search follows a model catalogue, not a generation table; never
+default an unproven state to "installed" or "up to date".**
+Round2 data was reported "up to date" for a QA491 app (2026-11-03). The model
+comes from `mirror/semantic/semantic-model-catalog.json`: a higher `revision`
+replaces it only after the sync it drives succeeded. `SemanticSearchAssets.assess`
+answers. `cleanSemanticLegacyLeftovers` runs only once the drive holds that
+model; its other guards are in `library_manager/README.md`.
 
-**A drive downloads at most one full smart-search base per model generation.**
-A drive reached 5.2GB of a 1.8GB feature (#265): `SemanticFleet.groups` split a
-generation by capability, and every older installer in `mirror/app` added its own
-generation. Now anchor-only and windows-capable machines not on a windows set
-share one anchor base; only machines already on a windows set keep a windows
-group (delta chain). A generation with no anchor-only machine stays one windows
-group. Only the newest installer's generation is added. `_pick` gives a machine
-without a windows set the anchor plan, never a windows chain. `semantic_delta_scenarios_test.dart`.
+**A drive holds one smart-search base for the catalogue's recommended model.**
+A drive reached 5.2GB of a 1.8GB feature (#265) by downloading a base per
+generation and capability. There is no fleet or delta chain now: one windows
+base per library tag, and `pruneOldGenerations` keeps only the current tag.
+`semantic_catalog_download_test.dart`.
 
 **A markerless model folder may be repaired only when its pinned identity
 and file names are recognized.**
 Issue #136 (2026-10-28) got stuck before repair because a known partial model
 lacked the launcher's marker. Require the configured `model.json` SHA and
 only regular files with known model names; never extend this to vectors.
-`SemanticSearchAssets._ensureOwnedDirectory`, `semantic_vectors_delta_test.dart`.
+`SemanticSearchAssets._ensureOwnedDirectory`, `semantic_catalog_download_test.dart`.
 
 **Smart-search consent is a dialog on "update this computer", once per
 machine.** As a home notice it went unnoticed (maintainer, 2026-10). Unanswered
@@ -1714,14 +1756,13 @@ newer Otzaria than the latest stable when this was written.
   `StorePlugin.localFiles` a `version -> file` map. Every sync stamps the builds it
   targets with `targetedAt`. A build this sync does not target is kept while it is
   still published and some sync targeted it within
-  `PluginMirrorSync.untargetedBuildRetention` (60 days): the installed version is a
-  per-machine fact, and two online machines on different Otzaria versions sharing a
-  drive would otherwise prune each other's build and re-download their own on every
-  sync. Past that window (or with no stamp, from an older catalog) it is deleted
-  (`pruneUnusedFiles`) so the drive does not accumulate a layer per Otzaria
-  update — but **never on a cancelled sync**, where the catalog is still the old one
-  and the cleanup would delete what did come down. A failed download keeps the older
-  build: an old build that runs beats nothing.
+  `PluginMirrorSync.untargetedBuildRetention` (60 days). Two machines on different
+  Otzaria versions must not prune each other's builds on every sync.
+  `supersededBuildRetention` (7 days since last target, #335) applies only after
+  downloads, when a verified higher build that covers the whole range will remain
+  in the mirror; a catalog entry alone cannot replace an offline file.
+  Past the applicable window (or with no stamp) `pruneUnusedFiles` deletes it.
+  Never prune on cancellation; a failed download keeps the older build.
 - **`versions[]` is stored in `catalog.json`.** The resolution must run on the offline
   machine against the Otzaria installed *there* — one drive serves several machines.
   The site's `?appVersion=` would bake one machine's answer into the mirror, so it is
@@ -1731,6 +1772,15 @@ newer Otzaria than the latest stable when this was written.
   compatible build the install button is disabled, and a disabled button with no word
   reads as a fault. Those plugins go into `PluginSyncOutcome.incompatible`, written
   **to the log only**, so "why is that plugin not on the drive" can be answered.
+
+**The download filter lives on the drive, and a filtered plugin keeps its
+catalog record.** The drive moves between online PCs (#345): no active filter =
+no `download_filter.json` = today's behaviour. Sync, peek and apply all use
+`PluginDownloadFilter.decide`; a new plugin is `undecided`, not downloaded until
+chosen. `filteredOut` records (no files) are hidden by the store and export.
+Apply deletes files, so it and every filter read share the catalog lock (an open
+read fails the delete on Windows), it refuses a changed `confirmedRemovals`, and
+`isApplyingFilter` sits in every session download/exit gate.
 
 **A sync plans before it starts, and its counter shows only real work.**
 `PluginMirrorSync._plan` decides per plugin what is missing (metadata comparison +
@@ -1865,12 +1915,24 @@ the plugins tile and a bar at the top of the store with "update all" (one delive
 time, `pluginUpdateDeliverySpacing` apart). `PluginsModuleController.newPlugins`,
 `newPluginsForHome`, `AppSession.newPluginsForHome`, `PluginMeta(isNew:)`.
 
+**A plugin that needs an external service brings its installers on the drive,
+for the host OS only.** The site marks it `hasService` and lists installers
+per OS/arch at `/api/service-plugins/<id>`. `PluginServiceSync` (after the
+plugin sync, never fatal) fetches only `Platform.operatingSystem`'s files into
+`plugins/services/<id>/`, outside `files/` so `pruneUnusedFiles` ignores them
+(maintainer decision 2026-12-08: a Windows-filled drive has no macOS installer).
+Each installer has a site-supplied SHA-256. Verify it during download and
+before opening the explicitly confirmed installer (or ZIP archive). Detection is the site's probe
+`127.0.0.1:<port>/.well-known/otzaria-service`, which works offline.
+`PluginServiceMirror`, `PluginServiceDetector`, `PluginServiceInstaller`,
+`screens/plugins/plugin_service_dialog.dart`.
+
 ### 5.7 Custom apps
 
 **A custom app learns how to detect itself.** The form cannot ask "where will this
 install" or "what is the exe called" — on the online machine, where the record is
 created, the program is not installed. `InstallLearner` snapshots the uninstall
-registry *before* running the installer and looks for the key that was born. Five
+registry *before* running the installer and looks for the key that was born. Six
 load-bearing details:
 
 - **A re-install does not create a new key**, and that is the common case. The first
@@ -1896,6 +1958,14 @@ load-bearing details:
   the single-fresh guess, and the poll then gives up rather than adopt it. A scan that
   throws mid-poll learns nothing: the held candidate has not settled yet. "No entry
   appeared" is normal — a portable program registers none.
+- **A wrong learned pattern heals only on unambiguous evidence (#203).** `learn`
+  requires one distinct app across all hint matches in born/changed entries, plus
+  its full name: descriptor, repo, or installer product stem (trailing noise removed).
+  No born/changed entry may support the saved pattern; an update alone is insufficient.
+  Unchanged entries and failed snapshots (`before` empty) are never evidence; no polls.
+  With a saved `exeName`, defer the whole repair unless the registry directory's
+  exe lookup returns normally; a half-repair would prevent retrying. A null result
+  clears the saved exe; a missing/throwing lookup keeps all old rules.
 - **The learned directory is never written to the record.** `descriptor.json` travels
   on the drive, so an absolute path in it is exactly the `otzaria_install_state.json`
   disease (§5.3). It goes to the per-host `locations.json` — for free, because
@@ -2416,9 +2486,11 @@ a category it did not show is not collected — it recounts instead) and **one**
 still decides *when*, but its `perform` only counts (`recountReportsToCollect`); nothing
 is collected without a click. The upload button appears only while some module's last
 online check succeeded (`onlineState` / `connectionOf`); otherwise only a caption says
-reports are waiting. The same page hosts the launcher's own reports (`AppReportsPanel`:
-queue, history, issue links) and "report a problem with this tool" (`AppReportDialog`);
-Settings keeps only the crash mode, a link to the page and the report form. Paths, table
+reports are waiting. The same page keeps "report a problem with this tool"
+(`AppReportDialog`). The launcher's own queue, history and delete (`AppReportsPanel` behind
+`AppReportsRoute`) live **under Settings**, behind the safer-mode password, and
+the row appears only on a machine whose online check succeeded: an offline
+machine never sees what is waiting to be sent (#390, #392). Paths, table
 layout and the transaction are tabulated in `error_reports_manager/README.md`.
 
 **The report dialog attaches images by file picker or Ctrl+V.** `ImageClipboard` (`image_clipboard.dart`) reads the Windows clipboard by FFI — registered "PNG", `CF_HDROP` image files, `CF_DIB`/`CF_DIBV5` encoded to PNG by `dibToPng` — and goes through the picker's limits. Ctrl+V attaches only when the clipboard holds an image and no text, so pasting text is untouched. macOS has no paste: no plugin, so no button.
@@ -2473,6 +2545,11 @@ limit): the same README.
 **What leaves the machine is redacted, and the preview is the sent report.**
 The README lists what is masked and that file names can still appear in the
 log excerpt.
+
+**The report draft lives on the machine, never on the drive.** It is saved
+unredacted with screenshots (#290), and a drive draft would open for the next
+person who plugs it in. `AppReportsController.forState(machineDir:)` takes
+`AppPaths.machineStateDir`; no machine dir means no drafts — not `stateDir`.
 
 **The one-time explainer is separate from the count, and loaded before it.** The
 count needs pending reports; the explainer is for everyone, once per computer — a
@@ -2578,7 +2655,7 @@ verify something new.
 | --- | --- |
 | `otzaria_downloads` | Unit-tested plus real local HTTP transport on Windows. Interrupted transfers resume and cancellation is bounded. Not verified against production servers. A removable drive was measured only partly: `PatchDownloader` alone, a local server, one USB drive (`otzaria_downloads/README.md`); the full app flow and the write-speed probe were never run on a drive. |
 | "Damaged drive" classification (errno 1392, `StorageCorruptException`) | Unit-tested only — never seen from a real failing drive |
-| QA491 smart-search compatibility | Tested on Windows with native 7.0.1: official manifests pass identity validation; a synthetic QA491 set installs, reopens and passes CRC verification. No live Otzaria install or ONNX inference was run. |
+| Smart-search catalogue install | Tested with a fake engine and synthetic catalogue fixtures, plus native 7.0.1 identity validation on Windows. No live Otzaria install or ONNX inference was run. |
 | `WindowsExeVersionReader`, `WindowsInstallRegistry` | **Run against a real install** (`otzaria.exe` 0.9.96+90960, Windows 11, 2026-08-10) |
 | `otzaria_manager` on macOS + launcher build/run there | **Verified** against a real `otzaria-macos.zip` — but that predates the custom title bar and `RunningOtzariaLocator._probeMac` |
 | `ZstdFileDecompressor` | Verified against real libzstd on Windows (`library_manager/test/zstd_file_decompressor_test.dart`) — **not** on a full ~1GB DB. `flutter test` never builds the plugin binary, so `_openLibrary` falls back to `ZSTD_LIBRARY_PATH` and then the system `libzstd`; the zstd tests load it through `nativeZstd()` (`test/support/zstd_fixtures.dart`), which skips without it unless `REQUIRE_NATIVE_ZSTD=1` — set on the Linux `analyze + native zstd (linux)` CI job, so there they run instead of skipping. Locally on macOS: `ZSTD_LIBRARY_PATH=/opt/homebrew/lib/libzstd.dylib` |

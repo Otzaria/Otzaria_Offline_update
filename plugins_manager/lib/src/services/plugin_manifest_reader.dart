@@ -25,35 +25,96 @@ abstract final class PluginManifestReader {
     return id is String && id.trim().isNotEmpty ? id.trim() : null;
   }
 
-  static Map<String, dynamic>? read(String pluginFilePath) {
+  static Map<String, dynamic>? read(String pluginFilePath) =>
+      readDetailed(pluginFilePath).manifest;
+
+  static ManifestRead readDetailed(String pluginFilePath) {
     InputFileStream? input;
     try {
       input = InputFileStream(pluginFilePath);
       final archive = ZipDecoder().decodeStream(input, verify: false);
+      if (archive.files.isEmpty) {
+        return const ManifestRead.failed('notZip:empty');
+      }
       final entry = archive.files.where(
         (f) => f.isFile && f.name == _manifestEntryName,
       );
-      if (entry.isEmpty) return null;
+      if (entry.isEmpty) return const ManifestRead.failed('noManifest');
 
-      if (entry.first.size > maxManifestBytes) return null;
+      if (entry.first.size > maxManifestBytes) {
+        return const ManifestRead.failed('manifestTooLarge');
+      }
 
       final bytes = boundedBytes(entry.first, maxManifestBytes);
-      if (bytes == null) return null;
+      if (bytes == null) return const ManifestRead.failed('manifestTooLarge');
       final text =
           utf8.decode(bytes, allowMalformed: true).replaceFirst('\uFEFF', '');
-      final decoded = jsonDecode(text);
-      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
-    } catch (_) {
-      return null;
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(text);
+      } on FormatException {
+        return const ManifestRead.failed('badJson');
+      }
+      return decoded is Map
+          ? ManifestRead(Map<String, dynamic>.from(decoded), null)
+          : const ManifestRead.failed('manifestNotObject');
+    } on io.FileSystemException catch (e) {
+      return ManifestRead.failed('io:${e.osError?.errorCode ?? 'unknown'}');
+    } catch (e) {
+      return ManifestRead.failed('notZip:${e.runtimeType}');
     } finally {
       input?.closeSync();
+    }
+  }
+
+  static Future<ManifestRead> readWithRetry(
+    String path, {
+    int attempts = 3,
+    Duration delay = const Duration(milliseconds: 400),
+    void Function()? checkCancelled,
+  }) async {
+    var result = readDetailed(path);
+    for (var i = 1; i < attempts && _worthRetry(result); i++) {
+      checkCancelled?.call();
+      await Future<void>.delayed(delay);
+      checkCancelled?.call();
+      result = readDetailed(path);
+    }
+    return result;
+  }
+
+  static bool _worthRetry(ManifestRead read) {
+    final failure = read.failure;
+    return read.manifest == null &&
+        failure != null &&
+        (failure.startsWith('io:') || failure.startsWith('notZip'));
+  }
+
+  static String describeFile(String path, String? failure) {
+    try {
+      final file = io.File(path);
+      final size = file.lengthSync();
+      final raf = file.openSync();
+      try {
+        final head = raf.readSync(8);
+        final hex = [
+          for (final b in head) b.toRadixString(16).padLeft(2, '0'),
+        ].join();
+        return 'reason=${failure ?? 'unknown'}, size=$size, head=$hex';
+      } finally {
+        raf.closeSync();
+      }
+    } catch (e) {
+      return 'reason=${failure ?? 'unknown'}, stat=${e.runtimeType}';
     }
   }
 
   static Uint8List? boundedBytes(ArchiveFile file, int limit) {
     final raw = file.rawContent;
     if (raw == null) return Uint8List(0);
-    final stored = raw.getStream(decompress: false).toUint8List();
+    final stream = raw.getStream(decompress: false);
+    if (stream.length > limit) return null;
+    final stored = stream.toUint8List();
     if (stored.length > limit) return null;
     if (!raw.isCompressed) return stored;
     if (file.compression != CompressionType.deflate) return null;
@@ -68,6 +129,14 @@ abstract final class PluginManifestReader {
     }
     return sink.takeBytes();
   }
+}
+
+class ManifestRead {
+  const ManifestRead(this.manifest, this.failure);
+  const ManifestRead.failed(String this.failure) : manifest = null;
+
+  final Map<String, dynamic>? manifest;
+  final String? failure;
 }
 
 class _LimitExceeded implements Exception {

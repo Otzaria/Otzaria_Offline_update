@@ -23,6 +23,7 @@ import '../flows/library_flows.dart'
 import '../services/after_launcher_update_store.dart';
 import '../services/app_paths.dart';
 import '../services/dialog_queue.dart';
+import '../services/drive_mode.dart';
 import '../services/file_reveal.dart';
 import '../services/notices_seen_store.dart';
 import '../services/sleep_inhibitor.dart';
@@ -39,6 +40,8 @@ import '../shell/shell_tasks.dart';
 import '../theme/theme_exports.dart';
 import '../widgets/widgets_exports.dart';
 import 'android_update_page.dart';
+import 'app_report/app_report_dialog.dart';
+import 'app_report/app_reports_page.dart';
 import 'app_report/crash_prompt_dialog.dart';
 import 'custom_apps/custom_apps_manage_page.dart';
 import 'custom_apps/custom_apps_screen.dart';
@@ -53,6 +56,7 @@ import 'home/whats_new_dialog.dart';
 import 'launcher/launcher_update_page.dart';
 import 'library_screen.dart';
 import 'otzaria_advanced_page.dart';
+import 'plugins/plugin_download_filter_page.dart';
 import 'plugins/plugins_screen.dart';
 import 'reports/reports_page.dart';
 import 'reports_upload_flow.dart';
@@ -92,6 +96,8 @@ class AppShell extends StatefulWidget {
     String? stateDir,
     this.readOnly = false,
     this.driveFull = false,
+    this.mirrorLocked = false,
+    String? prefsDir,
     this.runningLocator = const RunningOtzariaLocator(),
     this.showWindowButtons,
     this.noticesStore,
@@ -99,7 +105,8 @@ class AppShell extends StatefulWidget {
     this.sleepInhibitor,
     this.searchFeedback,
     this.errorReports,
-  }) : _stateDir = stateDir;
+  })  : _stateDir = stateDir,
+        _prefsDir = prefsDir;
 
   /// התיקייה שלצד התוכנה — המראה, כלומר המקור שממנו קוראים ומתקינים.
   final String dataDir;
@@ -115,6 +122,12 @@ class AppShell extends StatefulWidget {
 
   final bool readOnly;
   final bool driveFull;
+  final bool mirrorLocked;
+  final String? _prefsDir;
+
+  /// איסוף דוחות כבוי רק כשגם תיקיות הנתונים אינן כתיבות.
+  bool get reportsBlocked =>
+      reportsBlockedFor(readOnly: readOnly, mirrorLocked: mirrorLocked);
 
   final SettingsController settings;
 
@@ -171,6 +184,8 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
       prompts: this,
       readOnly: widget.readOnly,
       driveFull: widget.driveFull,
+      mirrorLocked: widget.mirrorLocked,
+      prefsDir: widget._prefsDir,
       runningLocator: widget.runningLocator,
       noticesStore: widget.noticesStore,
       appReports: widget.appReports,
@@ -204,7 +219,12 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
   }
 
   void _onSessionChange() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (_navigator.section == ShellSection.settings &&
+        onlineState(_session) != true) {
+      _navigator.closeAppReports();
+    }
+    setState(() {});
   }
 
   /// משימה שנפתחה מוצגת מיד בשכבה מעל הגוף, ונעלמת כשהיא נסגרת.
@@ -379,6 +399,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
 
   @override
   Future<void> uploadReports({
+    bool confirmLargeBatch = true,
     required bool Function() isCancelled,
     required void Function(bool active) onActiveChanged,
     required void Function(bool uploading) onUploadingChanged,
@@ -386,6 +407,8 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
       uploadAllReports(
         context,
         errorReports: _session.errorReports,
+        confirmLargeBatch: confirmLargeBatch,
+        isCancelled: isCancelled,
         onActiveChanged: onActiveChanged,
         onUploadingChanged: onUploadingChanged,
       );
@@ -495,7 +518,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
     final s = _session;
     await collectReportsToDrive(
       s.errorReports,
-      readOnly: widget.readOnly,
+      readOnly: widget.reportsBlocked,
       isOtzariaRunning: s.refreshProcessState,
       disclosedReports: s.errorReportsToCollect,
     );
@@ -510,12 +533,16 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
     ),
     onDownloadSemantic: () =>
         unawaited(_session.downloadAll(forceSemantic: true)),
+    onSynchronizeAll: () => unawaited(_session.synchronizeAll()),
+    onCancelSynchronization: () => unawaited(_session.cancelSynchronization()),
     onRetryFailedDownloads: () => unawaited(_session.retryFailedDownloads()),
     onLaunch: () => unawaited(_session.launchOtzaria()),
     onRecheck: () => unawaited(_session.checkNow()),
     onOpenSection: (section) => unawaited(_goTo(section)),
     onOpenNewPlugins: () => unawaited(_openNewPlugins()),
     onOpenSettings: () => unawaited(_goTo(ShellSection.settings)),
+    onOpenPluginFilter: () =>
+        unawaited(_navigator.push(const PluginFilterRoute())),
     onHelp: _openHelp,
     onToggleLanguage: _toggleLanguage,
     onDismissReportsIntro: () => unawaited(_session.dismissReportsIntro()),
@@ -546,7 +573,6 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
       // מוני הדיווחים והשליחה אינם מעירים את הסשן כולו.
       listenable: Listenable.merge([
         s.errorReports,
-        if (s.appReports != null) s.appReports!,
         s.faq,
       ]),
       builder: (context, _) {
@@ -615,6 +641,15 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
       section == ShellSection.settings &&
       _navigator.current is CustomAppsManageRoute;
 
+  bool _filtersPlugins(ShellSection section) =>
+      section == ShellSection.settings &&
+      _navigator.current is PluginFilterRoute;
+
+  bool _viewsAppReports(ShellSection section) =>
+      section == ShellSection.settings &&
+      _navigator.current is AppReportsRoute &&
+      onlineState(_session) == true;
+
   String? _detailLabel(ShellSection section, String id) => switch (section) {
         ShellSection.plugins => _session.plugins.byId(id)?.name,
         ShellSection.customApps => _session.customApps.apps
@@ -633,7 +668,11 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
     final detailLabel = detail == null
         ? (_managesApps(section)
             ? context.strings.customApps.manageDialogTitle
-            : null)
+            : _filtersPlugins(section)
+                ? context.strings.pluginFilter.pageTitle
+                : _viewsAppReports(section)
+                    ? context.strings.appReports.manageTileTitle
+                    : null)
         : _detailLabel(section, detail);
     return SubPageHeaderScope(
       header: SubPageHeader(
@@ -667,6 +706,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
       ShellSection.customApps => CustomAppsScreen(
           controller: s.customApps,
           readOnly: widget.readOnly,
+          mirrorLocked: widget.mirrorLocked,
           online: onlineState(s),
           onOpenManage: widget.readOnly
               ? null
@@ -686,6 +726,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           semanticOffer: s.onlineSemanticOffer,
           busy: s.libraryApplyBlocked,
           readOnly: widget.readOnly,
+          mirrorLocked: widget.mirrorLocked,
           appInstalled: s.otzaria.currentVersion != null,
           appInstallable: switch (s.otzaria.status) {
             OtzariaModuleStatus.idle ||
@@ -708,6 +749,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           online: onlineState(s),
           otzariaInstalled: s.otzaria.currentVersion != null,
           driveFull: widget.driveFull,
+          mirrorLocked: widget.mirrorLocked,
           busyElsewhere: s.pluginActionsBlockedElsewhere,
           syncBlockedElsewhere: s.pluginSyncBlockedElsewhere,
           detailId: _detailId(ShellSection.plugins),
@@ -725,7 +767,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           onCollect: () => unawaited(_collectReports()),
           onUpload: s.uploadReports,
           onStop: s.stopReports,
-          readOnly: widget.readOnly,
+          readOnly: widget.reportsBlocked,
           driveFull: widget.driveFull,
           legacyNotice: s.showsLegacyReportsNotice,
           onDismissLegacy: () =>
@@ -738,6 +780,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
       ShellSection.launcher => LauncherUpdatePage(
           controller: s.launcherUpdate,
           readOnly: widget.readOnly,
+          mirrorLocked: widget.mirrorLocked,
           busy: s.exitWouldInterrupt,
           onDownload: () => unawaited(s.downloadLauncherUpdate()),
           onInstall: () => unawaited(s.installLauncherUpdate()),
@@ -750,6 +793,18 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           controller: s.customApps,
           readOnly: widget.readOnly,
         ),
+      ShellSection.settings when _filtersPlugins(section) =>
+        PluginDownloadFilterPage(
+          controller: s.plugins,
+          readOnly: widget.readOnly,
+          onDone: _navigator.back,
+        ),
+      ShellSection.settings
+          when _viewsAppReports(section) && widget.appReports != null =>
+        AppReportsPage(
+          reports: widget.appReports!,
+          connection: onlineState(s),
+        ),
       ShellSection.settings => SettingsScreen(
           controller: widget.settings,
           onOpenLog: s.openLogFolder,
@@ -758,10 +813,23 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           customApps: s.customApps,
           onManageCustomApps: () =>
               unawaited(_navigator.push(const CustomAppsManageRoute())),
+          pluginFilter: (
+            active: s.plugins.downloadFilter.isActive,
+            excluded: s.plugins.hiddenByFilter -
+                s.plugins.pendingFilterDecisions.length,
+            pending: s.plugins.pendingFilterDecisions.length,
+          ),
+          onOpenPluginFilter: widget.readOnly
+              ? null
+              : () => unawaited(_navigator.push(const PluginFilterRoute())),
           readOnly: widget.readOnly,
           driveFull: widget.driveFull,
+          mirrorLocked: widget.mirrorLocked,
           appReports: widget.appReports,
-          onOpenReports: () => unawaited(_goTo(ShellSection.reports)),
+          // רק במחשב המחובר: במנותק אין מה לשלוח, ולכן גם אין מה לנהל.
+          onOpenReports: onlineState(s) == true
+              ? () => unawaited(_navigator.push(const AppReportsRoute()))
+              : null,
           launcherUpdate: s.launcherUpdate,
           onOpenLauncherUpdate: () => unawaited(_goTo(ShellSection.launcher)),
           onEditFaq: () => unawaited(_editFaq()),
@@ -784,9 +852,16 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           onRegisterHere: s.longTaskRunning || s.otzaria.currentVersion == null
               ? null
               : _registerHere,
+          onAddMachine: s.longTaskRunning
+              ? null
+              : (name, version) =>
+                  unawaited(s.registerMachineManually(name, version)),
         ),
       ShellSection.help => HelpPage(
           faq: s.faq,
+          onReportProblem: s.appReports == null
+              ? null
+              : () => showAppReportDialog(context, reports: s.appReports!),
           saferMode: s.saferMode,
           editRequests: _faqEditRequest,
           active: _navigator.section == ShellSection.help,

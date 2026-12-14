@@ -198,6 +198,18 @@ final Map<String, UpdateHereTask> updateScenarios = {
     libraryNote: 'אוצריא עוד לא מכוונת לספרייה החדשה — בחר אותה בהגדרות '
         'אוצריא.',
   ),
+  'libraryNoteWithReason': const UpdateHereTask(
+    phase: UpdateHereTaskPhase.done,
+    stages: [GuidanceItem.app, GuidanceItem.library],
+    stageIndex: 2,
+    appVersion: '0.10.4',
+    outcomes: {
+      GuidanceItem.app: StageOutcome.done,
+      GuidanceItem.library: StageOutcome.done,
+    },
+    libraryNote: 'התקנת החיפוש החכם נכשלה.\n'
+        "החיפוש החכם: FileSystemException: Cannot copy file, path = 'D:/x'",
+  ),
   'librarySkippedNote': const UpdateHereTask(
     phase: UpdateHereTaskPhase.done,
     stages: [GuidanceItem.app, GuidanceItem.library],

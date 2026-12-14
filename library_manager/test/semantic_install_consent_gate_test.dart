@@ -3,9 +3,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:library_manager/library_manager.dart';
-import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
+
+import 'support/semantic_fixtures.dart';
 
 void main() {
   test(
@@ -68,9 +69,7 @@ void main() {
         false,
       );
       expect(
-        await Directory(
-          p.join(p.dirname(db), SemanticSearchAssets.modelFolder),
-        ).exists(),
+        await Directory(p.join(p.dirname(db), fixtureModel.folder)).exists(),
         false,
       );
     },

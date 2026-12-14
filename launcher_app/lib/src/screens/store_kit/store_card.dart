@@ -18,6 +18,7 @@ class StoreItemCard extends StatefulWidget {
     this.action,
     this.note,
     this.semanticLabel,
+    this.selection,
   });
 
   final Widget icon;
@@ -29,6 +30,9 @@ class StoreItemCard extends StatefulWidget {
   final String? note;
 
   final String? semanticLabel;
+
+  /// תיבת סימון בקצה העליון של הכרטיס; `null` — אין סימון.
+  final Widget? selection;
 
   @override
   State<StoreItemCard> createState() => _StoreItemCardState();
@@ -144,6 +148,10 @@ class _StoreItemCardState extends State<StoreItemCard> {
             children: [head, const SizedBox(height: 6), description],
           ),
         ),
+        if (widget.selection case final box?) ...[
+          const SizedBox(width: 8),
+          box,
+        ],
         if (widget.action != null || note != null) ...[
           const SizedBox(width: 16),
           SizedBox(
@@ -173,6 +181,10 @@ class _StoreItemCardState extends State<StoreItemCard> {
             widget.icon,
             const SizedBox(width: 16),
             Expanded(child: head),
+            if (widget.selection case final box?) ...[
+              const SizedBox(width: 8),
+              box,
+            ],
           ],
         ),
         const SizedBox(height: 12),

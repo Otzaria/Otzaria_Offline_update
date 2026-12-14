@@ -29,13 +29,16 @@ class GithubAppClient {
 
   static const int _pageSize = 20;
 
-  Future<GithubRelease?> fetchLatest(GithubSource source) async {
-    final releases = await fetchReleases(source);
+  Future<GithubRelease?> fetchLatest(
+    GithubSource source, {
+    bool Function()? isCancelled,
+  }) async {
+    final releases = await fetchReleases(source, isCancelled: isCancelled);
     final pattern = source.assetPattern;
     if (pattern.isEmpty) return _newest(releases);
     final usable = [
       for (final release in releases)
-        if (selectAsset(release, pattern) != null) release,
+        if (selectSourceAsset(release, source) != null) release,
     ];
     return _newest(usable) ?? _newest(releases);
   }
@@ -78,12 +81,18 @@ class GithubAppClient {
     return 0;
   }
 
-  Future<List<GithubRelease>> fetchReleases(GithubSource source) async {
+  Future<List<GithubRelease>> fetchReleases(
+    GithubSource source, {
+    bool Function()? isCancelled,
+  }) async {
     final uri = Uri.parse('${source.releasesApiUrl}?per_page=$_pageSize');
     final decoded = await githubGetJson(
       _http,
       uri,
       timeout: timeout,
+      checkCancelled: isCancelled == null
+          ? null
+          : () => CustomAppDownloadCancelled.check(isCancelled),
       statusError: (status) => AppDescriptorException(
         AppL10n.strings.customAppsDomain.githubStatus(status, '$uri'),
       ),
@@ -109,12 +118,39 @@ class GithubAppClient {
     return null;
   }
 
+  static final _kleiKodeshX64Pattern =
+      GithubAssetPattern.fromAssetName('KleiKodeshSetup-v9.1.4-x64.exe');
+  static final _kleiKodeshMigrationTag = RegExp(r'^v[1-9]\d+\.\d+\.\d+$');
+
+  /// בוחר לפי התבנית שנשמרה, כולל המעבר הידוע של כלי קודש מגרסה 10.
+  static GithubAsset? selectSourceAsset(
+    GithubRelease release,
+    GithubSource source,
+  ) {
+    final exact = selectAsset(release, source.assetPattern);
+    if (exact != null) return exact;
+    if (source.assetPattern != _kleiKodeshX64Pattern ||
+        source.owner.toLowerCase() != 'kleikodesh' ||
+        source.repo.toLowerCase() != 'kleikodeshproject' ||
+        release.isPrerelease ||
+        !_kleiKodeshMigrationTag.hasMatch(release.tagName)) {
+      return null;
+    }
+
+    final name = 'KleiKodeshSetup-${release.tagName}.exe';
+    for (final asset in release.assets) {
+      if (asset.name == name) return asset;
+    }
+    return null;
+  }
+
   /// מוריד בזרימה ומחזיר SHA-256; חלקי נשמר בנפרד כדי לא להיראות מוכן להתקנה.
   /// digest שגיטהאב פרסם נבדק כאן, כי במחשב המנותק אין מאיפה להוריד שוב.
   Future<String> download(
     GithubAsset asset,
     String destinationPath, {
     void Function(int received, int total)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     final result = await downloadFile(
       client: _http,
@@ -124,6 +160,9 @@ class GithubAppClient {
       connectTimeout: timeout,
       stallTimeout: stallTimeout,
       onProgress: onProgress,
+      checkCancelled: isCancelled == null
+          ? null
+          : () => CustomAppDownloadCancelled.check(isCancelled),
       calculateSha256: true,
       statusError: (status) => AppDescriptorException(
           AppL10n.strings.customAppsDomain.downloadFailed(status)),

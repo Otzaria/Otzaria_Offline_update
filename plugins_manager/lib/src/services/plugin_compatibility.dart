@@ -52,6 +52,28 @@ List<PluginVersionEntry> resolveTargets(
   return targets.values.toList(growable: false);
 }
 
+/// בילדים גבוהים יותר המכסים את כל הטווח של [version], בסדר יורד.
+/// כמו [resolveCompatibleVersion], הרשימה חייבת להיות ממוינת יורד.
+Iterable<PluginVersionEntry> supersedingBuilds(
+  List<PluginVersionEntry> entries,
+  String version,
+) sync* {
+  final build = entries.where((e) => e.version == version).firstOrNull;
+  if (build == null) return;
+  for (final higher in entries) {
+    if (higher.version == version) return;
+    final lowerOk = higher.compatibleWith.isEmpty ||
+        (build.compatibleWith.isNotEmpty &&
+            compareAppVersions(higher.compatibleWith, build.compatibleWith) <=
+                0);
+    final higherMax = higher.maxAppVersion ?? '';
+    final buildMax = build.maxAppVersion ?? '';
+    final upperOk = higherMax.isEmpty ||
+        (buildMax.isNotEmpty && compareAppVersions(higherMax, buildMax) >= 0);
+    if (lowerOk && upperOk) yield higher;
+  }
+}
+
 String? lowestSupportedAppVersion(List<PluginVersionEntry> entries) {
   String? lowest;
   for (final entry in entries) {

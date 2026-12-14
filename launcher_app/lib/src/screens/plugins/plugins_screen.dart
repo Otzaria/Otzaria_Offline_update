@@ -7,6 +7,8 @@ import 'package:plugins_manager/plugins_manager.dart';
 import '../../controllers/app_reports_controller.dart';
 import '../../controllers/error_reports_controller.dart';
 import '../../controllers/plugins_module_controller.dart';
+import '../../services/drive_mode.dart';
+import '../../services/failure_text.dart';
 import '../../services/native_file_dialogs.dart';
 import '../../services/timestamps.dart';
 import '../../shell/shell_keys.dart';
@@ -16,6 +18,7 @@ import '../store_kit/store_kit.dart';
 import 'plugin_detail_view.dart';
 import 'plugin_filters_bar.dart';
 import 'plugin_report_dialog.dart';
+import 'plugin_selection_bar.dart';
 import 'plugin_store_card.dart';
 import 'plugin_visuals.dart';
 import 'store_app_export_flow.dart';
@@ -29,6 +32,7 @@ class PluginsScreen extends StatefulWidget {
     this.active = true,
     this.readOnly = false,
     this.driveFull = false,
+    this.mirrorLocked = false,
     this.busyElsewhere = false,
     this.syncBlockedElsewhere = false,
     this.online,
@@ -50,6 +54,7 @@ class PluginsScreen extends StatefulWidget {
   final bool active;
   final bool readOnly;
   final bool driveFull;
+  final bool mirrorLocked;
 
   /// התקנה, שמירה וייצוא — מראה התוספים נכתבת, או שאוצריא מוחלפת עכשיו.
   final bool busyElsewhere;
@@ -147,9 +152,11 @@ class _PluginsScreenState extends State<PluginsScreen> {
   Future<void> _sync() async {
     if (widget.readOnly) {
       final t = context.strings.readOnlyDrive;
-      UiSnack.show(widget.driveFull
-          ? t.downloadsDisabledSnackDriveFull
-          : t.downloadsDisabledSnack);
+      UiSnack.show(widget.mirrorLocked
+          ? t.downloadsDisabledSnackMirrorLocked
+          : widget.driveFull
+              ? t.downloadsDisabledSnackDriveFull
+              : t.downloadsDisabledSnack);
       return;
     }
     final t = context.strings.plugins;
@@ -238,6 +245,64 @@ class _PluginsScreenState extends State<PluginsScreen> {
     }
   }
 
+  /// המסומנים שאפשר לשלוח לאוצריא עכשיו.
+  List<StorePlugin> get _installTargets => [
+        for (final plugin in _c.selectedPlugins)
+          if (_isInstallable(plugin)) plugin,
+      ];
+
+  bool _isInstallable(StorePlugin plugin) {
+    final state = pluginCardStateOf(
+      _c,
+      plugin,
+      busy: _c.isDelivering(plugin),
+      otzariaInstalled: widget.otzariaInstalled,
+      online: widget.online,
+    );
+    return state == PluginCardState.install || state == PluginCardState.update;
+  }
+
+  /// "התקנת כל המסומנים": אותה שליחה במרווח של "עדכון הכול".
+  Future<void> _installSelected() async {
+    final t = context.strings.plugins;
+    final outcome = await _c.updateAll(_installTargets);
+    if (outcome == null) return;
+    final sent = outcome.sent.length;
+    if (outcome.failed.isNotEmpty) {
+      final names =
+          t.joinNames([for (final f in outcome.failed) f.plugin.name]);
+      final failure = sent == 0
+          ? t.updateAllNoneSentSnack(names)
+          : t.installSelectedPartlySentSnack(sent, names);
+      final errors = {for (final failed in outcome.failed) failed.error};
+      final detail = errors.length == 1 ? errors.single : null;
+      final message = detail == null ? failure : '$failure\n$detail';
+      UiSnack.showError(
+        outcome.stopped
+            ? '${t.installSelectedStoppedPrefix} $message'
+            : message,
+      );
+    } else if (sent > 0) {
+      UiSnack.show(outcome.stopped
+          ? t.installSelectedStoppedSnack(sent)
+          : t.installSelectedSentSnack(sent));
+    } else if (outcome.stopped) {
+      UiSnack.show(t.installSelectedStoppedNoneSnack);
+    }
+  }
+
+  Future<void> _saveGroup() async {
+    final name = await showSaveGroupDialog(context);
+    if (name == null || !mounted) return;
+    try {
+      if (await _c.saveSelectionAsGroup(name) && mounted) {
+        UiSnack.showSuccess(context.strings.plugins.groupSavedSnack(name));
+      }
+    } catch (error) {
+      if (mounted) UiSnack.showError(describeFailure(error));
+    }
+  }
+
   /// למה פעולות התוספים מושבתות עכשיו, או `null`. הסנכרון מחליף קבצים
   /// במראה, והמסירה והשמירה קוראות מאותה מראה.
   String? _blockedReason(BuildContext context) {
@@ -278,7 +343,11 @@ class _PluginsScreenState extends State<PluginsScreen> {
         online: widget.online,
         onSave: () => _save(selected),
         onInstall: () => _install(selected),
-        onReport: widget.readOnly || widget.reports == null
+        onReport: reportsBlockedFor(
+                  readOnly: widget.readOnly,
+                  mirrorLocked: widget.mirrorLocked,
+                ) ||
+                widget.reports == null
             ? null
             : () => showPluginReportDialog(context,
                 plugin: selected,
@@ -332,6 +401,14 @@ class _PluginsScreenState extends State<PluginsScreen> {
           ],
         ),
       ),
+      if (ready && _c.hiddenByFilter > 0)
+        StoreBody.block(
+          StoreNote(
+            context.strings.pluginFilter.storeHiddenNotice(_c.hiddenByFilter),
+            key: const ValueKey('store.hiddenByFilter'),
+          ),
+          bottom: 10,
+        ),
       if (_c.isSyncing) StoreBody.block(_syncProgress(context), bottom: 14),
       if (failed)
         StoreBody.block(
@@ -349,7 +426,8 @@ class _PluginsScreenState extends State<PluginsScreen> {
           ),
         )
       // אחרי כשל טעינה הרשימה ריקה כי לא נקראה — לא כי אין תוספים.
-      else if (empty && !_c.isSyncing && !failed)
+      // כשהכול סונן, ההודעה שלמעלה היא ההסבר — לא "החנות ריקה".
+      else if (empty && _c.hiddenByFilter == 0 && !_c.isSyncing && !failed)
         StoreBody.block(
           EmptyState(
             icon: FluentIcons.puzzle_piece_24_regular,
@@ -384,6 +462,9 @@ class _PluginsScreenState extends State<PluginsScreen> {
           PluginFiltersBar(controller: _c, searchController: _search),
           bottom: 6,
         ),
+        if ((ready || _c.isUpdatingAll) &&
+            (_c.selectedCount > 0 || _c.groups.isNotEmpty))
+          StoreBody.block(_selectionBar(blocked: blockedReason != null)),
         if (ready || _c.isUpdatingAll) ..._updatesBar(context),
         if (blockedReason != null)
           StoreBody.block(_BlockedNote(blockedReason), top: 6, bottom: 4),
@@ -447,12 +528,25 @@ class _PluginsScreenState extends State<PluginsScreen> {
     );
   }
 
+  Widget _selectionBar({required bool blocked}) {
+    final targets = _installTargets;
+    return PluginSelectionBar(
+      controller: _c,
+      installable: targets.length,
+      skipped: _c.selectedCount - targets.length,
+      blocked: blocked,
+      onInstall: () => unawaited(_installSelected()),
+      onSaveGroup: () => unawaited(_saveGroup()),
+    );
+  }
+
   List<Widget> _updatesBar(BuildContext context) {
     final t = context.strings.plugins;
     final updatable = _c.updatablePlugins;
-    if (updatable.isEmpty) return const [];
-    final pending = _pendingUpdates;
     final run = _c.updateAllRun;
+    // התקנה מרובה של תוספים חדשים רצה גם כשאין עדכונים.
+    if (updatable.isEmpty && run == null) return const [];
+    final pending = _pendingUpdates;
     final names = [for (final plugin in pending) plugin.name];
     final deliverable = pending.any(_c.canDirectInstall);
     final stopping = _c.updateAllStopRequested;
@@ -543,6 +637,8 @@ class _PluginsScreenState extends State<PluginsScreen> {
           isNew: _c.isNewThisRun(plugin),
           blocked: blocked,
           online: widget.online,
+          selected: _c.isSelected(plugin),
+          onSelectedChanged: (_) => _c.toggleSelected(plugin),
           onOpenDetail: () => _select(plugin.id),
           onSave: () => _save(plugin),
           onInstall: () => _install(plugin),

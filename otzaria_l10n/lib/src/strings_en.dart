@@ -45,6 +45,8 @@ class EnglishStrings extends AppStrings {
   @override
   PluginsStrings get plugins => const _Plugins();
   @override
+  PluginFilterStrings get pluginFilter => const _PluginFilter();
+  @override
   FaqStrings get faq => const _Faq();
   @override
   CustomAppsStrings get customApps => const _CustomApps();
@@ -148,6 +150,40 @@ class _Common extends CommonStrings {
       'A file on the drive is corrupted and unreadable${_enCode(errno)} — a '
       'drive or file system fault, not the network. ${_enCheck(tool)}, and if the error returns, '
       'replace the drive; what already arrived intact is kept.';
+  @override
+  String get failureNetwork =>
+      'The network connection dropped or is unstable. Check the connection '
+      'and try again — what already arrived is kept.';
+  @override
+  String failureFileInUse(String path) =>
+      'The file $path is in use by another program, so it cannot be written. '
+      'Close programs that have it open (including File Explorer) and try '
+      'again. If it keeps happening, antivirus may be scanning it; wait a '
+      'moment and retry.';
+  @override
+  String failureWriteProtected(String path) =>
+      'Writing to $path is blocked: the drive is write-protected or '
+      'read-only. Check for a lock switch on the drive, or remove the '
+      'protection in system settings, then try again.';
+  @override
+  String failurePathTooLong(String path) =>
+      'The path $path is too long for the system. Move the program to a '
+      'folder closer to the drive root and try again.';
+  @override
+  String failureDriveGone(String path) =>
+      'The drive of $path was disconnected or is not responding. Reconnect '
+      'it, wait for it to appear on the computer and try again — what '
+      'already arrived is kept.';
+  @override
+  String failureFileMissing(String path) =>
+      'The file $path was not found — deleted, moved, the drive was '
+      'disconnected, or antivirus quarantined it. Make sure the drive is '
+      'connected, check the antivirus quarantine, add the program folder to '
+      'its exclusions and try again.';
+  @override
+  String failureUnknown(String detail) =>
+      'An unexpected problem occurred. Try again; if it keeps happening, send '
+      'an error report from the program and keep these details: $detail';
 }
 
 class _Shell extends ShellStrings {
@@ -419,6 +455,19 @@ class _Task extends TaskStrings {
   @override
   String spaceBody(String needed, String free) =>
       '$needed are needed and $free are free. Free up space on the drive and click "Try again" — what was already downloaded is saved.';
+  @override
+  String get fatTitle => 'File size limit on the drive';
+  @override
+  String fatBody(String dir) =>
+      'The drive holding $dir uses a FAT file system, such as FAT32, '
+      'which cannot store a file of 4 GB or larger. The file cannot be saved '
+      'there even when enough space is free.';
+  @override
+  String get fatManualHint =>
+      'Copy this tool and its adjacent OtzariaData folder to another drive '
+      'with enough free space, already formatted as NTFS or exFAT, then run it '
+      'from there. This tool does not change the drive file system. Formatting '
+      'a drive erases everything on it.';
   @override
   String get driveDamagedTitle => 'The drive or a file on it is damaged';
   @override
@@ -829,6 +878,10 @@ class _Pages extends PageStrings {
   String get libPersonalReadOnly =>
       'The drive is write-protected, so this computer cannot be registered on it.';
   @override
+  String get libPersonalMirrorLocked =>
+      'The drive is locked for updates on this computer, so this computer '
+      'cannot be registered on it.';
+  @override
   String get libSourceTitle => 'The drive folder it updates from';
   @override
   String get repDescription =>
@@ -936,6 +989,10 @@ class _Pages extends PageStrings {
   String get selfReadOnly =>
       'The drive is write-protected, so the new version cannot be downloaded to it.';
   @override
+  String get selfMirrorLocked =>
+      'The drive is locked for updates on this computer, so the new version '
+      'cannot be downloaded to it.';
+  @override
   String selfWhatsNew(String version) => "What's new in $version";
 }
 
@@ -983,6 +1040,22 @@ class _Guide extends GuidanceStrings {
       'one without internet.';
   @override
   String get downloadButton => 'Download everything to the drive';
+  @override
+  String get synchronizeAllTitle => 'Synchronize in one step';
+  @override
+  String get synchronizeAllBody =>
+      'This updates the updater, restarting it if needed, downloads the '
+      'components selected in Settings, and sends reports already in the '
+      'outbox. Smart search is included unless its download is disabled. '
+      'No new reports are collected or feedback consent granted.';
+  @override
+  String get synchronizeAllButton => 'Synchronize all';
+  @override
+  String get synchronizeAllRunning => 'Synchronization is running';
+  @override
+  String get synchronizeAllCancelling => 'Stopping synchronization';
+  @override
+  String get synchronizeAllCancel => 'Cancel synchronization';
   @override
   String updateHereTooNote(String? version) => version == null
       ? 'The drive already holds an update not installed on this computer. '
@@ -1396,6 +1469,8 @@ class _Guide extends GuidanceStrings {
   String get driveReadOnlySuffix => 'write-protected';
   @override
   String get driveFullSuffix => 'full';
+  @override
+  String get driveMirrorLockedSuffix => 'locked for updates';
 
   @override
   String get welcomeTitle => 'Welcome to Otzaria Updates';
@@ -1668,6 +1743,16 @@ class _LibraryScreen extends LibraryScreenStrings {
   @override
   String get personalChipElsewhere => 'Prepared for another computer';
   @override
+  String get verifyingAfterInterruptionTitle =>
+      'Checking the library after an interrupted update';
+  @override
+  String get verifyingAfterInterruptionBody =>
+      'The previous update stopped midway, so the app is now going over the '
+      'whole library to make sure it was not damaged. This can take several '
+      'minutes, especially on a removable drive, and the screen may look '
+      'idle. Do not close the app or unplug the drive: closing it midway '
+      'restarts the check from the beginning.';
+  @override
   String get personalChange => 'Change';
   @override
   String personalCardThis(String version) =>
@@ -1852,6 +1937,10 @@ class _Settings extends SettingsScreenStrings {
   String get personalMachinesReadOnly =>
       'The drive is write-protected, so its list of computers cannot change.';
   @override
+  String get personalMachinesMirrorLocked =>
+      'The drive is locked for updates on this computer, so its list of '
+      'computers cannot change.';
+  @override
   String get personalRemoveTitle => 'Remove this computer from the list?';
   @override
   String get personalRemoveBody =>
@@ -1861,6 +1950,27 @@ class _Settings extends SettingsScreenStrings {
   String get personalRemoveThisBody =>
       'This computer will no longer update from the drive until it is '
       'registered again.';
+  @override
+  String get personalMachineAddButton => 'Add a computer manually';
+  @override
+  String get personalMachineAddTitle => 'Add a computer';
+  @override
+  String get personalMachineAddIntro =>
+      'To register a computer without connecting the drive to it: enter its '
+      'name and the library version installed on it. You can find the number '
+      'in Otzaria on that computer, under Settings > Library. The drive will '
+      'then download what that version is missing.';
+  @override
+  String get personalMachineAddNameLabel => 'Computer name';
+  @override
+  String get personalMachineAddVersionLabel => 'Library version (number)';
+  @override
+  String get personalMachineAddConfirm => 'Add';
+  @override
+  String get personalMachineAddNameRequired => 'Enter a name for the computer.';
+  @override
+  String get personalMachineAddVersionInvalid =>
+      'Enter a whole number greater than zero.';
 
   @override
   String get faqEditTitle => 'Edit the common questions';
@@ -2348,6 +2458,76 @@ class _Plugins extends PluginsStrings {
   String get actionsBlockedDelivering =>
       'Plugins are being sent to Otzaria. You can continue when sending finishes.';
   @override
+  String selectPluginTooltip(String name) => 'Select $name';
+  @override
+  String selectedCount(int count) => plural(count,
+      one: 'One plugin selected', many: '$count plugins selected');
+  @override
+  String get installSelectedButton => 'Install all selected';
+  @override
+  String selectedInstallableBody(int installable, int skipped) => skipped == 0
+      ? 'To install: $installable · sent to Otzaria, where you approve each one'
+      : 'To install: $installable · not sent from here (already installed, or cannot be '
+          'installed from here): $skipped';
+  @override
+  String get selectedNothingToInstallBody =>
+      'None of the selected plugins can be installed or updated from here.';
+  @override
+  String filterSelected(int count) => 'Selected ($count)';
+  @override
+  String get clearSelectionButton => 'Clear selection';
+  @override
+  String get selectAllShownButton => 'Select all shown';
+  @override
+  String get saveGroupButton => 'Save as group';
+  @override
+  String get saveGroupTitle => 'Save the selection as a group';
+  @override
+  String get saveGroupIntro =>
+      'The group is saved in your settings and will be here next time, so you '
+      'can select the same plugins in one click. A name that already exists '
+      'replaces that group.';
+  @override
+  String get groupNameLabel => 'Group name';
+  @override
+  String get groupNameRequired => 'Enter a name for the group';
+  @override
+  String get saveGroupConfirm => 'Save';
+  @override
+  String groupSavedSnack(String name) => 'The group "$name" was saved';
+  @override
+  String get groupsLabel => 'Saved groups';
+  @override
+  String groupChipLabel(String name, int count) => '$name ($count)';
+  @override
+  String deleteGroupTooltip(String name) => 'Delete the group "$name"';
+  @override
+  String deleteGroupPrompt(String name) =>
+      'Delete the group "$name"? The plugins themselves are not affected.';
+  @override
+  String get deleteGroupConfirm => 'Delete';
+  @override
+  String installSelectedSentSnack(int count) => plural(count,
+      one: 'The plugin was sent to Otzaria — approve it there',
+      many: '$count plugins were sent to Otzaria — approve them there');
+  @override
+  String installSelectedPartlySentSnack(int sent, String names) => plural(sent,
+      one: 'One plugin was sent to Otzaria — approve it there. '
+          'Not sent: $names',
+      many: '$sent plugins were sent to Otzaria — approve them there. '
+          'Not sent: $names');
+  @override
+  String installSelectedStoppedSnack(int sent) => plural(sent,
+      one: 'Installation stopped. One plugin was sent to Otzaria — approve it '
+          'there',
+      many: 'Installation stopped. $sent plugins were sent to Otzaria — '
+          'approve them there');
+  @override
+  String get installSelectedStoppedNoneSnack =>
+      'Installation stopped. Nothing was sent to Otzaria.';
+  @override
+  String get installSelectedStoppedPrefix => 'Installation stopped.';
+  @override
   String get howItWorksButton => 'How does this work?';
   @override
   String get updatesSentTitle =>
@@ -2362,6 +2542,89 @@ class _Plugins extends PluginsStrings {
   String get newChip => 'New';
   @override
   String get networkChip => 'Needs internet';
+  @override
+  String get serviceChip => 'Needs an external service';
+  @override
+  String get serviceSectionTitle => 'External service';
+  @override
+  String get serviceWarning =>
+      'The external program keeps running in the background even when '
+      'Otzaria is closed. Its maintenance, quality and resource use are up to '
+      'the developer. Removing the plugin does not remove the service. The '
+      "store's checks do not guarantee the absence of faults or security "
+      'risks.';
+  @override
+  String get serviceInstallButton =>
+      'Install the service (includes the plugin)';
+  @override
+  String get serviceInstallConfirmTitle => 'Install an external service';
+  @override
+  String get serviceInstallConfirmButton => 'Continue to install';
+  @override
+  String get serviceChecking =>
+      'Checking whether the service is already installed here…';
+  @override
+  String serviceDetectedCompatible(String version) =>
+      'The service is installed on this computer (version $version) and '
+      'matches the plugin. Installing the plugin is enough.';
+  @override
+  String serviceDetectedIncompatible(String version, String range) =>
+      'Version $version of the service is installed here, and the plugin '
+      'needs $range. Install the latest installer — it includes the plugin.';
+  @override
+  String get serviceNotDetected =>
+      'The service is not installed on this computer, or we could not detect '
+      'it. If it is already installed in a matching version, the plugin is '
+      'enough; otherwise install the service — the installer includes the '
+      'plugin.';
+  @override
+  String get serviceNotOnDrive =>
+      'The installer for this computer is not on the drive. Download it on a '
+      'computer with internet access.';
+  @override
+  String serviceVersionsLine(String service, String plugin, String range) =>
+      'Service version: $service · Store Store plugin version: $plugin · The plugin '
+      'works with service version $range';
+  @override
+  String get serviceInstallDoneSnack => 'The service installer finished';
+  @override
+  String get serviceInstallOpenedSnack =>
+      'The service installer opened. Complete it to install the service and '
+      'the plugin.';
+  @override
+  String serviceInstallFailedSnack(String error) =>
+      'Installing the service failed: $error';
+  @override
+  String get serviceOptionsButton => 'Install options';
+  @override
+  String get servicePluginOnlyTitle => 'Plugin only';
+  @override
+  String servicePluginOnlyBody(String range) =>
+      'Suitable when the service is already installed on this computer in '
+      'version $range.';
+  @override
+  String get serviceInfoUnavailable =>
+      'The drive has no service details for the plugin version selected for this computer.';
+  @override
+  String serviceCpu(String arch) => 'Processor: ${switch (arch) {
+        'x64' => 'x64 (Intel / AMD)',
+        'arm64' => 'ARM64',
+        'x86' => 'x86 (32-bit)',
+        'universal' => 'Universal',
+        _ => arch,
+      }}';
+  @override
+  String serviceMinOs(String os) => 'Minimum system: $os';
+  @override
+  String get serviceOpenArchive => 'Open installer archive';
+  @override
+  String get serviceArchiveOpened =>
+      'The archive opened. Extract the files and follow the developer’s installation instructions.';
+  @override
+  String get serviceNeedsManualInstall =>
+      'Choose an installation option on the plugin page.';
+  @override
+  String get serviceInstallerButton => 'Install the service';
   @override
   String get installInOtzariaButton => 'Install in Otzaria';
   @override
@@ -2797,6 +3060,16 @@ class _SetupError extends SetupErrorStrings {
   @override
   String get systemDriveTitle => 'Run the program from a portable drive';
   @override
+  String get stateMigrationTitle =>
+      'Data transfer to the drive could not finish';
+  @override
+  String stateMigrationFailed(String details) =>
+      'The saved state and reports could not be safely transferred from this '
+      'computer to the drive. Your data has been kept; the transfer will resume '
+      'the next time you open the program. Check that the drive is connected and '
+      'its data folders can be read and written, then open the program again. '
+      'If this continues, send these details to support:\n$details';
+  @override
   String get macVolumeAccessDenied =>
       'macOS did not allow this program to write to the folder next to it. '
       'Open System Settings → Privacy & Security → Files and Folders (or Full '
@@ -2840,6 +3113,23 @@ class _ReadOnlyDrive extends ReadOnlyDriveStrings {
       'The drive is full, so programs cannot be added, edited or removed here '
       'until space is freed on it. Programs already on the drive install as '
       'usual.';
+  @override
+  String get bannerTitleMirrorLocked =>
+      'The drive is locked for updates on this computer';
+  @override
+  String get bannerSubtitleMirrorLocked =>
+      'You can update this computer from it, and reports and feedback are '
+      'still saved on it. New updates can only be downloaded on the online '
+      'computer the drive belongs to.';
+  @override
+  String get downloadsDisabledSnackMirrorLocked =>
+      'The drive is locked for updates on this computer — there is nowhere to '
+      'download to. You can still install what it already carries.';
+  @override
+  String get customAppsManageDisabledMirrorLocked =>
+      'The drive is locked for updates on this computer, so programs cannot '
+      'be added, edited or removed here. Programs already on the drive '
+      'install as usual.';
 }
 
 class _Elevation extends ElevationStrings {
@@ -3646,6 +3936,13 @@ class _LibraryDomain extends LibraryDomainStrings {
   @override
   String get companionDictionaryName => 'Fuzzy-search dictionary';
   @override
+  String get companionBiographiesName => 'Biographies of sages and authors';
+  @override
+  String get companionBiographyLinksName => 'Book links to author biographies';
+  @override
+  String get companionBiographiesDataRootMissing =>
+      'The Otzaria data folder could not be located. The biographies cannot be installed.';
+  @override
   String get companionSemanticName => 'Smart search';
   @override
   String get semanticIncompatibleUpdateTool =>
@@ -3717,9 +4014,6 @@ class _LibraryDomain extends LibraryDomainStrings {
   String get semanticConsentRequired =>
       'Smart search files are on the drive. Installing them requires consent to collect training data. You can agree here while Otzaria is closed, or enable consent in Otzaria settings and check again.';
   @override
-  String get semanticStatusAppUnproven =>
-      'It cannot be proven which smart search model the installed Otzaria reads, so nothing was installed or called up to date. Update this tool or start Otzaria once and check again.';
-  @override
   String get semanticStatusDriveOtherVersion =>
       'The smart search data on the drive belongs to a different version of the Otzaria library than the one this computer will have installed. Downloading to the drive on an online computer will bring the matching data.';
   @override
@@ -3727,7 +4021,7 @@ class _LibraryDomain extends LibraryDomainStrings {
       'Smart search matching the Otzaria library on the drive (version $version) has not been published yet. Once it is, downloading to the drive will bring it.';
   @override
   String get semanticStatusDriveNotMatching =>
-      'The smart search data on the drive does not match the installed Otzaria (another model generation or vector shape). Download smart search again to the drive on an online computer.';
+      'The smart search data on the drive does not match the installed Otzaria (another model from the one Otzaria reads). Download smart search again to the drive on an online computer.';
   @override
   String get semanticStatusVerificationFailed =>
       'Smart search was written, but the check afterwards did not confirm that the installed Otzaria can use it.';
@@ -3788,6 +4082,14 @@ class _LibraryDomain extends LibraryDomainStrings {
   String companionsInstallFailed(String names) =>
       'The database was updated, but installing the companion files ($names) '
       'failed — so the Otzaria library update will keep being offered.';
+  @override
+  String get semanticSettingsWriteFailed =>
+      'Smart search could not be turned on in the Otzaria settings. '
+      'Open Otzaria once, close it and try again.';
+  @override
+  String semanticFolderNotOwned(String path) =>
+      'The folder $path contains files that are not smart search files, '
+      'so it was not overwritten.';
   @override
   String libraryLocationNeedsManualSetting(String dbPath) =>
       'The Otzaria library was installed in $dbPath, but Otzaria\'s settings could '
@@ -4084,6 +4386,9 @@ class _PluginsDomain extends PluginsDomainStrings {
   String get downloadedFileNotPlugin =>
       'the downloaded file is not a valid plugin';
   @override
+  String downloadedFileNotPluginDetail(String detail) =>
+      '$downloadedFileNotPlugin [$detail]';
+  @override
   String get downloadedFileNotImage =>
       'the downloaded file is not an image (it may be a filter block page)';
   @override
@@ -4102,6 +4407,35 @@ class _PluginsDomain extends PluginsDomainStrings {
   String get whatStoreStructure => 'the store structure';
   @override
   String whatCategory(String slug) => 'the $slug category';
+  @override
+  String get whatServiceInfo => "the plugin's service details";
+  @override
+  String serviceInfoUnreadable(String plugin) =>
+      'The service details of $plugin are invalid; the service was not '
+      'downloaded';
+  @override
+  String serviceDownloadFailed(String plugin, String error) =>
+      'The service of $plugin was not downloaded: $error';
+  @override
+  String serviceInstallerMissing(String name) =>
+      'The installer file $name is not on the drive';
+  @override
+  String serviceInstallerUnsupported(String name) =>
+      'The file type of $name cannot be installed';
+  @override
+  String serviceInstallerExit(int code) =>
+      'The service installer finished with code $code';
+  @override
+  String serviceInstallerStartFailed(String error) =>
+      'Could not start the service installer: $error';
+  @override
+  String get serviceElevationDeclined =>
+      'Installing needs administrator permission, which was not given';
+  @override
+  String get serviceInstallCancelled => 'Installing the service was cancelled';
+  @override
+  String get serviceInstallerNotOnDrive =>
+      'The installer for this computer is not on the drive';
   @override
   String get responseNotPluginList =>
       'The site response is not a valid plugin list';
@@ -4568,6 +4902,10 @@ class _CustomApps extends CustomAppsStrings {
   @override
   String get downloadingLabel => 'Downloading…';
   @override
+  String get cancelDownloadButton => 'Cancel download';
+  @override
+  String get downloadCancelledSnack => 'The download was cancelled';
+  @override
   String get checkOnlineButton => 'Check online';
   @override
   String get checkAllOnlineButton => 'Check all programs online';
@@ -4692,6 +5030,10 @@ class _CustomApps extends CustomAppsStrings {
   String get emptyReadOnlyBody =>
       'This drive is write-protected, so programs cannot be added to it.';
   @override
+  String get emptyMirrorLockedBody =>
+      'This drive is locked for updates on this computer, so programs cannot '
+      'be added to it.';
+  @override
   String get manageEmptyTitle => 'No programs added yet';
   @override
   String get manageEmptyBody =>
@@ -4708,6 +5050,28 @@ class _CustomApps extends CustomAppsStrings {
   String get formStepLocalFile => 'Choose the file';
   @override
   String get formStepDetails => 'Program details';
+  @override
+  String get formInfoSource =>
+      'From the developer site: every download to the drive checks for a new '
+      'version and, if there is one, downloads it.\n'
+      'A file on this computer: for a program that is not on GitHub. To '
+      'update it, choose a new file when editing the program.';
+  @override
+  String get formInfoGithubFile =>
+      'Paste the program address on the developer site, or a direct link to '
+      'the installer file. With a direct link, the file is chosen '
+      'automatically.\n'
+      'The choice is saved, and each new version downloads its matching '
+      'file.';
+  @override
+  String get formInfoLocalFile =>
+      'An EXE or MSI installer, or a ZIP archive. The file is kept on the '
+      'drive, so it is available even on a computer without internet.';
+  @override
+  String get formInfoDetails =>
+      'Only the name is required. The tool detects the installation folder '
+      'and the executable file name by itself after the first install, so '
+      'you can leave them empty.';
   @override
   String get sourceGithubOption =>
       'From the developer site — GitHub (recommended)';
@@ -5011,6 +5375,24 @@ class _AppReports extends AppReportsStrings {
   String get emailInvalid => 'A valid address is required';
   @override
   String get sendButton => 'Send';
+  @override
+  String get saveDraftButton => 'Save draft';
+  @override
+  String get discardDraftButton => 'Delete draft';
+  @override
+  String get draftSavedSnack =>
+      'The draft was saved. It will open the next time you open the report.';
+  @override
+  String get draftSaveFailedSnack => 'Saving the draft failed.';
+  @override
+  String get draftDiscardFailedSnack => 'Deleting the draft failed.';
+  @override
+  String draftCleanupFailedSnack(bool sent) => sent
+      ? 'The report was sent, but deleting the draft failed.'
+      : 'The report was queued, but deleting the draft failed.';
+  @override
+  String get draftRestoredNote =>
+      'Your saved draft was opened. You can edit it before sending.';
 
   @override
   String get imagesPrompt => 'Click to choose a screenshot';
@@ -5283,10 +5665,141 @@ class _Android extends AndroidStrings {
   String get readOnly =>
       'The drive is read-only. You can install or export an existing file; downloading updates and preparing tools require a writable drive.';
   @override
+  String get readOnlyMirrorLocked =>
+      'The drive is locked for updates on this computer. You can install or export an existing file; downloading updates and preparing tools require a writable drive.';
+  @override
   String get exportTarget =>
       'Choose a location outside the update folder to save the file.';
   @override
   String version(String version, int code) => 'Version $version (code $code)';
   @override
   String toolsPath(String path) => 'Android tools: $path';
+}
+
+class _PluginFilter extends PluginFilterStrings {
+  const _PluginFilter();
+
+  @override
+  String get settingsRowTitle => 'Plugin download filter';
+  @override
+  String get settingsRowOff => 'All plugins are downloaded to the drive.';
+  @override
+  String settingsRowOn(int count) => plural(
+        count,
+        one: 'One plugin is not downloaded to the drive.',
+        many: '$count plugins are not downloaded to the drive.',
+      );
+  @override
+  String settingsRowPending(int count) => plural(
+        count,
+        one: 'One new plugin is waiting for your choice.',
+        many: '$count new plugins are waiting for your choice.',
+      );
+  @override
+  String get settingsRowReadOnly =>
+      'The drive is write-protected, so the filter cannot be changed.';
+
+  @override
+  String get pageTitle => 'Plugin download filter';
+  @override
+  String get pageIntro =>
+      'Tick the plugins to download to the drive. A plugin that is not ticked '
+      'is not downloaded, and if it was already downloaded it is deleted from '
+      'the drive. The choice is saved on the drive and applies to every '
+      'download.';
+  @override
+  String get loading => 'Loading the plugin list from the Otzaria website…';
+  @override
+  String get offlineTitle => 'No network connection';
+  @override
+  String get offlineBody =>
+      'Choose the plugins on a computer with a network connection: the list '
+      'is loaded from the Otzaria website, and nothing is downloaded to the '
+      'drive.';
+  @override
+  String errorDetails(String error) => 'Details: $error';
+  @override
+  String get loadFailedTitle => 'Loading the plugin list failed';
+  @override
+  String get retry => 'Try again';
+  @override
+  String get searchHint => 'Search plugins';
+  @override
+  String get allPlugins => 'All';
+  @override
+  String get categoriesTitle => 'Categories';
+  @override
+  String get categoriesHint =>
+      'Unticking a category unticks all the plugins in it, and a new plugin '
+      'added to it is not downloaded.';
+  @override
+  String get selectShown => 'Select all shown';
+  @override
+  String get clearShown => 'Clear selection of shown';
+  @override
+  String selectedSummary(int selected, int total) =>
+      'Downloaded to the drive: $selected of $total';
+  @override
+  String get newBadge => 'New – waiting for your choice';
+  @override
+  String get downloadCheckbox => 'Download';
+  @override
+  String get noResults => 'No plugins found.';
+  @override
+  String get save => 'Save';
+  @override
+  String get clearFilter => 'Clear the filter';
+  @override
+  String confirmDeleteTitle(int count) => plural(
+        count,
+        one: 'Delete one plugin from the drive?',
+        many: 'Delete $count plugins from the drive?',
+      );
+  @override
+  String confirmDeleteBody(List<String> names, int more, String size) {
+    final suffix = more > 0 ? ' and $more more' : '';
+    return 'These will be deleted from the drive: ${names.join(', ')}$suffix. '
+        'This frees $size. An offline computer that already has the plugin '
+        'installed will keep using it, but will not get updates for it from '
+        'this drive.';
+  }
+
+  @override
+  String get confirmDeleteButton => 'Delete and save';
+  @override
+  String get saved => 'The choice was saved.';
+  @override
+  String get savedFilterOff =>
+      'The filter was cleared – all plugins will be downloaded next time.';
+  @override
+  String saveFailed(String error) => 'Saving the choice failed: $error';
+  @override
+  String get busy =>
+      'Cannot save right now: another operation is using the plugins on the '
+      'drive. Try again when it finishes.';
+
+  @override
+  String storeHiddenNotice(int count) => plural(
+        count,
+        one: 'One plugin is not on this drive, because of the plugin filter '
+            'set at download.',
+        many: '$count plugins are not on this drive, because of the plugin '
+            'filter set at download.',
+      );
+
+  @override
+  String homePendingTitle(int count) => plural(
+        count,
+        one: 'One new plugin is waiting for your choice',
+        many: '$count new plugins are waiting for your choice',
+      );
+  @override
+  String homePendingBody(List<String> names, int more) {
+    final suffix = more > 0 ? ' and $more more' : '';
+    return 'The plugin filter is on, so a new plugin is not downloaded until '
+        'you choose: ${names.join(', ')}$suffix.';
+  }
+
+  @override
+  String get homePendingButton => 'Choose plugins';
 }

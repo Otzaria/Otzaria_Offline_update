@@ -11,6 +11,7 @@ class HelpPage extends StatefulWidget {
   const HelpPage({
     super.key,
     required this.faq,
+    this.onReportProblem,
     this.saferMode,
     this.editRequests,
     this.active = true,
@@ -18,6 +19,7 @@ class HelpPage extends StatefulWidget {
   });
 
   final FaqController faq;
+  final VoidCallback? onReportProblem;
   final SaferModeGate? saferMode;
 
   /// "עריכת השאלות הנפוצות" שבהגדרות — ראו [FaqBody.editRequests].
@@ -54,6 +56,7 @@ class _HelpPageState extends State<HelpPage> {
         children: [
           FaqBody(
             faq: widget.faq,
+            onReportProblem: widget.onReportProblem,
             saferMode: widget.saferMode,
             editRequests: widget.editRequests,
             active: widget.active,
