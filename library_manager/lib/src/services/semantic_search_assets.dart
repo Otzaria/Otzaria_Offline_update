@@ -1447,6 +1447,7 @@ class SemanticSearchAssets {
     final remotes = <String, _Remote>{};
     // A generation with nothing to mirror yet does not stop the others.
     (Object, StackTrace)? unserved;
+    var onlyUnpublished = true;
     final skipped = <SemanticModelGeneration>{};
     for (var i = 0; i < groups.length; i++) {
       final group = groups[i];
@@ -1466,10 +1467,12 @@ class SemanticSearchAssets {
         fault = (error, stack);
       } on SemanticEngineIncompatibleException catch (error, stack) {
         fault = (error, stack);
+        onlyUnpublished = false;
       }
       _cancel(isCancelled);
       final plan = found;
       if (plan == null) {
+        if (fault == null) onlyUnpublished = false;
         unserved ??=
             fault ?? (_failure(HttpStatus.notFound), StackTrace.current);
         skipped.add(group.generation);
@@ -1495,6 +1498,9 @@ class SemanticSearchAssets {
               (p) => p.generation == m.generation && p.family == m.family,
             ),
       );
+      if (plans.isEmpty && !held && onlyUnpublished) {
+        await _dropOlderThan(mirrorDir, libraryTag, isCancelled);
+      }
       if (plans.isEmpty || held) {
         Error.throwWithStackTrace(unserved.$1, unserved.$2);
       }
@@ -1947,6 +1953,29 @@ class SemanticSearchAssets {
       if (await _matches(path, file, isCancelled)) return path;
     }
     return null;
+  }
+
+  /// Nothing is published for [libraryTag]: data of an older library is
+  /// never installed, so it goes instead of waiting for a download.
+  Future<void> _dropOlderThan(
+    String mirrorDir,
+    String libraryTag,
+    bool Function()? isCancelled,
+  ) async {
+    final version = _version(libraryTag);
+    final drive = await _readDrive(mirrorDir);
+    if (!drive.fileExists ||
+        !drive.complete ||
+        drive.metas.any((m) => m.libraryVersion >= version)) {
+      return;
+    }
+    _cancel(isCancelled);
+    try {
+      await File(p.join(mirrorDir, manifestFileName)).delete();
+    } on FileSystemException {
+      return;
+    }
+    await pruneOldGenerations(mirrorDir, libraryTag);
   }
 
   Future<void> pruneOldGenerations(String mirrorDir, String keepTag) async {

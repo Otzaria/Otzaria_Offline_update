@@ -406,6 +406,60 @@ void main() {
         );
       });
 
+      test('none published drops the data of an older library', () async {
+        const old = 'v29-20260920000000';
+        final stale = File(p.join(mirror, old, 'vectors', 'x'));
+        await stale.parent.create(recursive: true);
+        await stale.writeAsBytes([1]);
+        final manifest = File(
+          p.join(mirror, SemanticSearchAssets.manifestFileName),
+        );
+        await manifest.writeAsString(
+          jsonEncode({
+            'libraryTag': old,
+            'libraryVersion': 29,
+            'manifestName': 'm.json',
+            'manifestSize': 1,
+            'manifestSha256': 'a' * 64,
+          }),
+        );
+        await expectLater(
+          sync(fleet),
+          throwsA(isA<SemanticNotPublishedException>()),
+        );
+        expect(stale.parent.parent.existsSync(), isFalse);
+        expect(manifest.existsSync(), isFalse);
+      });
+
+      test('an HTTP error keeps the data of an older library', () async {
+        const old = 'v29-20260920000000';
+        final stale = File(p.join(mirror, old, 'vectors', 'x'));
+        await stale.parent.create(recursive: true);
+        await stale.writeAsBytes([1]);
+        github
+          ..legacyBase(30, identity: identityB)
+          ..failingTags.add('vectors-${libraryTagOf(30)}');
+        await expectLater(sync(fleet), throwsA(anything));
+        expect(stale.existsSync(), isTrue);
+      });
+
+      test('an unreadable semantic.json keeps what the drive holds', () async {
+        const old = 'v29-20260920000000';
+        final stale = File(p.join(mirror, old, 'vectors', 'x'));
+        await stale.parent.create(recursive: true);
+        await stale.writeAsBytes([1]);
+        final manifest = File(
+          p.join(mirror, SemanticSearchAssets.manifestFileName),
+        );
+        await manifest.writeAsString('{');
+        await expectLater(
+          sync(fleet),
+          throwsA(isA<SemanticNotPublishedException>()),
+        );
+        expect(stale.existsSync(), isTrue);
+        expect(manifest.existsSync(), isTrue);
+      });
+
       test('none published stays "not published"', () async {
         await expectLater(
           sync(fleet),
