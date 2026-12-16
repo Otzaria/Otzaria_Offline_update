@@ -6,7 +6,7 @@ import 'shell_navigator.dart';
 /// את הבדיקה בנוסח.
 abstract final class ShellKeys {
   static const hero = ValueKey('home.hero');
-  static const synchronizeAllNotice = ValueKey('home.synchronizeAll.notice');
+  static const synchronizeAllTooltip = ValueKey('home.synchronizeAll.tooltip');
   static const synchronizeAll = ValueKey('home.synchronizeAll.start');
   static const cancelSynchronization = ValueKey('home.synchronizeAll.cancel');
   static const closingLayer = ValueKey('shell.closingLayer');
