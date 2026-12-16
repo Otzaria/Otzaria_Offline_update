@@ -226,7 +226,9 @@ class CompanionAssetsInstaller {
       return CompanionInstallReport(outcomes, errors, deliveredNow);
     }
     final talmudBefore = _talmudStatsMemo(libraryDir);
-    final skipTalmud = await bavliPdfNotNeeded(dbPath);
+    final skipTalmud =
+        manifest.entries.containsKey(CompanionAsset.talmud) &&
+        await bavliPdfNotNeeded(dbPath);
     Future<void> run(
       CompanionAsset asset,
       String name,
@@ -387,7 +389,9 @@ class CompanionAssetsInstaller {
     }
     final unavailable = <CompanionAsset>{};
     final talmudStats = _talmudStatsMemo(libraryDir);
-    final skipTalmud = await bavliPdfNotNeeded(dbPath);
+    final skipTalmud =
+        manifest.entries.containsKey(CompanionAsset.talmud) &&
+        await bavliPdfNotNeeded(dbPath);
 
     for (final e in manifest.entries.entries) {
       if (pending.contains(e.key)) continue;

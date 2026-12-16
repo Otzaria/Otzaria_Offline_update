@@ -76,11 +76,46 @@ void main() {
     expect(await bavliPdfNotNeeded(dbPath), isTrue);
   });
 
-  test('הקריאה אינה נחסמת כשחיבור אחר מחזיק נעילת כתיבה', () async {
+  test('reads the committed schema from an active WAL', () async {
+    buildDb('7');
+    final writer = sqlite3.open(dbPath);
+    try {
+      writer.execute('PRAGMA journal_mode=WAL');
+      writer.execute('PRAGMA wal_autocheckpoint=0');
+      writer.execute(
+        "UPDATE schema_meta SET value = '8' WHERE key = 'db_schema_version'",
+      );
+      expect(File('$dbPath-wal').lengthSync(), greaterThan(0));
+      expect(await bavliPdfNotNeeded(dbPath), isTrue);
+    } finally {
+      writer.close();
+    }
+  });
+
+  test('a WAL schema requiring PDFs is not skipped', () async {
+    buildDb('8');
+    final writer = sqlite3.open(dbPath);
+    try {
+      writer.execute('PRAGMA journal_mode=WAL');
+      writer.execute('PRAGMA wal_autocheckpoint=0');
+      writer.execute(
+        "UPDATE schema_meta SET value = '7' WHERE key = 'db_schema_version'",
+      );
+      expect(File('$dbPath-wal').lengthSync(), greaterThan(0));
+      expect(await bavliPdfNotNeeded(dbPath), isFalse);
+    } finally {
+      writer.close();
+    }
+  });
+
+  test('an exclusive writer returns uncertainty without waiting', () async {
     buildDb('8');
     final writer = sqlite3.open(dbPath)..execute('BEGIN EXCLUSIVE');
     try {
-      expect(await bavliPdfNotNeeded(dbPath), isTrue);
+      expect(
+        await bavliPdfNotNeeded(dbPath).timeout(const Duration(seconds: 2)),
+        isFalse,
+      );
     } finally {
       writer.execute('ROLLBACK');
       writer.close();

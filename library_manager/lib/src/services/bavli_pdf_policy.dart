@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:isolate';
 
 import 'package:sqlite3/sqlite3.dart';
@@ -9,16 +8,11 @@ const int kFirstSchemaWithoutBavliPdf = 8;
 /// האם המסד שב-[dbPath] בסכמה שאין לה צורך ב-PDF של הבבלי. כל אי-ודאות
 /// (קובץ חסר, מטא-דאטה פגומה) נענית ב-`false`: עדיף להתקין מיותר מלהחסיר.
 Future<bool> bavliPdfNotNeeded(String dbPath) async {
-  if (!File(dbPath).existsSync()) return false;
   return Isolate.run(() {
     Database? db;
     try {
-      // immutable: אין נעילה גם כשה-patch האחרון כותב לאותו קובץ.
-      db = sqlite3.open(
-        Uri.file(dbPath).replace(query: 'immutable=1').toString(),
-        mode: OpenMode.readOnly,
-        uri: true,
-      );
+      // The live DB may have committed schema changes in its WAL.
+      db = sqlite3.open(dbPath, mode: OpenMode.readOnly);
       final rows = db.select(
         "SELECT value FROM schema_meta WHERE key = 'db_schema_version'",
       );
