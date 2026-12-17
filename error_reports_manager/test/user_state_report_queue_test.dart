@@ -395,6 +395,7 @@ void main() {
       'reporterEmail': 'a@b.co',
       'appVersion': '1.0',
       'platform': 'windows',
+      'libraryVersion': ' 43 ',
       'createdAt': '2026-09-01T10:00:00.000Z',
       'diagnostics': {'version': '1.0'},
       'errorLog': 'לוג',
@@ -429,6 +430,7 @@ void main() {
     final app = outbox.bodyOf(outbox.reports[1]);
     expect(app['reportId'], 'same');
     expect(app.containsKey('product'), isFalse);
+    expect(app['libraryVersion'], '43');
     expect((app['attachments'] as Map)['images'], [
       {'fileName': 'צילום.png', 'mimeType': 'image/png', 'data': 'AQID'}
     ]);
@@ -455,6 +457,7 @@ void main() {
         expect(history.containsKey('images'), isFalse);
         expect(history.containsKey('diagnostics'), isFalse);
         expect(history.containsKey('errorLog'), isFalse);
+        expect(history['libraryVersion'], ' 43 ');
         expect(history['sentAt'], isNotNull);
       }
       final check = sqlite3.open(dbPath);
