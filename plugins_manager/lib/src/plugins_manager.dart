@@ -550,7 +550,11 @@ class PluginsManager {
     try {
       await File(store.absolutePath(local.relativePath)).copy(destPath);
       try {
-        await PluginTrustSidecar.sync(destPath, plugin.trustToken);
+        await PluginTrustSidecar.sync(
+          destPath,
+          plugin.trustToken,
+          version: version!,
+        );
       } on FileSystemException {
         // בלי האסימון התוסף רק ייראה לא מאומת במחשב היעד.
       }
@@ -607,6 +611,7 @@ class PluginsManager {
       path,
       otzariaLaunchPath: await otzariaLaunchPath?.call(),
       trustToken: plugin.trustToken,
+      trustVersion: target.version,
       trustFromCatalog: true,
     );
   }

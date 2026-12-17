@@ -52,6 +52,7 @@ abstract final class PluginDirectInstaller {
     String pluginFilePath, {
     String? otzariaLaunchPath,
     String? trustToken,
+    String? trustVersion,
     bool trustFromCatalog = false,
   }) async {
     final strings = AppL10n.strings.pluginsDomain;
@@ -67,6 +68,7 @@ abstract final class PluginDirectInstaller {
       deliverable = await deliverablePath(
         pluginFilePath,
         trustToken: trustToken,
+        trustVersion: trustVersion,
         trustFromCatalog: trustFromCatalog,
       );
     } catch (e) {
@@ -114,6 +116,7 @@ abstract final class PluginDirectInstaller {
   static Future<String> deliverablePath(
     String pluginFilePath, {
     String? trustToken,
+    String? trustVersion,
     bool trustFromCatalog = false,
     bool Function(String path) accepts = acceptedByOtzaria,
     Directory? handoffRoot,
@@ -141,9 +144,15 @@ abstract final class PluginDirectInstaller {
     try {
       final token = PluginTrustSidecar.normalize(trustToken);
       if (token != null || trustFromCatalog) {
-        await PluginTrustSidecar.sync(copied, token);
+        if (trustVersion != null) {
+          await PluginTrustSidecar.sync(copied, token, version: trustVersion);
+        }
       } else {
-        await PluginTrustSidecar.copy(pluginFilePath, copied);
+        await PluginTrustSidecar.copy(
+          pluginFilePath,
+          copied,
+          version: trustVersion,
+        );
       }
     } on FileSystemException {
       // אוצריא אינה תלויה באסימון: בלעדיו התוסף רק ייראה לא מאומת.

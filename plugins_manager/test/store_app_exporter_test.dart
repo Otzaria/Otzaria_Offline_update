@@ -88,7 +88,10 @@ void main() {
 
   group('StoreAppExporter', () {
     test('קובץ .otztrust עובר עם הארכיון, וקובץ ישן ביעד נמחק', () async {
-      const token = 'eyJ2IjoxfQ.c2ln';
+      final token = fakeTrustToken(
+        version: '1.0.0',
+        sha256: sha256Hex(utf8.encode('zip')),
+      );
       final (:store, :appMirror) = _mirrors(temp);
       await _seedApp(appMirror);
       PluginLocalFile build(String id) => PluginLocalFile(
@@ -97,7 +100,7 @@ void main() {
             ext: '.otzplugin',
             size: 3,
           );
-      for (final id in ['abc', 'def']) {
+      for (final id in ['abc', 'def', 'ghi']) {
         Directory(store.pluginDir(id)).createSync(recursive: true);
         File(p.join(store.pluginDir(id), 'plugin-1.0.0.otzplugin'))
             .writeAsStringSync('zip');
@@ -110,6 +113,15 @@ void main() {
           trustToken: token,
         ),
         _plugin(id: 'def', name: 'עצמאי', localFiles: {'1.0.0': build('def')}),
+        _plugin(
+          id: 'ghi',
+          name: 'גרסה אחרת',
+          localFiles: {'1.0.0': build('ghi')},
+          trustToken: fakeTrustToken(
+            version: '2.0.0',
+            sha256: sha256Hex(utf8.encode('zip')),
+          ),
+        ),
       ]));
       final dest = p.join(temp.path, 'dest');
       final stale = File(p.join(
@@ -117,8 +129,14 @@ void main() {
         ..createSync(recursive: true)
         ..writeAsStringSync(token);
 
+      final staleGhi = File(p.join(
+          dest, 'Data', 'plugins', 'ghi', 'plugin-1.0.0.otzplugin.otztrust'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(token);
+
       await StoreAppExporter(store: store, appMirror: appMirror).exportTo(dest);
 
+      expect(staleGhi.existsSync(), isFalse);
       expect(
         File(p.join(dest, 'Data', 'plugins', 'abc',
                 'plugin-1.0.0.otzplugin.otztrust'))

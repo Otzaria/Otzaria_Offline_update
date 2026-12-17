@@ -230,6 +230,7 @@ class StoreAppExporter {
         await _syncTrustSidecar(
           PluginMirrorStore.resolveAgainst(pluginsDir, moved.relativePath),
           plugin.trustToken,
+          entry.key,
         );
         localFiles[entry.key] = PluginLocalFile(
           relativePath: moved.relativePath,
@@ -330,9 +331,13 @@ class StoreAppExporter {
   }
 
   /// כשל כאן אינו מפיל ייצוא: בלי האסימון התוסף רק ייראה לא מאומת.
-  static Future<void> _syncTrustSidecar(String archive, String? token) async {
+  static Future<void> _syncTrustSidecar(
+    String archive,
+    String? token,
+    String version,
+  ) async {
     try {
-      await PluginTrustSidecar.sync(archive, token);
+      await PluginTrustSidecar.sync(archive, token, version: version);
     } on FileSystemException {
       return;
     }
