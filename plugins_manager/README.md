@@ -52,6 +52,7 @@ await manager.directInstall(view.catalog.plugins.first);
         ├── image.png
         ├── screenshot-0.png …
         ├── plugin-2.8.1.otzplugin
+        ├── plugin-2.8.1.otzplugin.otztrust   ← אסימון האמון החתום של האתר
         └── plugin-2.3.1.otzplugin
 ```
 

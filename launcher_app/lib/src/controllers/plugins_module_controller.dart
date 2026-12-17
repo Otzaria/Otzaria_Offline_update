@@ -269,6 +269,19 @@ class PluginsModuleController extends ChangeNotifier
   PluginInstallFilter installFilter = PluginInstallFilter.all;
   PluginSortMode sortMode = PluginSortMode.recommended;
 
+  /// הלשונית הפתוחה. נפתחת על "הרחבות לאוצריא", כפי שהוחלט בפורום.
+  PluginStoreSection section = PluginStoreSection.verified;
+
+  /// הקטלוג נושא את סימוני האמון של האתר. בלעדיהם (אתר ישן) אין לשוניות.
+  bool get hasSections => _hasSections ??= hasTrustMarks(plugins);
+
+  bool inActiveSection(StorePlugin plugin) =>
+      !hasSections || plugin.section == section;
+
+  /// העדכונים שבלשונית הפתוחה — "עדכון הכול" של החנות פועל רק עליהם.
+  List<StorePlugin> get sectionUpdates =>
+      updatablePlugins.where(inActiveSection).toList(growable: false);
+
   // ── בדיקה קלה ברשת ────────────────────────────────────────────────────────
 
   /// מה נמצא בחנות שברשת לעומת המראה, או `null` כשטרם נבדק בהרצה הזו.
@@ -1391,6 +1404,22 @@ class PluginsModuleController extends ChangeNotifier
 
   // ── סינון ─────────────────────────────────────────────────────────────────
 
+  void setSection(PluginStoreSection value) {
+    if (section == value) return;
+    section = value;
+    _invalidateDerived();
+    if (categoryFilter case final slug?
+        when !shownCategories.any((c) => c.slug == slug)) {
+      categoryFilter = null;
+    }
+    if (tagFilter case final tag?
+        when !plugins.any((p) => inActiveSection(p) && p.tags.contains(tag))) {
+      tagFilter = null;
+    }
+    _invalidateDerived();
+    notifyListeners();
+  }
+
   void setSearch(String value) {
     if (search == value) return;
     search = value;
@@ -1441,8 +1470,18 @@ class PluginsModuleController extends ChangeNotifier
   /// "ניקוי החיפוש והסינון" — כל מה שמצמצם את הרשימה, בבת אחת.
   void clearFilters() => _resetFilters(PluginInstallFilter.all);
 
-  /// ההודעה שבבית: רק החדשים, בלי חיפוש או סינון שנשארו מביקור קודם.
-  void showNewPlugins() => _resetFilters(PluginInstallFilter.newOnes);
+  /// ההודעה שבבית: רק החדשים, בלי חיפוש או סינון שנשארו מביקור קודם —
+  /// בלשונית שיש בה חדש, אחרת ההודעה מובילה לרשימה ריקה.
+  void showNewPlugins() {
+    final fresh = _newForStoreIds;
+    final verifiedFresh = plugins.any(
+      (p) => fresh.contains(p.id) && p.section == PluginStoreSection.verified,
+    );
+    section = hasSections && fresh.isNotEmpty && !verifiedFresh
+        ? PluginStoreSection.independent
+        : PluginStoreSection.verified;
+    _resetFilters(PluginInstallFilter.newOnes);
+  }
 
   void _resetFilters(PluginInstallFilter install) {
     search = '';
@@ -1579,8 +1618,10 @@ class PluginsModuleController extends ChangeNotifier
   List<StorePlugin>? _newPlugins;
   Map<String, StorePlugin>? _byId;
   List<PluginStoreCategory>? _shownCategories;
+  bool? _hasSections;
 
   void _invalidateDerived() {
+    _hasSections = null;
     _selectedPlugins = null;
     _filtered = null;
     _allTags = null;
@@ -1617,31 +1658,42 @@ class PluginsModuleController extends ChangeNotifier
       .any((text) => text.contains(query));
 
   /// הרשימה המוצגת: חיפוש, קטגוריה, מותקנים, יציבות ותגית — יחד.
-  List<StorePlugin> get filtered => _filtered ??= () {
-        final query = normalizeStoreQuery(search);
-        final category =
-            categoryFilter == null ? null : categoryBySlug(categoryFilter!);
-        final members = category?.pluginIds.toSet();
-        final newIds = installFilter == PluginInstallFilter.newOnes
-            ? _newForStoreIds
-            : const <String>{};
-        return _sorted(plugins.where((plugin) {
-          if (members != null && !members.contains(plugin.id)) return false;
-          if (!_passesInstallFilter(plugin, newIds)) return false;
-          if (statusFilter == PluginStatusFilter.stable &&
-              plugin.status != 'stable') {
-            return false;
-          }
-          if (statusFilter == PluginStatusFilter.experimental &&
-              !isExperimentalPluginStatus(plugin.status)) {
-            return false;
-          }
-          if (tagFilter != null && !plugin.tags.contains(tagFilter)) {
-            return false;
-          }
-          return query.isEmpty || _matchesQuery(plugin, query);
-        }).toList(growable: false));
-      }();
+  List<StorePlugin> get filtered => _filtered ??= _filterIn(section);
+
+  /// כמה תוספים הסינון הנוכחי היה מציג בלשונית השנייה — כשבזו אין כלום.
+  int get matchesInOtherSection => !hasSections
+      ? 0
+      : _filterIn(section == PluginStoreSection.verified
+              ? PluginStoreSection.independent
+              : PluginStoreSection.verified)
+          .length;
+
+  List<StorePlugin> _filterIn(PluginStoreSection shown) {
+    final query = normalizeStoreQuery(search);
+    final category =
+        categoryFilter == null ? null : categoryBySlug(categoryFilter!);
+    final members = category?.pluginIds.toSet();
+    final newIds = installFilter == PluginInstallFilter.newOnes
+        ? _newForStoreIds
+        : const <String>{};
+    return _sorted(plugins.where((plugin) {
+      if (hasSections && plugin.section != shown) return false;
+      if (members != null && !members.contains(plugin.id)) return false;
+      if (!_passesInstallFilter(plugin, newIds)) return false;
+      if (statusFilter == PluginStatusFilter.stable &&
+          plugin.status != 'stable') {
+        return false;
+      }
+      if (statusFilter == PluginStatusFilter.experimental &&
+          !isExperimentalPluginStatus(plugin.status)) {
+        return false;
+      }
+      if (tagFilter != null && !plugin.tags.contains(tagFilter)) {
+        return false;
+      }
+      return query.isEmpty || _matchesQuery(plugin, query);
+    }).toList(growable: false));
+  }
 
   /// מיון יורד לפי תאריך; תוסף בלי תאריך (קטלוג ישן) בסוף. שוויון שומר על
   /// סדר הקטלוג — `sort` של Dart אינו יציב, ולכן האינדקס משמש שובר שוויון.
@@ -1663,10 +1715,10 @@ class PluginsModuleController extends ChangeNotifier
   Map<String, StorePlugin> get _pluginsById =>
       _byId ??= {for (final plugin in plugins.reversed) plugin.id: plugin};
 
-  /// הקטגוריות שיש בהן תוסף אחד לפחות — שבב ריק אינו מוביל לשום מקום.
+  /// הקטגוריות שיש בהן תוסף אחד לפחות בלשונית — שבב ריק אינו מוביל לשום מקום.
   List<PluginStoreCategory> get shownCategories => _shownCategories ??= [
         for (final category in categories)
-          if (pluginsIn(category).isNotEmpty) category,
+          if (pluginsIn(category).any(inActiveSection)) category,
       ];
 
   PluginStoreCategory? categoryBySlug(String slug) {
@@ -1757,7 +1809,9 @@ class PluginsModuleController extends ChangeNotifier
         for (final plugin in newPlugins) plugin.id,
       }..retainAll({for (final plugin in plugins) plugin.id});
 
-  int get newForStoreCount => _newForStoreIds.length;
+  int get newForStoreCount => plugins
+      .where((p) => inActiveSection(p) && _newForStoreIds.contains(p.id))
+      .length;
 
   /// מה שסומן "חדש" בהרצה הזו — השבב נשאר עד סוף ההרצה, גם אחרי הרישום.
   final Set<String> _newThisRun = {};

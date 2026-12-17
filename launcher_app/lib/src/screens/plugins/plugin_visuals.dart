@@ -290,11 +290,15 @@ class PluginMeta extends StatelessWidget {
     required this.controller,
     required this.plugin,
     this.isNew = false,
+    this.labelledTrust = false,
   });
 
   final PluginsModuleController controller;
   final StorePlugin plugin;
   final bool isNew;
+
+  /// בדף התוסף הנקודה באה עם ההסבר שלה; בכרטיס — בריחוף בלבד.
+  final bool labelledTrust;
 
   @override
   Widget build(BuildContext context) {
@@ -304,6 +308,8 @@ class PluginMeta extends StatelessWidget {
         controller.targetOf(plugin)?.requiresNetwork ?? plugin.requiresNetwork;
     return StoreMetaLine(
       items: [
+        if (controller.hasSections && plugin.trustMark != PluginTrustMark.none)
+          PluginTrustDot(mark: plugin.trustMark, labelled: labelledTrust),
         if (isNew) StoreMetaChip(t.newChip, tonal: true),
         if (plugin.ratingCount > 0)
           Tooltip(
@@ -333,6 +339,89 @@ class PluginMeta extends StatelessWidget {
             t.networkChip,
             icon: FluentIcons.globe_16_regular,
           ),
+      ],
+    );
+  }
+}
+
+/// הנקודה שליד התוסף: ירוקה למאומת, אדומה לתוכן תורני מבינה מלאכותית שלא
+/// אומת. [labelled] מוסיף את ההסבר כטקסט, כמו במקרא ובדף התוסף.
+class PluginTrustDot extends StatelessWidget {
+  const PluginTrustDot({super.key, required this.mark, this.labelled = false});
+
+  final PluginTrustMark mark;
+  final bool labelled;
+
+  static String? labelOf(PluginsStrings t, PluginTrustMark mark) =>
+      switch (mark) {
+        PluginTrustMark.verified => t.trustVerifiedLabel,
+        PluginTrustMark.aiTorahContent => t.trustAiTorahLabel,
+        PluginTrustMark.none => null,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final label = labelOf(context.strings.plugins, mark);
+    if (label == null) return const SizedBox.shrink();
+    final palette = AppPalette.of(context);
+    final dot = Container(
+      width: 10,
+      height: 10,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: mark == PluginTrustMark.verified
+            ? palette.trustVerified
+            : palette.trustAiTorah,
+      ),
+    );
+    return Semantics(
+      label: label,
+      excludeSemantics: true,
+      child: labelled
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                dot,
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    style: AppTextStyles.small.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : Tooltip(
+              message: label,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 7),
+                child: dot,
+              ),
+            ),
+    );
+  }
+}
+
+/// מקרא הנקודות, רק לסוגים שמופיעים ברשימה — כמו באתר.
+class PluginTrustLegend extends StatelessWidget {
+  const PluginTrustLegend({super.key, required this.plugins});
+
+  final List<StorePlugin> plugins;
+
+  @override
+  Widget build(BuildContext context) {
+    final marks = {for (final plugin in plugins) plugin.trustMark};
+    return Wrap(
+      spacing: 16,
+      runSpacing: 4,
+      children: [
+        for (final mark in const [
+          PluginTrustMark.verified,
+          PluginTrustMark.aiTorahContent,
+        ])
+          if (marks.contains(mark)) PluginTrustDot(mark: mark, labelled: true),
       ],
     );
   }

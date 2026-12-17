@@ -1822,6 +1822,14 @@ is deliberately unused. Otzaria always gets a copy in the handoff folder
 `deliver` returns, and a sync could replace or prune that file by then. The folder
 is under the long TEMP path, since the results file is matched by exact path.
 
+**A plugin archive's `.otztrust` sidecar travels with it everywhere.** An
+offline Otzaria learns which plugins are verified only from the site's signed
+`trustToken`, written as `<archive>.otztrust` by `syncTrustSidecars` (also on a
+token-only change), kept by `pruneUnusedFiles`, and copied by
+`deliverablePath`, `saveCopy` and `StoreAppExporter`. A trust change alone is
+an online update (`PluginOnlinePeek.trustChanged`), or the drive never gets it.
+No boolean `isVerified` in the catalog (old site) = no tabs and no dots.
+
 **Install completion comes from Otzaria's result file when it writes one, else
 from polling.** With `pluginInstallResults >= 1` in
 `otzaria_capabilities.json`, `plugin_install_results.jsonl` is matched by the

@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
 
 import '../services/plugin_compatibility.dart';
+import '../services/plugin_trust_sidecar.dart';
 import '../services/plugin_version_compare.dart';
 import 'plugin_install_status.dart';
 import 'plugin_version_entry.dart';
@@ -133,6 +134,10 @@ class StorePlugin extends Equatable {
     this.fileUpdatedAt = '',
     this.filteredOut = false,
     this.hasService = false,
+    this.isVerified = false,
+    this.aiTorahContent = false,
+    this.trustMarksKnown = false,
+    this.trustToken,
   });
 
   /// מזהה מסד-הנתונים של האתר. **אינו** המזהה שאוצריא משתמשת בו לתיקיית
@@ -225,6 +230,19 @@ class StorePlugin extends Equatable {
 
   /// התוסף תלוי בתוכנה חיצונית שרצה ברקע ("דורש שירות חיצוני" באתר).
   final bool hasService;
+
+  /// צוות אוצריא בדק ואישר את התוסף. נקבע באתר בלבד, לעולם לא מהמניפסט.
+  final bool isVerified;
+
+  /// המפתח הצהיר שהתוכן התורני נכתב בעזרת בינה מלאכותית.
+  final bool aiTorahContent;
+
+  /// האתר שלח `isVerified` בוליאני. `false` = אתר או קטלוג ישן, ואז אין
+  /// לשוניות ואין סימונים.
+  final bool trustMarksKnown;
+
+  /// האסימון החתום של האתר, שנכתב ל-`<archive>.otztrust` ליד כל ארכיון.
+  final String? trustToken;
   // Unlike manifestId, this comes only from the website, never from an archive.
   final String? pluginUid;
 
@@ -370,8 +388,58 @@ class StorePlugin extends Equatable {
       fileUpdatedAt: fileUpdatedAt,
       filteredOut: filteredOut ?? this.filteredOut,
       hasService: hasService,
+      isVerified: isVerified,
+      aiTorahContent: aiTorahContent,
+      trustMarksKnown: trustMarksKnown,
+      trustToken: trustToken,
     );
   }
+
+  /// אותה רשומה עם סימוני האמון של [source]. הם שייכים לתוסף ולא לבילד,
+  /// ולכן נלקחים מהאתר גם כשסנכרון חלקי שומר את הרשומה הקודמת.
+  StorePlugin withTrustFrom(StorePlugin source) => StorePlugin(
+        id: id,
+        name: name,
+        shortDescription: shortDescription,
+        description: description,
+        version: version,
+        status: status,
+        author: author,
+        updatedAt: updatedAt,
+        originalDate: originalDate,
+        compatibleWith: compatibleWith,
+        maxAppVersion: maxAppVersion,
+        requiresNetwork: requiresNetwork,
+        tags: tags,
+        homepage: homepage,
+        downloadCount: downloadCount,
+        supportsDirectInstall: supportsDirectInstall,
+        isFeatured: isFeatured,
+        remoteDownloadUrl: remoteDownloadUrl,
+        remoteImageUrl: remoteImageUrl,
+        remoteScreenshotUrls: remoteScreenshotUrls,
+        mediaVersion: mediaVersion,
+        screenshotsMediaVersion: screenshotsMediaVersion,
+        imagePath: imagePath,
+        screenshotPaths: screenshotPaths,
+        categorySlugs: categorySlugs,
+        localFiles: localFiles,
+        manifestId: manifestId,
+        pluginUid: pluginUid,
+        versions: versions,
+        ratingAvg: ratingAvg,
+        ratingCount: ratingCount,
+        ratingVerifiedCount: ratingVerifiedCount,
+        ratingBreakdown: ratingBreakdown,
+        publishedAt: publishedAt,
+        fileUpdatedAt: fileUpdatedAt,
+        filteredOut: filteredOut,
+        hasService: hasService,
+        isVerified: source.isVerified,
+        aiTorahContent: source.aiTorahContent,
+        trustMarksKnown: source.trustMarksKnown,
+        trustToken: source.trustToken,
+      );
 
   static final RegExp _safeId = RegExp(r'^[A-Za-z0-9._-]{1,64}$');
 
@@ -419,6 +487,10 @@ class StorePlugin extends Equatable {
       manifestId: _nonEmpty(json['pluginUid']),
       pluginUid: _nonEmpty(json['pluginUid']),
       hasService: json['hasService'] == true,
+      isVerified: json['isVerified'] == true,
+      aiTorahContent: json['aiTorahContent'] == true,
+      trustMarksKnown: json['isVerified'] is bool,
+      trustToken: PluginTrustSidecar.normalize(json['trustToken']),
       // כמו שהאתר שלח, בלי להפוך למוחלט: הן נשמרות כדי להשוות מול התשובה
       // הבאה, וההורדה עצמה כבר יודעת להשלים כתובת יחסית.
       remoteImageUrl: _string(json['image']),
@@ -472,6 +544,11 @@ class StorePlugin extends Equatable {
         if (pluginUid != null) 'pluginUid': pluginUid,
         if (filteredOut) 'filteredOut': true,
         if (hasService) 'hasService': true,
+        if (trustMarksKnown) ...{
+          'isVerified': isVerified,
+          'aiTorahContent': aiTorahContent,
+        },
+        if (trustToken != null) 'trustToken': trustToken,
       };
 
   /// קורא רשומה מהקטלוג השמור. שדה חסר או פגום נופל לברירת המחדל שלו,
@@ -520,6 +597,10 @@ class StorePlugin extends Equatable {
       pluginUid: _nonEmpty(json['pluginUid']),
       filteredOut: json['filteredOut'] == true,
       hasService: json['hasService'] == true,
+      isVerified: json['isVerified'] == true,
+      aiTorahContent: json['aiTorahContent'] == true,
+      trustMarksKnown: json['isVerified'] is bool,
+      trustToken: PluginTrustSidecar.normalize(json['trustToken']),
     );
   }
 
@@ -633,5 +714,9 @@ class StorePlugin extends Equatable {
         versions,
         filteredOut,
         hasService,
+        isVerified,
+        aiTorahContent,
+        trustMarksKnown,
+        trustToken,
       ];
 }

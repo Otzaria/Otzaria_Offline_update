@@ -51,6 +51,7 @@ StorePlugin _plugin({
   String? imagePath,
   List<String> screenshots = const [],
   Map<String, PluginLocalFile> localFiles = const {},
+  String? trustToken,
 }) =>
     StorePlugin(
       id: id,
@@ -74,6 +75,9 @@ StorePlugin _plugin({
       imagePath: imagePath,
       screenshotPaths: screenshots,
       localFiles: localFiles,
+      isVerified: trustToken != null,
+      trustMarksKnown: true,
+      trustToken: trustToken,
     );
 
 void main() {
@@ -83,6 +87,52 @@ void main() {
   tearDown(() => deleteTempDir(temp));
 
   group('StoreAppExporter', () {
+    test('קובץ .otztrust עובר עם הארכיון, וקובץ ישן ביעד נמחק', () async {
+      const token = 'eyJ2IjoxfQ.c2ln';
+      final (:store, :appMirror) = _mirrors(temp);
+      await _seedApp(appMirror);
+      PluginLocalFile build(String id) => PluginLocalFile(
+            relativePath: 'files/$id/plugin-1.0.0.otzplugin',
+            fileName: 'plugin.otzplugin',
+            ext: '.otzplugin',
+            size: 3,
+          );
+      for (final id in ['abc', 'def']) {
+        Directory(store.pluginDir(id)).createSync(recursive: true);
+        File(p.join(store.pluginDir(id), 'plugin-1.0.0.otzplugin'))
+            .writeAsStringSync('zip');
+      }
+      await store.save(PluginCatalog(plugins: [
+        _plugin(
+          id: 'abc',
+          name: 'מאומת',
+          localFiles: {'1.0.0': build('abc')},
+          trustToken: token,
+        ),
+        _plugin(id: 'def', name: 'עצמאי', localFiles: {'1.0.0': build('def')}),
+      ]));
+      final dest = p.join(temp.path, 'dest');
+      final stale = File(p.join(
+          dest, 'Data', 'plugins', 'def', 'plugin-1.0.0.otzplugin.otztrust'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(token);
+
+      await StoreAppExporter(store: store, appMirror: appMirror).exportTo(dest);
+
+      expect(
+        File(p.join(dest, 'Data', 'plugins', 'abc',
+                'plugin-1.0.0.otzplugin.otztrust'))
+            .readAsStringSync(),
+        token,
+      );
+      expect(stale.existsSync(), isFalse);
+      final exported = PluginCatalog.fromJson(jsonDecode(
+              File(p.join(dest, 'Data', 'catalog.json')).readAsStringSync())
+          as Map<String, dynamic>);
+      expect(exported.plugins.first.trustToken, token);
+      expect(exported.plugins.first.isVerified, isTrue);
+    });
+
     test('כותב Data\\ שהחנות יודעת לקרוא — בלי התחילית files/', () async {
       final (:store, :appMirror) = _mirrors(temp);
       await _seedApp(appMirror);

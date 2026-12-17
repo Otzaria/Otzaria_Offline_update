@@ -10,6 +10,7 @@ import '../models/plugin_catalog.dart';
 import '../models/store_plugin.dart';
 import 'plugin_mirror_store.dart';
 import 'plugin_store_client.dart';
+import 'plugin_trust_sidecar.dart';
 import 'store_app_mirror.dart';
 
 /// שלב בדיווח ההתקדמות של הייצוא.
@@ -226,6 +227,10 @@ class StoreAppExporter {
         }
         files++;
         bytes += moved.size;
+        await _syncTrustSidecar(
+          PluginMirrorStore.resolveAgainst(pluginsDir, moved.relativePath),
+          plugin.trustToken,
+        );
         localFiles[entry.key] = PluginLocalFile(
           relativePath: moved.relativePath,
           fileName: entry.value.fileName,
@@ -322,6 +327,15 @@ class StoreAppExporter {
     throw PluginStoreException(
       AppL10n.strings.pluginsDomain.exportAppVanished(appPath),
     );
+  }
+
+  /// כשל כאן אינו מפיל ייצוא: בלי האסימון התוסף רק ייראה לא מאומת.
+  static Future<void> _syncTrustSidecar(String archive, String? token) async {
+    try {
+      await PluginTrustSidecar.sync(archive, token);
+    } on FileSystemException {
+      return;
+    }
   }
 
   /// מעתיק נכס בודד מהמראה אל `Data\plugins\`, ומחזיר את הנתיב שיירשם
