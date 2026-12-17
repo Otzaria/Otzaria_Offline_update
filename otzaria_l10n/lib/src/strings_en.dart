@@ -2543,16 +2543,16 @@ class _Plugins extends PluginsStrings {
   @override
   String get networkChip => 'Needs internet';
   @override
-  String get sectionVerifiedTitle => 'Otzaria extensions';
+  String get sectionVerifiedTitle => 'Plugins';
   @override
   String get sectionVerifiedSubtitle =>
       'Plugins the Otzaria team has checked and approved.';
   @override
-  String get sectionIndependentTitle => 'Independent plugins';
+  String get sectionIndependentTitle => 'Extensions';
   @override
   String get independentPluginsNotice =>
-      'These plugins are not part of Otzaria: independent developers made '
-      'them and are responsible for them. Installing many plugins can make '
+      'These extensions are not part of Otzaria: independent developers made '
+      'them and are responsible for them. Installing many extensions can make '
       'Otzaria harder to use — install only what you need.';
   @override
   String get trustVerifiedLabel => 'Verified and approved by Otzaria';

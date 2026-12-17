@@ -2436,16 +2436,16 @@ class _Plugins extends PluginsStrings {
   @override
   String get networkChip => 'דורש אינטרנט';
   @override
-  String get sectionVerifiedTitle => 'הרחבות לאוצריא';
+  String get sectionVerifiedTitle => 'תוספים';
   @override
   String get sectionVerifiedSubtitle => 'תוספים שצוות אוצריא בדק ואישר.';
   @override
-  String get sectionIndependentTitle => 'תוספים עצמאיים';
+  String get sectionIndependentTitle => 'הרחבות';
   // נוסח קבוע שהוחלט בפורום, זהה באתר ובאוצריא — גם בפנייה ברבים.
   @override
   String get independentPluginsNotice =>
-      'תוספים אלה אינם חלק מאוצריא: הם פותחו בידי מפתחים עצמאיים, והאחריות '
-      'עליהם מוטלת על מפתחיהם. התקנת תוספים רבים עלולה לפגוע בנוחות השימוש — '
+      'הרחבות אלה אינן חלק מאוצריא: הן פותחו בידי מפתחים עצמאיים, והאחריות '
+      'עליהן מוטלת על מפתחיהן. התקנת הרחבות רבות עלולה לפגוע בנוחות השימוש — '
       'התקינו רק את מה שאתם צריכים.';
   @override
   String get trustVerifiedLabel => 'אומת ואושר על ידי אוצריא';

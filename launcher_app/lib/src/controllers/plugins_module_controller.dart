@@ -269,7 +269,7 @@ class PluginsModuleController extends ChangeNotifier
   PluginInstallFilter installFilter = PluginInstallFilter.all;
   PluginSortMode sortMode = PluginSortMode.recommended;
 
-  /// הלשונית הפתוחה. נפתחת על "הרחבות לאוצריא", כפי שהוחלט בפורום.
+  /// הלשונית הפתוחה. נפתחת על "תוספים", כפי שהוחלט בפורום.
   PluginStoreSection section = PluginStoreSection.verified;
 
   /// הקטלוג נושא את סימוני האמון של האתר. בלעדיהם (אתר ישן) אין לשוניות.

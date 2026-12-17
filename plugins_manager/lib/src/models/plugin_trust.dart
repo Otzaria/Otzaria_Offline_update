@@ -18,6 +18,6 @@ extension PluginTrust on StorePlugin {
 }
 
 /// אתר ישן אינו שולח `isVerified` כלל, ואז אין לשוניות ואין סימונים —
-/// אחרת כל החנות הייתה נופלת ל"תוספים עצמאיים".
+/// אחרת כל החנות הייתה נופלת ל"הרחבות".
 bool hasTrustMarks(Iterable<StorePlugin> plugins) =>
     plugins.any((plugin) => plugin.trustMarksKnown);

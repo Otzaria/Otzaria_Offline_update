@@ -596,7 +596,7 @@ class _PluginsScreenState extends State<PluginsScreen> {
     return [StoreBody.block(banner, bottom: 2)];
   }
 
-  /// "הרחבות לאוצריא" ו"תוספים עצמאיים", עם ההודעה הקבועה בלשונית העצמאיים.
+  /// "תוספים" ו"הרחבות", עם ההודעה הקבועה בלשונית ההרחבות.
   Widget _sections(BuildContext context) {
     final t = context.strings.plugins;
     final independent = _c.section == PluginStoreSection.independent;
