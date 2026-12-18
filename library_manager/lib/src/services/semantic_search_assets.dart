@@ -27,6 +27,14 @@ part 'semantic_search_assets_model.dart';
 part 'semantic_search_assets_release.dart';
 part 'semantic_search_assets_native_engine.dart';
 
+/// The vectors base the drive holds: its release and its manifest asset.
+typedef SemanticMirrorBase = ({
+  String releaseTag,
+  String libraryTag,
+  String vectorsFolder,
+  SemanticAsset manifest,
+});
+
 class SemanticSearchAssets {
   SemanticSearchAssets({
     http.Client? httpClient,
@@ -1057,6 +1065,19 @@ class SemanticSearchAssets {
       base: base,
       identityDigest: digest,
       vectorsFolder: vectorsFolder,
+    );
+  }
+
+  /// The vectors base the drive holds, for the mirror API index; `null` when
+  /// there is none or `semantic.json` cannot be read.
+  Future<SemanticMirrorBase?> mirroredBase(String mirrorDir) async {
+    final meta = (await _readDrive(mirrorDir)).meta;
+    if (meta == null) return null;
+    return (
+      releaseTag: meta.releaseTag,
+      libraryTag: meta.libraryTag,
+      vectorsFolder: meta.vectorsFolder,
+      manifest: meta.base,
     );
   }
 

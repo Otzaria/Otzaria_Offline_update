@@ -470,7 +470,7 @@ otzaria://library/reindex
 תיאור סטטי בצורת GitHub API, שאוצריא קוראת דרך
 `otzaria://library/update-from-mirror` ומעדכנת ממנו את הספרייה בקוד העדכון
 הרגיל שלה. הוא נגזר תמיד מהקבצים שבכונן ואינו מקור אמת: `library/releases.json`,
-`companions/companions.json` והערות `library/changes/`.
+`companions/companions.json`, `semantic/semantic.json` והערות `library/changes/`.
 
 - **מה נכנס:** נכס שקובצו בכונן בגודל שנרשם. מניפסט JSON שגודלו לא נרשם (0,
   כפי שהמייצא שומר מניפסטים) נכנס בגודלו בכונן, אם הוא קטן (עד 1MiB) ותקין.
@@ -485,7 +485,7 @@ otzaria://library/reindex
 - **טריות:** `LibraryManager` מוחק את האינדקס לפני כל ייצוא (המייצא משנה נכסים
   לפני `releases.json`); הכותב מוחק אותו ראשון, כותב אותו אחרון, ומוחק בכל
   כשל. תחת `source.libraryReleases` נרשמים גודל ו-sha256 של
-  `library/releases.json` (וכך גם `companionsManifest` ו-`changesNotes`), ו-`MirrorApiIndexWriter.isCurrent` משווה אליהם —
+  `library/releases.json` (וכך גם `companionsManifest`, `semanticManifest` ו-`changesNotes`), ו-`MirrorApiIndexWriter.isCurrent` משווה אליהם —
   הצד שמעביר את העדכון לאוצריא חייב לקרוא לו לפני כן.
 - **נלווים:** לכל אחד מארבעת המאגרים שאוצריא קוראת (`Otzaria/otzaria-library`
   — תלמוד, `Otzaria/otzar-HB_catalog` — קטלוג, `Otzaria/SeforimMagicIndexer` —
@@ -498,12 +498,21 @@ otzaria://library/reindex
   מילון `lexical.db` (גם אם המקור `lexical-v2.db`; אוצריא מתקינה אותו בשם
   `lexical.db` ממילא), ביוגרפיות `biographies-app.json.gz`. קובץ שחסר או קטוע לא
   נכנס. `releases/tags/<tag>` עונה רק על התג שבכונן (404 לאחרים).
+- **חיפוש חכם:** ה-base ש-`semantic/semantic.json` מתאר הוא release
+  `<תחילית הקטלוג><תג הספרייה>` (למשל `vectors-qa491-windows-v40-…`) **בתוך**
+  רשימת `Otzaria/SeforimLibrary`, אחרי release הספרייה שלו ובאותו prerelease;
+  בלי release הספרייה בכונן הוא נשמט, כי אוצריא מוצאת אותו דרך תג הספרייה.
+  `latest` נשאר של הספרייה, וגילוי העדכונים מתעלם ממנו (אין בו מניפסט patch או
+  DB מלא). הנכסים: המניפסט (נבדק מול ה-sha256 שב-`semantic.json`) וכל קובץ שהוא
+  מונה, כל אחד עם `digest`; שם שאינו שם קובץ פשוט, קובץ חסר או קטוע משמיטים את
+  ה-release כולו. קובצי המודל אינם נכנסים: אוצריא מעדכנת רק התקנה קיימת.
+  סגמנט יחיד אוצריא קוראת ישירות מהכונן; מפוצל (`.part-NNN`) יורד דרך לקוח המראה.
 - **קבצים ללא release:** קובץ קישורי המחברים (`author-biographies-<blob>.json`
   בכונן) נענה בכתובת `raw.githubusercontent.com/.../main/author_biographies.json`,
   שאוצריא קוראת; וכל הערת `library/changes/<tag>.md` נענית בכתובת ההורדה
   `releases/download/<tag>/library-changes.md` של `Otzaria/SeforimLibrary`, כמפתחות
   `files` בלבד, כך שהמייצא (שמוחק נכסים לפי `releases.json`) אינו נוגע בהן.
-- **מתי:** `LibraryManager.writeMirrorApiIndex` רץ אחרי הייצוא, אחרי הנלווים וההערות, אחרי ביטול
+- **מתי:** `LibraryManager.writeMirrorApiIndex` רץ אחרי הייצוא, הנלווים, ההערות והחיפוש החכם (גם כשבוטל), אחרי ביטול
   שהחזיר את המראה (`CancelledDownloadRollback`) ובסוף הורדה שלא הריצה את
   הספרייה. לא בכונן לקריאה בלבד; כשל נרשם ביומן ואינו מכשיל את ההורדה.
 - המטאטא ושורשי הביטול אינם נוגעים בקבצים האלה. מאגר נוסף הוא איבר נוסף ברשימה
