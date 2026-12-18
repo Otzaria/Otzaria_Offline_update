@@ -1,0 +1,32 @@
+{
+  "generation": "catalog",
+  "family": "windows",
+  "kind": "base",
+  "releasePrefix": "vectors-qa491-",
+  "libraryTag": "v40-20261201064231",
+  "libraryVersion": 40,
+  "identityDigest": "0e87cbd9570c35cdf4c9163310b08cd1508bc22dbd8f7baf8cb9aff2920043f3",
+  "vectorsFolder": "vectors",
+  "base": {
+    "name": "otzaria-vectors-0e87cbd9-v40-base.manifest.json",
+    "size": 3017,
+    "sha256": "b83dbd47d0b21b8ca4caa98f727acadba76227f6c251fe4248639a732fb66b00"
+  },
+  "plans": [
+    {
+      "generation": "catalog",
+      "family": "windows",
+      "kind": "base",
+      "releasePrefix": "vectors-qa491-",
+      "libraryTag": "v40-20261201064231",
+      "libraryVersion": 40,
+      "identityDigest": "0e87cbd9570c35cdf4c9163310b08cd1508bc22dbd8f7baf8cb9aff2920043f3",
+      "vectorsFolder": "vectors",
+      "base": {
+        "name": "otzaria-vectors-0e87cbd9-v40-base.manifest.json",
+        "size": 3017,
+        "sha256": "b83dbd47d0b21b8ca4caa98f727acadba76227f6c251fe4248639a732fb66b00"
+      }
+    }
+  ]
+}

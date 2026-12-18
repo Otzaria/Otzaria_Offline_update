@@ -1,0 +1,26 @@
+[
+  {
+    "tag_name": "v55",
+    "name": "v55",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "otzar-HB_catalog.db.zst",
+        "state": "uploaded",
+        "content_type": "application/zstd",
+        "size": 3,
+        "digest": "sha256:15b89a569474240a616f9a94dd045b2711d445dde955b62bf4b8f2a2afaf0f6b",
+        "browser_download_url": "https://github.com/Otzaria/otzar-HB_catalog/releases/download/v55/otzar-HB_catalog.db.zst"
+      },
+      {
+        "name": "version.txt",
+        "state": "uploaded",
+        "content_type": "application/octet-stream",
+        "size": 3,
+        "digest": "sha256:4c82a221b575ce7fe118b2e8cdf0764bf4ef570a3017e80b6d3438af9095f376",
+        "browser_download_url": "https://github.com/Otzaria/otzar-HB_catalog/releases/download/v55/version.txt"
+      }
+    ]
+  }
+]
