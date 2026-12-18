@@ -11,7 +11,8 @@ import 'companion_assets_mirror.dart';
 import 'library_changes_notes.dart';
 import 'semantic_search_assets.dart';
 
-/// נכס שהכונן באמת מחזיק. [path] יחסי לשורש המראה (`mirror/`), עם `/`.
+/// נכס של release. [path] יחסי לשורש המראה (`mirror/`), עם `/`; `null` בנכס
+/// היסטורי — מטא-נתונים בלבד, שהכונן אינו מחזיק ואינו עונה עליו.
 class MirrorApiAsset {
   const MirrorApiAsset({
     required this.name,
@@ -24,7 +25,7 @@ class MirrorApiAsset {
 
   final String name;
   final int size;
-  final String path;
+  final String? path;
   final String? sha256;
   final int? id;
   final String? updatedAt;
@@ -322,12 +323,17 @@ class MirrorApiIndexWriter {
           'https://github.com/$slug/releases/download/'
           '${Uri.encodeComponent(release.tag)}/'
           '${Uri.encodeComponent(asset.name)}';
-      if (files.containsKey(url)) continue;
-      files[url] = {
-        'path': asset.path,
-        'size': asset.size,
-        if (asset.sha256 != null) 'sha256': asset.sha256,
-      };
+      // Otzaria finds an asset by this URL, so a history-only one keeps it;
+      // not being in `files` is what makes the drive answer 404 for it.
+      final path = asset.path;
+      if (path != null) {
+        if (files.containsKey(url)) continue;
+        files[url] = {
+          'path': path,
+          'size': asset.size,
+          if (asset.sha256 != null) 'sha256': asset.sha256,
+        };
+      }
       assets.add({
         if (asset.id != null) 'id': asset.id,
         'name': asset.name,
@@ -444,17 +450,21 @@ class MirrorApiIndexWriter {
     MirrorApiRepository repository(
       String slug,
       String? tag,
-      List<MirrorApiAsset> assets,
-    ) => MirrorApiRepository(
+      List<MirrorApiAsset> assets, {
+      CompanionMirrorEntry? entry,
+    }) => MirrorApiRepository(
       slug: slug,
       latest: tag,
       releases: [
         if (tag != null && tag.isNotEmpty && assets.isNotEmpty)
-          MirrorApiRelease(
-            tag: tag,
-            prerelease: false,
-            publishedAt: null,
-            assets: assets,
+          ..._withHistory(
+            MirrorApiRelease(
+              tag: tag,
+              prerelease: false,
+              publishedAt: _publishedAt(entry),
+              assets: assets,
+            ),
+            entry?.history ?? const [],
           ),
       ],
     );
@@ -493,21 +503,28 @@ class MirrorApiIndexWriter {
         repository(dictionaryRepositorySlug, dictionary?.tag, [
           ?await _companionAsset(
             dictionary,
-            name: CompanionAssetsMirror.dictionaryFileName,
+            name: switch (dictionary?.assetName) {
+              final String name
+                  when CompanionAssetsMirror.dictionaryAssetNames.contains(
+                    name,
+                  ) =>
+                name,
+              _ => CompanionAssetsMirror.dictionaryFileName,
+            },
           ),
-        ]),
+        ], entry: dictionary),
         repository(biographiesRepositorySlug, biographies?.tag, [
           ?await _companionAsset(
             biographies,
             name: CompanionAssetsMirror.biographiesFileName,
           ),
-        ]),
+        ], entry: biographies),
       ],
       files: [
         if (authorLinks != null)
           MirrorApiFile(
             url: authorLinksUrl,
-            path: authorLinks.path,
+            path: authorLinks.path!,
             size: authorLinks.size,
             sha256: authorLinks.sha256,
           ),
@@ -515,6 +532,76 @@ class MirrorApiIndexWriter {
       sources: [_fingerprint(companionsSourceKey, bytes)],
     );
   }
+
+  /// [current] ואחריו ההיסטוריה, מהחדש לישן לפי תאריך; נכס שאינו בכונן הוא
+  /// מטא-נתונים בלבד, וכך גם ב-release של [current].
+  static List<MirrorApiRelease> _withHistory(
+    MirrorApiRelease current,
+    List<CompanionReleaseRecord> history,
+  ) {
+    List<MirrorApiAsset> listed(
+      CompanionReleaseRecord record, {
+      Set<String> except = const {},
+    }) => [
+      for (final a in record.assets)
+        if (_isSafeSegment(a.name) && !except.contains(a.name))
+          MirrorApiAsset(
+            name: a.name,
+            size: a.size,
+            path: null,
+            sha256: a.sha256 != null && _sha256.hasMatch(a.sha256!)
+                ? a.sha256
+                : null,
+          ),
+    ];
+
+    final seen = <String>{};
+    final releases = <MirrorApiRelease>[];
+    for (final record in history) {
+      if (!seen.add(record.tag)) continue;
+      if (record.tag == current.tag) {
+        releases.add(
+          MirrorApiRelease(
+            tag: current.tag,
+            prerelease: current.prerelease,
+            publishedAt: current.publishedAt ?? record.publishedAt,
+            assets: [
+              ...current.assets,
+              ...listed(
+                record,
+                except: {for (final a in current.assets) a.name},
+              ),
+            ],
+          ),
+        );
+      } else {
+        releases.add(
+          MirrorApiRelease(
+            tag: record.tag,
+            prerelease: record.prerelease,
+            publishedAt: DateTime.tryParse(
+              record.publishedAt ?? '',
+            )?.toUtc().toIso8601String(),
+            assets: listed(record),
+          ),
+        );
+      }
+    }
+    if (seen.add(current.tag)) releases.insert(0, current);
+    final dates = [
+      for (final r in releases) DateTime.tryParse(r.publishedAt ?? ''),
+    ];
+    if (dates.contains(null)) return releases;
+    final order = [for (final i in List.generate(releases.length, (i) => i)) i]
+      ..sort((a, b) {
+        final byDate = dates[b]!.compareTo(dates[a]!);
+        return byDate != 0 ? byDate : a - b;
+      });
+    return [for (final i in order) releases[i]];
+  }
+
+  static String? _publishedAt(CompanionMirrorEntry? entry) =>
+      DateTime.tryParse(entry?.publishedAt ?? '')?.toUtc().toIso8601String();
 
   Future<MirrorApiDerived> _noCompanions(List<String> slugs) async {
     await _deleteQuietly(_catalogVersionFile);
@@ -857,7 +944,7 @@ class MirrorApiIndexWriter {
     try {
       final decoded = jsonDecode(
         await File(
-          p.joinAll([mirrorRoot, ...manifest.path.split('/')]),
+          p.joinAll([mirrorRoot, ...manifest.path!.split('/')]),
         ).readAsString(),
       );
       final files = decoded is Map ? decoded['patchFiles'] : null;
