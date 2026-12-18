@@ -28,6 +28,7 @@ import 'services/plugin_service_detector.dart';
 import 'services/plugin_service_installer.dart';
 import 'services/plugin_service_mirror.dart';
 import 'services/plugin_store_client.dart';
+import 'services/plugin_trust_sidecar.dart';
 import 'services/store_app_exporter.dart';
 import 'services/store_app_mirror.dart';
 import 'services/store_app_release_client.dart';
@@ -548,6 +549,15 @@ class PluginsManager {
 
     try {
       await File(store.absolutePath(local.relativePath)).copy(destPath);
+      try {
+        await PluginTrustSidecar.sync(
+          destPath,
+          plugin.trustToken,
+          version: version!,
+        );
+      } on FileSystemException {
+        // בלי האסימון התוסף רק ייראה לא מאומת במחשב היעד.
+      }
       return const PluginInstallResult.ok();
     } catch (e) {
       return PluginInstallResult.failure(strings.saveFailed('$e'));
@@ -600,6 +610,9 @@ class PluginsManager {
     return PluginDirectInstaller.install(
       path,
       otzariaLaunchPath: await otzariaLaunchPath?.call(),
+      trustToken: plugin.trustToken,
+      trustVersion: target.version,
+      trustFromCatalog: true,
     );
   }
 
@@ -678,6 +691,7 @@ class PluginsManager {
             home: catalog.home,
           ),
         );
+        await store.syncTrustSidecars(next);
         return next;
       });
       if (updated != null) onPluginUpdated?.call(updated);

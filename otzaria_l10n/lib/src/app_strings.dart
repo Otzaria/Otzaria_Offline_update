@@ -1330,6 +1330,15 @@ abstract class PluginsStrings {
   String installSentSnack(String pluginName);
   String get newChip;
   String get networkChip;
+  String get sectionVerifiedTitle;
+  String get sectionVerifiedSubtitle;
+  String get sectionIndependentTitle;
+  String get independentPluginsNotice;
+  String get trustVerifiedLabel;
+  String get trustAiTorahLabel;
+  String get sectionEmptyTitle;
+  String get showInOtherSectionButton;
+  String otherSectionUpdates(int count);
   String get serviceChip;
   String get serviceSectionTitle;
   String get serviceWarning;

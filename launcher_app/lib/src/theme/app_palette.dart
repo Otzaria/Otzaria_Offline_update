@@ -24,6 +24,8 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.ornament,
     required this.glow,
     required this.rating,
+    required this.trustVerified,
+    required this.trustAiTorah,
   });
 
   static const AppPalette light = AppPalette(
@@ -44,6 +46,8 @@ class AppPalette extends ThemeExtension<AppPalette> {
     ornament: Color(0xFFB2883E),
     glow: Color(0xFFE9B96A),
     rating: AppColors.ratingStar,
+    trustVerified: Color(0xFF2E7D32),
+    trustAiTorah: Color(0xFFC62828),
   );
 
   /// רקע החלון והעמוד (`panelBackground`).
@@ -70,6 +74,11 @@ class AppPalette extends ThemeExtension<AppPalette> {
 
   /// כוכבי הדירוג בחנות.
   final Color rating;
+
+  /// הנקודה הירוקה של תוסף שאוצריא אימתה, והאדומה של תוכן תורני מבינה
+  /// מלאכותית שלא אומת.
+  final Color trustVerified;
+  final Color trustAiTorah;
 
   /// בלי ערכת נושא (בדיקה שבונה `MaterialApp` משלה) — אותם ערכים.
   static AppPalette of(BuildContext context) =>

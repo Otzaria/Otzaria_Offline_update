@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/plugin_catalog.dart';
 import '../models/store_plugin.dart';
+import 'plugin_trust_sidecar.dart';
 
 /// שכבת האחסון של החנות בתוך המראה האופליינית.
 ///
@@ -147,8 +148,13 @@ class PluginMirrorStore {
       for (final path in await pendingFilesFor(plugin))
         p.normalize(path).toLowerCase(),
       for (final file in plugin.localFiles.values)
-        if (isSafeRelative(file.relativePath))
+        if (isSafeRelative(file.relativePath)) ...[
           p.normalize(absolutePath(file.relativePath)).toLowerCase(),
+          p
+              .normalize(
+                  PluginTrustSidecar.pathFor(absolutePath(file.relativePath)))
+              .toLowerCase(),
+        ],
       for (final media in [plugin.imagePath, ...plugin.screenshotPaths])
         if (media != null && isSafeRelative(media))
           p.normalize(absolutePath(media)).toLowerCase(),
@@ -171,6 +177,24 @@ class PluginMirrorStore {
       }
     }
     return removed;
+  }
+
+  /// מיישר את ה-`.otztrust` שליד כל ארכיון לאסימון שבקטלוג: כותב, מעדכן או
+  /// מוחק. קובץ נעול מדולג ומתיישר בסנכרון הבא.
+  Future<void> syncTrustSidecars(StorePlugin plugin) async {
+    if (plugin.trustToken == null && !plugin.trustMarksKnown) return;
+    for (final entry in plugin.localFiles.entries) {
+      if (!await hasInstallableBuild(entry.value)) continue;
+      try {
+        await PluginTrustSidecar.sync(
+          absolutePath(entry.value.relativePath),
+          plugin.trustToken,
+          version: entry.key,
+        );
+      } on FileSystemException {
+        continue;
+      }
+    }
   }
 
   /// החלקיים אינם קובצי התקנה, אבל סנכרון שנכשל צריך לשמור אותם להמשך.

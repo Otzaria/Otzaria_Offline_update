@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:plugins_manager/plugins_manager.dart';
@@ -52,4 +53,21 @@ void deleteTempDir(Directory dir) {
   try {
     if (dir.existsSync()) dir.deleteSync(recursive: true);
   } catch (_) {}
+}
+
+String sha256Hex(List<int> bytes) => sha256.convert(bytes).toString();
+
+/// אסימון אמון בצורת v2 (בלי חתימה אמיתית — הכלי לא בודק חתימה).
+String fakeTrustToken({
+  required String version,
+  required String sha256,
+  int v = 2,
+  bool isVerified = true,
+}) {
+  String b64(String text) =>
+      base64Url.encode(utf8.encode(text)).replaceAll('=', '');
+  final payload = '{"v":$v,"uid":"com.example.fake","version":"$version",'
+      '"sha256":"$sha256","isVerified":$isVerified,"aiTorahContent":false,'
+      '"iat":1765900000}';
+  return '${b64(payload)}.${b64('signature')}';
 }

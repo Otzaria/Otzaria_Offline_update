@@ -85,7 +85,11 @@ class PluginDetailView extends StatelessWidget {
             size: 96,
           ),
           title: plugin.name,
-          meta: PluginMeta(controller: controller, plugin: plugin),
+          meta: PluginMeta(
+            controller: controller,
+            plugin: plugin,
+            labelledTrust: true,
+          ),
           summary: plugin.shortDescription,
           actions: [
             PluginAction(

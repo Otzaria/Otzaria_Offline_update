@@ -44,6 +44,7 @@ class PluginOnlinePeek {
     final present = <String, Set<String>>{};
     final checked = <(String, String)>{};
     final pendingAssets = <String>{};
+    final pendingTrust = <String>{};
     var serviceBytes = 0;
     final serviceMirror = PluginServiceMirror(store);
     final mirrored = {for (final plugin in local.plugins) plugin.id: plugin};
@@ -79,6 +80,9 @@ class PluginOnlinePeek {
       if (known != null && known.hasService != plugin.hasService) {
         pendingAssets.add(plugin.id);
       }
+      if (known != null && trustChanged(known, plugin)) {
+        pendingTrust.add(plugin.id);
+      }
     }
 
     return _compare(
@@ -86,11 +90,20 @@ class PluginOnlinePeek {
       local: local,
       presentBuilds: present,
       pendingAssets: pendingAssets,
+      pendingTrust: pendingTrust,
       serviceBytes: serviceBytes,
       categoriesOf: categoriesOf,
       filter: filter,
     );
   }
+
+  /// סימוני האמון זזו באתר. מחשב מנותק לומד עליהם רק מהכונן, ולכן זה
+  /// עדכון שמצדיק סנכרון גם כשאף קובץ לא השתנה.
+  static bool trustChanged(StorePlugin mirrored, StorePlugin remote) =>
+      mirrored.trustMarksKnown != remote.trustMarksKnown ||
+      mirrored.isVerified != remote.isVerified ||
+      mirrored.aiTorahContent != remote.aiTorahContent ||
+      mirrored.trustToken != remote.trustToken;
 
   /// A zero-byte change still needs a sync to publish or remove its manifest.
   Future<int?> _pendingServiceBytes(
@@ -203,6 +216,7 @@ class PluginOnlinePeek {
     required PluginCatalog local,
     required Map<String, Set<String>> presentBuilds,
     required Set<String> pendingAssets,
+    Set<String> pendingTrust = const {},
     int serviceBytes = 0,
     required Map<String, List<String>> categoriesOf,
     required PluginDownloadFilter filter,
@@ -211,6 +225,7 @@ class PluginOnlinePeek {
     final fresh = <String>[];
     final updated = <String>[];
     final missing = <String>[];
+    final trust = <String>[];
     final remoteIds = <String>{};
     int? bytes = serviceBytes;
     void fetches(Iterable<PluginVersionEntry> builds) {
@@ -253,7 +268,10 @@ class PluginOnlinePeek {
         for (final target in targets)
           if (_needsFetch(target, known, have)) target,
       ];
-      if (stale.isEmpty && !pendingAssets.contains(plugin.id)) continue;
+      if (stale.isEmpty && !pendingAssets.contains(plugin.id)) {
+        if (pendingTrust.contains(plugin.id)) trust.add(plugin.name);
+        continue;
+      }
       fetches(stale);
 
       // **גרסה חדשה** באתר לעומת **קובץ שחסר** מהכונן. השניים נראים אחרת
@@ -283,6 +301,7 @@ class PluginOnlinePeek {
       updatedPlugins: updated,
       missingPlugins: missing,
       removedPlugins: removed,
+      trustChangedPlugins: trust,
       totalOnline: remote.length,
       pendingBytes: bytes,
     );

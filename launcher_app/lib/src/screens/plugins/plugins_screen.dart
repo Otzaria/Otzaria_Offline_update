@@ -316,9 +316,9 @@ class _PluginsScreenState extends State<PluginsScreen> {
     return null;
   }
 
-  /// עדכונים שעוד לא נשלחו לאוצריא.
+  /// עדכונים שעוד לא נשלחו לאוצריא, בלשונית הפתוחה.
   List<StorePlugin> get _pendingUpdates => [
-        for (final plugin in _c.updatablePlugins)
+        for (final plugin in _c.sectionUpdates)
           if (!_c.isAwaitingInstallOf(plugin)) plugin,
       ];
 
@@ -458,6 +458,7 @@ class _PluginsScreenState extends State<PluginsScreen> {
           ),
         )
       else if (!empty) ...[
+        if (_c.hasSections) StoreBody.block(_sections(context), bottom: 12),
         StoreBody.block(
           PluginFiltersBar(controller: _c, searchController: _search),
           bottom: 6,
@@ -542,7 +543,7 @@ class _PluginsScreenState extends State<PluginsScreen> {
 
   List<Widget> _updatesBar(BuildContext context) {
     final t = context.strings.plugins;
-    final updatable = _c.updatablePlugins;
+    final updatable = _c.sectionUpdates;
     final run = _c.updateAllRun;
     // התקנה מרובה של תוספים חדשים רצה גם כשאין עדכונים.
     if (updatable.isEmpty && run == null) return const [];
@@ -595,8 +596,76 @@ class _PluginsScreenState extends State<PluginsScreen> {
     return [StoreBody.block(banner, bottom: 2)];
   }
 
+  /// "תוספים" ו"הרחבות", עם ההודעה הקבועה בלשונית ההרחבות.
+  Widget _sections(BuildContext context) {
+    final t = context.strings.plugins;
+    final independent = _c.section == PluginStoreSection.independent;
+    final shown = _c.filtered;
+    final marked = shown.any((p) => p.trustMark != PluginTrustMark.none);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: AppSegmentedControl<PluginStoreSection>(
+            key: const ValueKey('store.sections'),
+            options: [
+              SegmentOption(
+                value: PluginStoreSection.verified,
+                label: t.sectionVerifiedTitle,
+              ),
+              SegmentOption(
+                value: PluginStoreSection.independent,
+                label: t.sectionIndependentTitle,
+              ),
+            ],
+            currentValue: _c.section,
+            onChanged: _c.setSection,
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (independent)
+          NoticeBanner(
+            key: const ValueKey('store.independentNotice'),
+            leading: const IconTile(icon: FluentIcons.info_24_regular),
+            title: t.sectionIndependentTitle,
+            body: t.independentPluginsNotice,
+          )
+        else
+          StoreNote(t.sectionVerifiedSubtitle),
+        if (_c.updatablePlugins
+                .where(
+                    (p) => !_c.inActiveSection(p) && !_c.isAwaitingInstallOf(p))
+                .length
+            case final elsewhere when elsewhere > 0) ...[
+          const SizedBox(height: 6),
+          StoreNote(t.otherSectionUpdates(elsewhere)),
+        ],
+        if (marked) ...[
+          const SizedBox(height: 8),
+          PluginTrustLegend(plugins: shown),
+        ],
+      ],
+    );
+  }
+
   Widget _noResults(BuildContext context) {
     final t = context.strings.plugins;
+    final other = _c.section == PluginStoreSection.verified
+        ? PluginStoreSection.independent
+        : PluginStoreSection.verified;
+    final switchSection = ActionButton.neutral(
+      text: t.showInOtherSectionButton,
+      onPressed: () => _c.setSection(other),
+    );
+    if (_c.hasSections && !_c.plugins.any(_c.inActiveSection)) {
+      return EmptyState(
+        icon: FluentIcons.puzzle_piece_24_regular,
+        quiet: true,
+        title: t.sectionEmptyTitle,
+        actions: [switchSection],
+      );
+    }
     final query = _c.search.trim();
     final newOnly = _c.installFilter == PluginInstallFilter.newOnes;
     return EmptyState(
@@ -609,6 +678,7 @@ class _PluginsScreenState extends State<PluginsScreen> {
               : t.noResultsTitle,
       body: query.isEmpty && newOnly ? t.noNewPluginsBody : t.noResultsBody,
       actions: [
+        if (_c.matchesInOtherSection > 0) switchSection,
         ActionButton.neutral(
             text: t.clearFiltersButton, onPressed: _clearFilters),
       ],
