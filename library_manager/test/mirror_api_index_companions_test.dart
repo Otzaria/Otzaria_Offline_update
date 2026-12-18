@@ -424,7 +424,16 @@ void main() {
 
     expect(repositoriesOf().keys, ['Otzaria/SeforimLibrary']);
     expect(logs, contains(contains('companions.json left out')));
-    expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
+    // Left out by both the writer and isCurrent: a source that cannot be used
+    // must not block a hand-off for ever.
+    expect(await MirrorApiIndexWriter.isCurrent(mirror), isTrue);
+
+    fullDrive();
+    expect(
+      await MirrorApiIndexWriter.isCurrent(mirror),
+      isFalse,
+      reason: 'a repaired file makes the index stale',
+    );
   });
 
   test('without a library the companions are still described', () async {

@@ -804,6 +804,12 @@ before `releases.json`, so a stale one offers files that changed under it.
 last, deletes it on failure and records `library/releases.json`'s sha256 for
 `isCurrent`, which the hand-off must call. See `library_manager/README.md`.
 
+**Known limits of the mirror index, documented and not fixed.** A file over the
+FAT32 4GB limit cannot be on the drive, so only what exists is published (a
+split `.part-NNN` set is how a large segment fits). Only `plans[0]` of
+`semantic.json` is published. Otzaria reads at most 300 releases of a list; the
+writer writes them all. The hand-off stays centred on a pending DB update.
+
 **What goes into the mirror is decided by how long the update will take on the
 *offline* machine, not by which files are smaller.** A patch pays a full-database
 hash scan **per chain** on top of the apply; the full route is one decompress.

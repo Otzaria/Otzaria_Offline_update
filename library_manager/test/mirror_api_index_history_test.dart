@@ -194,6 +194,9 @@ void main() {
             'lexical-v2.db': 'V2-040',
             r'a\b.db': 'X',
             'x.': 'Y',
+            'CON.txt': 'Z',
+            'Lex.DB': 'V',
+            'lex.db': 'W',
           }),
         ],
       ),
@@ -203,7 +206,7 @@ void main() {
     final old = releasesOf(
       dictionarySlug,
     ).singleWhere((r) => r['tag_name'] == 'v0.4.0');
-    expect(assetsOf(old).map((a) => a['name']), ['lexical-v2.db']);
+    expect(assetsOf(old).map((a) => a['name']), ['lexical-v2.db', 'Lex.DB']);
   });
 
   test('every asset of every release carries its digest', () async {

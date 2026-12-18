@@ -466,13 +466,8 @@ class LibraryManager {
 
   // The exporter changes assets before releases.json, so the old index and
   // its still-matching fingerprint must go before it starts.
-  Future<void> _invalidateMirrorApiIndex() async {
-    try {
-      await _mirrorApiIndexWriter.invalidate();
-    } on FileSystemException catch (e) {
-      _log?.call('mirror API index not removed: $e');
-    }
-  }
+  Future<void> _invalidateMirrorApiIndex() =>
+      _mirrorApiIndexWriter.invalidate();
 
   MirrorApiIndexWriter get _mirrorApiIndexWriter =>
       MirrorApiIndexWriter(mirrorRoot: p.join(dataDir, 'mirror'), onLog: _log);

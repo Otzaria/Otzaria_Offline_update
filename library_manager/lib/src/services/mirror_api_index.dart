@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha256;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
@@ -110,11 +111,16 @@ class MirrorApiRepository {
 /// (`otzaria://library/update-from-mirror`): `otzaria-mirror-api.json`
 /// ו-`api/<owner>/<repo>/releases.json` בשורש המראה.
 class MirrorApiIndexWriter {
-  const MirrorApiIndexWriter({required this.mirrorRoot, this.onLog});
+  const MirrorApiIndexWriter({
+    required this.mirrorRoot,
+    this.onLog,
+    @visibleForTesting this.deleteFile,
+  });
 
   /// תיקיית `mirror/` — האב של `library/`.
   final String mirrorRoot;
   final void Function(String message)? onLog;
+  final Future<void> Function(File file)? deleteFile;
 
   static const String indexFileName = 'otzaria-mirror-api.json';
   static const String libraryRepositorySlug = 'Otzaria/SeforimLibrary';
@@ -133,6 +139,7 @@ class MirrorApiIndexWriter {
       '${CompanionAssetsMirror.biographyLinksFileName}';
   static const int formatVersion = 1;
   static const int _maxUnsizedJsonBytes = 1024 * 1024;
+  static const int _maxJsonBytes = 16 * 1024 * 1024;
   static const int _maxVectorsManifestBytes = 16 * 1024 * 1024;
 
   static final RegExp _slug = RegExp(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$');
@@ -179,18 +186,16 @@ class MirrorApiIndexWriter {
         final current = {
           librarySourceKey: _fingerprint(
             librarySourceKey,
-            await File(_librarySourcePath(mirrorRoot)).readAsBytes(),
+            await _readJson(mirrorRoot, File(_librarySourcePath(mirrorRoot))),
           ),
-          if (await File(_companionsSourcePath(mirrorRoot)).exists())
-            companionsSourceKey: _fingerprint(
-              companionsSourceKey,
-              await File(_companionsSourcePath(mirrorRoot)).readAsBytes(),
-            ),
-          if (await File(_semanticSourcePath(mirrorRoot)).exists())
-            semanticSourceKey: _fingerprint(
-              semanticSourceKey,
-              await File(_semanticSourcePath(mirrorRoot)).readAsBytes(),
-            ),
+          if (await _companionsSource(mirrorRoot) case final bytes?)
+            companionsSourceKey: _fingerprint(companionsSourceKey, bytes),
+          if (await _optionalSource(
+                mirrorRoot,
+                File(_semanticSourcePath(mirrorRoot)),
+              )
+              case final bytes?)
+            semanticSourceKey: _fingerprint(semanticSourceKey, bytes),
           ...await _changesSource(mirrorRoot),
         };
         if (recorded.length != current.length) return false;
@@ -203,7 +208,11 @@ class MirrorApiIndexWriter {
           }
           return false;
         }
-        return true;
+        return await _listedFilesExist(
+          mirrorRoot,
+          index['files'],
+          index['repositories'],
+        );
       }
       return false;
     } on FileSystemException {
@@ -213,22 +222,123 @@ class MirrorApiIndexWriter {
     }
   }
 
+  /// A cheap shape check, no parse: a list starts with `[` and ends with `]`.
+  static bool _looksLikeList(List<int> bytes) {
+    bool space(int b) => b == 0x20 || b == 0x09 || b == 0x0a || b == 0x0d;
+    var start = 0;
+    var end = bytes.length - 1;
+    while (start <= end && space(bytes[start])) {
+      start++;
+    }
+    while (end > start && space(bytes[end])) {
+      end--;
+    }
+    return end > start && bytes[start] == 0x5b && bytes[end] == 0x5d;
+  }
+
+  /// A listed file that is gone, cut or a link makes the index stale even when
+  /// the JSON it came from is unchanged.
+  static Future<bool> _listedFilesExist(
+    String root,
+    Object? files,
+    Object? repositories,
+  ) async {
+    if (files is! Map || repositories is! Map) return false;
+    for (final repo in repositories.values) {
+      if (repo case {'releases': final String path}) {
+        final file = File(p.joinAll([root, ...path.split('/')]));
+        try {
+          if (!_looksLikeList(await _readJson(root, file))) return false;
+        } on FileSystemException {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    for (final entry in files.values) {
+      if (entry case {'path': final String path, 'size': final int size}) {
+        final file = File(p.joinAll([root, ...path.split('/')]));
+        try {
+          if (await _regularLength(root, file) != size) return false;
+        } on FileSystemException {
+          return false;
+        }
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /// מוחק את האינדקס, לפני כל שינוי בנכסי המראה.
-  Future<void> invalidate() async {
+  static final Map<String, Future<void>> _turns = {};
+
+  /// Every write of the index in this process takes its turn, so a sweep or a
+  /// delete never meets another run's file in flight.
+  Future<T> _exclusive<T>(Future<T> Function() body) {
+    final key = p.normalize(p.absolute(mirrorRoot));
+    final run = (_turns[key] ?? Future<void>.value()).then((_) => body());
+    final tail = run.then<void>((_) {}, onError: (Object _) {});
+    _turns[key] = tail;
+    tail.whenComplete(() {
+      if (identical(_turns[key], tail)) _turns.remove(key);
+    });
+    return run;
+  }
+
+  Future<void> invalidate() => _exclusive(_invalidate);
+
+  Future<void> _invalidate() async {
     final index = File(_indexPath);
-    if (await index.exists()) await index.delete();
+    if (!await index.exists() && !await Directory(_indexPath).exists()) return;
+    try {
+      await (deleteFile ?? (f) => f.delete())(index);
+    } on FileSystemException {
+      // Removed by a concurrent run is fine. Not removable: an index that
+      // describes nothing is as good; a drive that takes neither stops the run.
+      if (await FileSystemEntity.type(_indexPath) ==
+          FileSystemEntityType.notFound) {
+        return;
+      }
+      await writeStringAtomically(_indexPath, '{}');
+    }
+  }
+
+  /// Temporary files a crash left beside the index and the releases files.
+  Future<void> _sweepTemps() async {
+    const targets = [indexFileName, 'releases.json', 'version.txt'];
+    final dirs = [Directory(mirrorRoot), Directory(p.join(mirrorRoot, 'api'))];
+    for (final dir in dirs) {
+      try {
+        await for (final e in dir.list(
+          recursive: dir.path != mirrorRoot,
+          followLinks: false,
+        )) {
+          final name = p.basename(e.path);
+          if (e is File && targets.any((t) => isAtomicTempNameOf(name, t))) {
+            await _deleteQuietly(e);
+          }
+        }
+      } on FileSystemException {
+        continue;
+      }
+    }
   }
 
   /// גוזר את כל המאגרים וכותב; בכשל הספרייה או הכתיבה האינדקס נמחק ונזרק.
   /// נלווים או וקטורים פגומים נשמטים ונרשמים ביומן בלבד.
-  Future<void> writeAll() async {
+  Future<void> writeAll() => _exclusive(_writeAll);
+
+  Future<void> _writeAll() async {
     try {
-      await invalidate();
+      await _invalidate();
+      await _sweepTemps();
       final library = await libraryRepository();
       final companions = await companionsDerived();
       final notes = await _changesDerived();
       final semantic = await semanticDerived();
-      await write(
+      await _write(
         [_withVectors(library, semantic.vectors), ...companions.repositories],
         files: [...companions.files, ...notes.files, ...semantic.files],
         sources: [...companions.sources, ...notes.sources, ...semantic.sources],
@@ -245,9 +355,15 @@ class MirrorApiIndexWriter {
     List<MirrorApiRepository> repositories, {
     List<MirrorApiFile> files = const [],
     List<MirrorApiSource> sources = const [],
+  }) => _exclusive(() => _write(repositories, files: files, sources: sources));
+
+  Future<void> _write(
+    List<MirrorApiRepository> repositories, {
+    List<MirrorApiFile> files = const [],
+    List<MirrorApiSource> sources = const [],
   }) async {
     if (!await Directory(mirrorRoot).exists()) return;
-    await invalidate();
+    await _invalidate();
     final fileEntries = <String, Map<String, Object?>>{};
     final repoEntries = <String, Object?>{};
     final sourceEntries = <String, Object?>{
@@ -318,7 +434,13 @@ class MirrorApiIndexWriter {
     Map<String, Map<String, Object?>> files,
   ) {
     final assets = <Map<String, Object?>>[];
+    final names = <String>{};
     for (final asset in release.assets) {
+      // Windows keeps one of two names that differ only in case.
+      if (!names.add(asset.name.toLowerCase())) {
+        _drop(release.tag, asset.name, 'name repeated in another case');
+        continue;
+      }
       final url =
           'https://github.com/$slug/releases/download/'
           '${Uri.encodeComponent(release.tag)}/'
@@ -374,7 +496,7 @@ class MirrorApiIndexWriter {
         releases: [],
       );
     }
-    final bytes = await manifest.readAsBytes();
+    final bytes = await _readJson(mirrorRoot, manifest);
     final decoded = jsonDecode(utf8.decode(bytes));
     if (decoded is! Map<String, dynamic> || decoded['releases'] is! List) {
       throw FormatException('unexpected shape of ${manifest.path}');
@@ -431,21 +553,17 @@ class MirrorApiIndexWriter {
       dictionaryRepositorySlug,
       biographiesRepositorySlug,
     ];
-    final List<int> bytes;
-    final CompanionMirrorManifest manifest;
-    try {
-      bytes = await File(_companionsSourcePath(mirrorRoot)).readAsBytes();
-      final decoded = jsonDecode(utf8.decode(bytes));
-      if (decoded is! Map<String, dynamic>) {
-        throw const FormatException('not an object');
+    final file = File(_companionsSourcePath(mirrorRoot));
+    final bytes = await _companionsSource(mirrorRoot);
+    if (bytes == null) {
+      if (await file.exists()) {
+        onLog?.call('mirror API index: companions.json left out');
       }
-      manifest = CompanionMirrorManifest.fromJson(decoded);
-    } on FileSystemException {
-      return _noCompanions(slugs);
-    } catch (e) {
-      onLog?.call('mirror API index: companions.json left out: $e');
       return _noCompanions(slugs);
     }
+    final manifest = CompanionMirrorManifest.fromJson(
+      jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>,
+    );
 
     MirrorApiRepository repository(
       String slug,
@@ -648,7 +766,10 @@ class MirrorApiIndexWriter {
     }
     final int size;
     try {
-      size = await File(p.join(mirrorRoot, 'companions', fileName)).length();
+      size = await _regularLength(
+        mirrorRoot,
+        File(p.join(mirrorRoot, 'companions', fileName)),
+      );
     } on FileSystemException {
       return _drop('companions', fileName, 'not on the drive');
     }
@@ -659,32 +780,54 @@ class MirrorApiIndexWriter {
         '$size bytes, ${entry.size} recorded',
       );
     }
-    final hex = entry.sha256?.toLowerCase();
+    final recorded = entry.sha256?.toLowerCase();
+    // An asset is never published without a digest.
+    final hex = recorded != null && _sha256.hasMatch(recorded)
+        ? recorded
+        : (await sha256
+                  .bind(
+                    File(p.join(mirrorRoot, 'companions', fileName)).openRead(),
+                  )
+                  .first)
+              .toString();
     return MirrorApiAsset(
       name: name ?? fileName,
       size: size,
       path: 'companions/$fileName',
-      sha256: hex != null && _sha256.hasMatch(hex) ? hex : null,
+      sha256: hex,
     );
   }
 
   /// ה-base מ-`semantic.json` כ-release של הספרייה; סט פגום נשמט כולו. המודל
   /// אינו נכנס: אוצריא מעדכנת רק התקנה קיימת.
   Future<MirrorApiDerived> semanticDerived() async {
-    final List<int> bytes;
-    try {
-      bytes = await File(_semanticSourcePath(mirrorRoot)).readAsBytes();
-    } on FileSystemException {
+    final file = File(_semanticSourcePath(mirrorRoot));
+    final bytes = await _optionalSource(mirrorRoot, file);
+    if (bytes == null) {
+      if (await file.exists()) {
+        onLog?.call('mirror API index: semantic.json left out');
+      }
       return const MirrorApiDerived();
     }
     final assets = SemanticSearchAssets();
-    final SemanticMirrorBase? base;
+    SemanticMirrorBase? base;
+    MirrorApiRelease? release;
     try {
-      base = await assets.mirroredBase(p.join(mirrorRoot, semanticFolder));
+      final dir = p.join(mirrorRoot, semanticFolder);
+      base = await assets.mirroredBase(dir);
+      if (base == null) {
+        onLog?.call('mirror API index: semantic.json names no usable base');
+      } else {
+        release = await _vectorsRelease(base, assets, dir);
+      }
+    } on FileSystemException catch (e) {
+      onLog?.call('mirror API index: vectors left out: $e');
+    } catch (e) {
+      onLog?.call('mirror API index: semantic.json left out: $e');
+      release = null;
     } finally {
       assets.dispose();
     }
-    final release = base == null ? null : await _vectorsRelease(base);
     return MirrorApiDerived(
       vectors: [
         if (release != null) (libraryTag: base!.libraryTag, release: release),
@@ -695,7 +838,11 @@ class MirrorApiIndexWriter {
 
   /// ה-release של [base]: המניפסט (נבדק מול ה-SHA-256 שב-`semantic.json`)
   /// והקבצים שהוא מונה, כל אחד עם digest.
-  Future<MirrorApiRelease?> _vectorsRelease(SemanticMirrorBase base) async {
+  Future<MirrorApiRelease?> _vectorsRelease(
+    SemanticMirrorBase base,
+    SemanticSearchAssets assets,
+    String semanticDir,
+  ) async {
     final tag = base.releaseTag;
     final manifest = base.manifest;
     if (!_isSafeSegment(base.libraryTag) ||
@@ -707,7 +854,7 @@ class MirrorApiIndexWriter {
     final List<int> bytes;
     try {
       final file = _mirrorFile('$dir/${manifest.name}');
-      if (await file.length() > _maxVectorsManifestBytes) {
+      if (await _regularLength(mirrorRoot, file) > _maxVectorsManifestBytes) {
         return _drop(tag, manifest.name, 'too large');
       }
       bytes = await file.readAsBytes();
@@ -724,6 +871,8 @@ class MirrorApiIndexWriter {
     } on FormatException {
       return _drop(tag, manifest.name, 'not valid JSON');
     }
+    final problem = assets.mirroredManifestProblem(semanticDir, base, decoded);
+    if (problem != null) return _drop(tag, manifest.name, problem);
     final listed = decoded is Map ? decoded['files'] : null;
     if (listed is! List || listed.isEmpty) {
       return _drop(tag, manifest.name, 'no files listed');
@@ -748,9 +897,10 @@ class MirrorApiIndexWriter {
       };
       if (name == null ||
           !_plainName.hasMatch(name) ||
+          !_isSafeSegment(name) ||
           size <= 0 ||
           !_sha256.hasMatch(hash) ||
-          out.any((a) => a.name == name)) {
+          out.any((a) => a.name.toLowerCase() == name.toLowerCase())) {
         return _drop(tag, '$name', 'unusable manifest entry');
       }
       final path = '$dir/$name';
@@ -776,6 +926,7 @@ class MirrorApiIndexWriter {
     if (vectors.isEmpty) return library;
     final tags = {for (final r in library.releases) r.tag};
     final prerelease = {for (final r in library.releases) r.tag: r.prerelease};
+    final dated = {for (final r in library.releases) r.tag: r.publishedAt};
     final after = <String, List<MirrorApiRelease>>{};
     for (final v in vectors) {
       final flag = prerelease[v.libraryTag];
@@ -786,8 +937,18 @@ class MirrorApiIndexWriter {
           MirrorApiRelease(
             tag: v.release.tag,
             prerelease: flag,
-            publishedAt: v.release.publishedAt,
-            assets: v.release.assets,
+            publishedAt: v.release.publishedAt ?? dated[v.libraryTag],
+            assets: [
+              for (final a in v.release.assets)
+                MirrorApiAsset(
+                  name: a.name,
+                  size: a.size,
+                  path: a.path,
+                  sha256: a.sha256,
+                  id: a.id ?? _assetId(a),
+                  updatedAt: a.updatedAt ?? dated[v.libraryTag],
+                ),
+            ],
           ),
         );
       }
@@ -805,24 +966,91 @@ class MirrorApiIndexWriter {
     );
   }
 
+  /// Every component under [root] must be a real directory and the last a
+  /// real file: Otzaria refuses a link at any level of the mirror.
+  static Future<int> _regularLength(String root, File file) async {
+    final parts = p.split(p.relative(file.path, from: root));
+    var path = root;
+    for (final (i, part) in parts.indexed) {
+      path = p.join(path, part);
+      final last = i == parts.length - 1;
+      final type = await FileSystemEntity.type(path, followLinks: false);
+      if (type !=
+          (last ? FileSystemEntityType.file : FileSystemEntityType.directory)) {
+        throw FileSystemException('not a regular path', path);
+      }
+    }
+    return file.length();
+  }
+
+  static Future<List<int>> _readJson(String root, File file) async {
+    if (await _regularLength(root, file) > _maxJsonBytes) {
+      throw FileSystemException('too large', file.path);
+    }
+    return file.readAsBytes();
+  }
+
+  /// An optional JSON source as the writer can use it; `null` leaves it out.
+  /// `isCurrent` takes the same decision, so a source left out never stales.
+  static Future<List<int>?> _optionalSource(
+    String root,
+    File file, {
+    void Function(Map<String, dynamic> json)? validate,
+  }) async {
+    try {
+      final bytes = await _readJson(root, file);
+      final json = jsonDecode(utf8.decode(bytes));
+      if (json is! Map<String, dynamic>) return null;
+      validate?.call(json);
+      return bytes;
+    } on FileSystemException {
+      return null;
+    } on FormatException {
+      return null;
+    } catch (_) {
+      // A field of the wrong type: the same "unusable" as a corrupt file.
+      return null;
+    }
+  }
+
+  static Future<List<int>?> _companionsSource(String root) => _optionalSource(
+    root,
+    File(_companionsSourcePath(root)),
+    validate: CompanionMirrorManifest.fromJson,
+  );
+
+  /// GitHub gives every asset an id; this one is stable for the same bytes.
+  static int? _assetId(MirrorApiAsset a) => a.sha256 == null
+      ? null
+      : int.parse(a.sha256!.substring(0, 12), radix: 16);
+
   File _mirrorFile(String relative) =>
       File(p.joinAll([mirrorRoot, ...relative.split('/')]));
 
   Future<bool> _hasSize(String relative, int size) async {
     try {
-      return await _mirrorFile(relative).length() == size;
+      return await _regularLength(mirrorRoot, _mirrorFile(relative)) == size;
     } on FileSystemException {
       return false;
     }
   }
 
+  static final RegExp _unsafeChar = RegExp(r'[<>:"|?*\\/\x00-\x1f]');
+  static final RegExp _reserved = RegExp(
+    r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$',
+    caseSensitive: false,
+  );
+
+  /// One rule for every published name; Windows is the strictest reader.
   static bool _isSafeSegment(String name) =>
       name.isNotEmpty &&
       name != '.' &&
       name != '..' &&
-      !name.contains(RegExp(r'[\\/:\x00]')) &&
+      !name.contains(_unsafeChar) &&
+      !name.startsWith(' ') &&
       !name.endsWith('.') &&
-      !name.endsWith(' ');
+      !name.endsWith(' ') &&
+      !_reserved.hasMatch(name);
 
   /// הערות "מה חדש" שבכונן (`library/changes/<tag>.md`), החדשות בסוף לפי התג.
   static Future<List<({String tag, int size})>> _notesOnDrive(
@@ -912,6 +1140,15 @@ class MirrorApiIndexWriter {
         _drop(release.tag, asset.name, 'the name is listed twice');
         continue;
       }
+      // Windows keeps one of two names that differ only in case, and a patch
+      // manifest that lists the other is unusable.
+      if (usable.keys.any(
+        (k) => k != asset.name && k.toLowerCase() == asset.name.toLowerCase(),
+      )) {
+        _drop(release.tag, asset.name, 'name repeated in another case');
+        failed.add(asset.name);
+        continue;
+      }
       final found = await _checked(release.tag, asset);
       if (found == null) {
         failed.add(asset.name);
@@ -973,7 +1210,7 @@ class MirrorApiIndexWriter {
     final file = File(p.joinAll([mirrorRoot, ...relative.split('/')]));
     final int size;
     try {
-      size = await file.length();
+      size = await _regularLength(mirrorRoot, file);
     } on FileSystemException {
       return _drop(tag, asset.name, 'not on the drive');
     }

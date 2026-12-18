@@ -595,6 +595,16 @@ void main() {
     expect(index.existsSync(), isFalse);
   });
 
+  test('an old index that cannot be removed stops the export', () async {
+    Directory(
+      p.join(dataDir, 'mirror', MirrorApiIndexWriter.indexFileName, 'x'),
+    ).createSync(recursive: true);
+
+    await expectLater(download(), throwsA(isA<FileSystemException>()));
+
+    expect(Directory(p.join(mirrorDir(), 'assets')).existsSync(), isFalse);
+  });
+
   test('a manifest that cannot be fetched fails before any asset', () async {
     github.failManifests = true;
 

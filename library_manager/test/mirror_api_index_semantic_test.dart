@@ -78,6 +78,8 @@ void main() {
           'kind': 'base',
           'toLibraryVersion': 40,
           'libraryReleaseTag': tag,
+          'identityDigest': 'a' * 64,
+          'segment': {'size': 7},
           'files':
               files ??
               [
@@ -239,6 +241,18 @@ void main() {
     },
   );
 
+  test('the vectors release is dated like a real one', () async {
+    fullDrive();
+    await writeAll();
+    final release = releaseOf(vectorsTag);
+    expect(release['published_at'], releaseOf(tag)['published_at']);
+    expect(release['created_at'], release['published_at']);
+    for (final a in (release['assets'] as List).cast<Map>()) {
+      expect(a['id'], isA<int>());
+      expect(a['updated_at'], release['published_at']);
+    }
+  });
+
   test('a prerelease library makes its vectors a prerelease too', () async {
     writeLibrary([tag, older], prereleases: {tag});
     writeSemanticJson(plan(putVectors()));
@@ -316,6 +330,86 @@ void main() {
         ),
       );
       await expectDropped('unusable manifest entry');
+    });
+
+    group('a manifest the launcher itself would refuse', () {
+      Future<void> withManifest(
+        void Function(Map<String, Object?> manifest) edit,
+        String why,
+      ) async {
+        writeLibrary([tag]);
+        final m = putVectors();
+        final file = drive('semantic/$tag/vectors/$manifestName');
+        final json =
+            jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+        edit(json);
+        final bytes = utf8.encode(jsonEncode(json));
+        file.writeAsBytesSync(bytes);
+        writeSemanticJson(
+          plan((name: m.name, size: bytes.length, sha: hashOf(bytes))),
+        );
+        await expectDropped(why);
+      }
+
+      test('a delta', () async {
+        await withManifest(
+          (m) => m['kind'] = 'delta',
+          'differ from semantic.json',
+        );
+      });
+      test('another library version', () async {
+        await withManifest(
+          (m) => m['toLibraryVersion'] = 39,
+          'differ from semantic.json',
+        );
+      });
+      test('another library tag', () async {
+        await withManifest(
+          (m) => m['libraryReleaseTag'] = older,
+          'differ from semantic.json',
+        );
+      });
+      test('no segment size', () async {
+        await withManifest(
+          (m) => m.remove('segment'),
+          'differ from semantic.json',
+        );
+      });
+      test('an identityDigest other than the plan\'s', () async {
+        await withManifest(
+          (m) => m['identityDigest'] = 'b' * 64,
+          'differ from semantic.json',
+        );
+      });
+    });
+
+    test(
+      'file names that differ only in case drop the whole release',
+      () async {
+        writeLibrary([tag]);
+        put('semantic/$tag/vectors/Part.zst', utf8.encode('1234567'));
+        put('semantic/$tag/vectors/part.zst', utf8.encode('1234567'));
+        writeSemanticJson(
+          plan(
+            putVectors(
+              files: [
+                {'file': 'Part.zst', 'size': 7, 'sha256': 'e' * 64},
+                {'file': 'part.zst', 'size': 7, 'sha256': 'f' * 64},
+              ],
+            ),
+          ),
+        );
+        await expectDropped('unusable manifest entry');
+      },
+    );
+
+    test('a tag that is not plain ASCII is logged and left out', () async {
+      writeLibrary([tag]);
+      final m = putVectors();
+      writeSemanticJson(plan(m, libraryTag: 'v40-ספר%20'));
+      await writeAll();
+      expect([for (final r in libraryReleases()) r['tag_name']], [tag]);
+      expect(logs.join('\n'), contains('no usable base'));
     });
 
     test('a library tag Windows would trim', () async {
