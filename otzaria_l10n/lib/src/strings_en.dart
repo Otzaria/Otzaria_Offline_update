@@ -5215,6 +5215,9 @@ class _ErrorReportsDomain extends ErrorReportsDomainStrings {
   String uploadReportKept(String reason) =>
       '$reason. The report and all its attachments remain on the drive for review.';
   @override
+  String get uploadLinkTargetUnsupported =>
+      'The Otzaria site does not support link proposals yet';
+  @override
   String get uploadShabbat =>
       'The Otzaria site is closed on Shabbat and Yom Tov. The reports stay on the drive and will be sent next time, after Shabbat ends.';
   @override

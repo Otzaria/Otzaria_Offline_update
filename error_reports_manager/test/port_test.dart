@@ -134,6 +134,59 @@ void main() {
     }
   });
 
+  group('הצעת קישור זהה לזו של חוזה הדיווחים של אוצריא', () {
+    final golden = _fixture('link_target_golden.json');
+    final cases = (golden['cases'] as List).cast<Map<String, dynamic>>();
+
+    test('המקור מתועד', () {
+      expect(golden['source'], contains('otzaria_report_contract'));
+      expect(cases.length, 3);
+    });
+
+    for (final c in cases) {
+      test('${c['name']}', () {
+        final report = DirectErrorReport.fromJson(
+            jsonDecode(jsonEncode(c['stored'])) as Map<String, dynamic>);
+        expect(report.isLinkTarget, isTrue);
+        expect(report.isSendable, isTrue);
+        expect(report.contentDigest, c['contentDigest']);
+        expect(jsonDecode(report.apiBody), c['payload']);
+      });
+    }
+
+    Map<String, dynamic> stored() =>
+        jsonDecode(jsonEncode(cases.first['stored'] as Map<String, dynamic>))
+            as Map<String, dynamic>;
+
+    test('הצעה ללא linkTarget, או שדה לא מוכר בהקשר — נדחית', () {
+      final noTarget = stored()..remove('linkTarget');
+      expect(() => DirectErrorReport.fromJson(noTarget), throwsArgumentError);
+      final extra = stored();
+      ((extra['linkTarget'] as Map)['link_context'] as Map)['x'] = 1;
+      expect(() => DirectErrorReport.fromJson(extra), throwsArgumentError);
+    });
+
+    test('סוג דיווח לא מוכר אינו הופך לטקסט חופשי', () {
+      final unknown = stored()..['reportKind'] = 'future_kind';
+      expect(() => DirectErrorReport.fromJson(unknown), throwsArgumentError);
+    });
+
+    test('הצעה ב-schema 1, או לצד correction — נדחית', () {
+      expect(() => DirectErrorReport.fromJson(stored()..['schemaVersion'] = 1),
+          throwsArgumentError);
+      expect(
+          () => DirectErrorReport.fromJson(
+              stored()..['correction'] = {'originalLine': 'x'}),
+          throwsArgumentError);
+    });
+
+    test('הצעה עם surrogate בודד אינה ניתנת לשליחה', () {
+      final bad = stored();
+      (bad['linkTarget'] as Map)['proposed_target'] = '\uD83D';
+      expect(() => DirectErrorReport.fromJson(bad), throwsArgumentError);
+    });
+  });
+
   group('isSendable', () {
     Map<String, dynamic> base() => {
           'id': 'x',

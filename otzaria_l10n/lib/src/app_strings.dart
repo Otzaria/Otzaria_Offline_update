@@ -2634,6 +2634,7 @@ abstract class ErrorReportsDomainStrings {
 
   String uploadHttpStatus(int statusCode);
   String uploadReportKept(String reason);
+  String get uploadLinkTargetUnsupported;
   String get uploadShabbat;
   String get uploadTimedOut;
   String uploadNetworkError(String error);

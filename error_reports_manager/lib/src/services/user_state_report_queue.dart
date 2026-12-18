@@ -192,12 +192,15 @@ class UserStateReportQueue implements OtzariaReportQueue {
   // שמות מ-`DirectErrorReportService` ו-`SentReportsCounter` באוצריא.
   static const String pendingKind = 'error_reports_queue/pending_reports';
   static const String sentKind = 'error_reports_queue/sent_reports';
+  static const String linkPendingKind =
+      'error_reports_queue/pending_link_targets';
   static const String appPendingKind = 'app_reports_queue/pending_reports';
   static const String appPendingKindV2 = 'app_reports_queue/pending_reports_v2';
   static const String pluginPendingKind =
       'plugin_reports_queue/pending_reports';
   static const _pendingKinds = [
     pendingKind,
+    linkPendingKind,
     appPendingKind,
     appPendingKindV2,
     pluginPendingKind,
@@ -351,7 +354,7 @@ class UserStateReportQueue implements OtzariaReportQueue {
       if (lastId == null) return 0;
       final statement = db.prepare(
         'SELECT id, kind, payload_json FROM pending_reports NOT INDEXED '
-        'WHERE id > ? AND id <= ? AND kind IN (?, ?, ?, ?) ORDER BY id LIMIT 1',
+        'WHERE id > ? AND id <= ? AND kind IN (?, ?, ?, ?, ?) ORDER BY id LIMIT 1',
       );
       try {
         final seen = <String>{};
@@ -384,7 +387,7 @@ class UserStateReportQueue implements OtzariaReportQueue {
       final seen = <String>{};
       final statement = db.prepare(
         'SELECT id, kind, payload_json FROM pending_reports '
-        'WHERE kind IN (?, ?, ?, ?) ORDER BY id',
+        'WHERE kind IN (?, ?, ?, ?, ?) ORDER BY id',
       );
       try {
         final cursor = statement.selectCursor(_pendingKinds);
@@ -451,8 +454,10 @@ class UserStateReportQueue implements OtzariaReportQueue {
       final pendingKind = row['kind'] as String;
       final kind = pendingKind == appPendingKindV2
           ? _ReportKind.app
-          : _ReportKind.values
-              .firstWhere((kind) => kind.pendingKind == pendingKind);
+          : pendingKind == linkPendingKind
+              ? _ReportKind.book
+              : _ReportKind.values
+                  .firstWhere((kind) => kind.pendingKind == pendingKind);
       final String id;
       final String title;
       final String createdAt;
@@ -593,6 +598,11 @@ class UserStateReportQueue implements OtzariaReportQueue {
         db.execute(
           'DELETE FROM pending_reports WHERE kind IN (?, ?) AND $idOf = ?',
           [appPendingKind, appPendingKindV2, reportId],
+        );
+      } else if (kind == _ReportKind.book) {
+        db.execute(
+          'DELETE FROM pending_reports WHERE kind IN (?, ?) AND $idOf = ?',
+          [UserStateReportQueue.pendingKind, linkPendingKind, reportId],
         );
       } else {
         db.execute(
