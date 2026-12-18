@@ -453,6 +453,17 @@ class LibraryManager {
   /// יחד איתה למחשב הלא־מקוון בלי שום צעד העתקה נוסף.
   String get mirrorDir => p.join(dataDir, 'mirror', 'library');
 
+  /// `true` כשהאינדקס מתאר את מה שבכונן עכשיו; מיושן נכתב מחדש. כונן נעול נשאר
+  /// כמות שהוא.
+  Future<bool> ensureMirrorApiIndexCurrent() async {
+    final root = p.join(dataDir, 'mirror');
+    if (await MirrorApiIndexWriter.isCurrent(root)) return true;
+    // A download in flight is changing the files: not a moment to rewrite.
+    if (_mirrorDownloadsActive > 0) return false;
+    await writeMirrorApiIndex();
+    return MirrorApiIndexWriter.isCurrent(root);
+  }
+
   /// מתאים את תיאור ה-API של המראה לספרייה, לנלווים ולהערות. כשל מוחק את האינדקס
   /// ונרשם ביומן בלבד — ההורדה אינה תלויה בו.
   Future<void> writeMirrorApiIndex() async {

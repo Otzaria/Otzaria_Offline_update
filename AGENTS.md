@@ -814,8 +814,10 @@ writer writes them all. The hand-off stays centred on a pending DB update.
 capabilities, never by a guess.** `semanticByOtzaria` is true only when just the
 vectors are behind, an older installed set of the drive's family exists, consent
 is granted and the capabilities file of *this exact build* declares
-`semanticFromMirror >= 1`; a first install is always the launcher's. Nothing
-skips the launcher's install on this alone (`declaresSemanticFromMirror`).
+`semanticFromMirror >= 1`. Only a *completed* hand-off (DB update only, never
+vectors alone) leaves them to Otzaria: no apply, and a note that it will try
+(`semanticByOtzariaNote`). Every other path installs as before. The hand-off
+needs `ensureMirrorApiIndexCurrent`, else the tool applies the update itself.
 
 **What goes into the mirror is decided by how long the update will take on the
 *offline* machine, not by which files are smaller.** A patch pays a full-database

@@ -48,6 +48,8 @@ class _Manager extends LibraryManager {
   Object? recordThrows;
   bool dbUnreadable = false;
   bool dbUpdate = true;
+  bool byOtzaria = false;
+  bool indexCurrent = true;
   bool activeDbMatches = true;
   bool preparedDbMatches = true;
   String? probedDataRoot;
@@ -60,6 +62,9 @@ class _Manager extends LibraryManager {
 
   bool otzariaFinishedUpdate = false;
   int target = 2;
+
+  @override
+  Future<bool> ensureMirrorApiIndexCurrent() async => indexCurrent;
 
   @override
   Future<LibraryUpdateCheckResult> checkForUpdate() async {
@@ -76,6 +81,13 @@ class _Manager extends LibraryManager {
       ),
       latestVersion: target,
       latestContentTag: 'v$target',
+      semanticConsentGranted: true,
+      semanticByOtzaria: byOtzaria,
+      semanticStatus: const SmartSearchStatus(
+        state: SmartSearchState.readyOnDrive,
+        reason: SmartSearchReason.partsMissing,
+        missing: {SmartSearchPart.vectors},
+      ),
       plan: dbUpdate && !done
           ? LibraryUpdatePlan.delta(
               localVersion: 1,
@@ -241,6 +253,53 @@ void main() {
     await AppLogger.maybeInstance?.flush();
     AppLogger.resetForTest();
     await deleteTempDir(tempDir);
+  });
+
+  group('החיפוש החכם שאוצריא מעדכנת בעצמה', () {
+    String note() => AppL10n.strings.libraryDomain.semanticByOtzariaNote;
+
+    Future<void> handOff() async {
+      expect(await controller.canUpdateViaOtzaria(), isTrue);
+      await controller.updateViaOtzaria();
+    }
+
+    test('מסירה עם הצהרה: ההערה אומרת שאוצריא מעדכנת, והכלי לא מתקין', () async {
+      manager.byOtzaria = true;
+      await controller.checkForUpdate();
+      await handOff();
+      expect(controller.semanticOpenNote, note());
+      expect(manager.applies, 0);
+    });
+
+    test('אינדקס שאי אפשר להתאים לכונן: לא נמסר לאוצריא', () async {
+      manager.indexCurrent = false;
+      expect(await controller.updateViaOtzaria(), LibraryHandoffEnd.failed);
+      expect(otzaria.requests, 0);
+      expect(controller.errorMessage, isNotNull);
+    });
+
+    test('בלי הצהרה: ההערה הרגילה, ולא של אוצריא', () async {
+      await handOff();
+      expect(controller.semanticOpenNote, isNot(note()));
+    });
+
+    test('בלי מסירה (החלה בכלי): ההערה הרגילה גם עם הצהרה', () async {
+      manager.byOtzaria = true;
+      await controller.checkForUpdate();
+      expect(controller.semanticOpenNote, isNot(note()));
+    });
+
+    test('החלה בכלי אחרי מסירה מבטלת את ההערה', () async {
+      manager.byOtzaria = true;
+      await controller.checkForUpdate();
+      await handOff();
+      expect(controller.semanticOpenNote, note());
+      manager.dbUpdate = true;
+      manager.otzariaFinishedUpdate = false;
+      await controller.checkForUpdate();
+      await controller.update();
+      expect(controller.semanticOpenNote, isNot(note()));
+    });
   });
 
   group('מתי המסלול זמין', () {

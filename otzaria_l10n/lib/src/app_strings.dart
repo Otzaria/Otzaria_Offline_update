@@ -2103,6 +2103,12 @@ abstract class LibraryDomainStrings {
 
   /// השלבים של עדכון שאוצריא מבצעת בעצמה, במסך הספרייה.
   String get handoffWaitingForUser;
+
+  /// החיפוש החכם נשאר פתוח אחרי מסירה לאוצריא שמעדכנת אותו בעצמה.
+  String get semanticByOtzariaNote;
+
+  /// תיאור הכונן לאוצריא אינו עדכני ולא ניתן להתאימו, והעדכון לא נמסר.
+  String get handoffIndexStale;
   String get handoffRunning;
   String get handoffLaunchFailed;
   String get applyDone;

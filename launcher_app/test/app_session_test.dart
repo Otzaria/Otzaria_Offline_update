@@ -4165,6 +4165,9 @@ class _UpdatableLibrary extends LibraryManager {
   int checks = 0;
 
   @override
+  Future<bool> ensureMirrorApiIndexCurrent() async => true;
+
+  @override
   Future<bool> isActiveOtzariaDb(String dbPath, {String? dataRoot}) async =>
       true;
 
