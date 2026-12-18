@@ -605,6 +605,39 @@ void main() {
     expect(Directory(p.join(mirrorDir(), 'assets')).existsSync(), isFalse);
   });
 
+  test(
+    'a decision query does not rewrite the index during a download',
+    () async {
+      final index = File(
+        p.join(dataDir, 'mirror', MirrorApiIndexWriter.indexFileName),
+      );
+      final exportFinished = Completer<void>();
+      final release = Completer<void>();
+      github.beforeDictionary = () => release.future;
+      late LibraryManager manager;
+      late Future<MirrorDownloadOutcome> running;
+      await online(() async {
+        manager = LibraryManager(dataDir: dataDir);
+        addTearDown(manager.dispose);
+        running = manager.downloadToMirror(
+          readableDbSchema: 5,
+          onStage: (stage) {
+            if (stage == AppL10n.strings.libraryDomain.exportDone &&
+                !exportFinished.isCompleted) {
+              exportFinished.complete();
+            }
+          },
+        );
+        await exportFinished.future;
+        expect(await manager.ensureMirrorApiIndexCurrent(), isFalse);
+        expect(index.existsSync(), isFalse, reason: 'nothing rewritten midway');
+        release.complete();
+        await running;
+      });
+      expect(await manager.ensureMirrorApiIndexCurrent(), isTrue);
+    },
+  );
+
   test('a manifest that cannot be fetched fails before any asset', () async {
     github.failManifests = true;
 
