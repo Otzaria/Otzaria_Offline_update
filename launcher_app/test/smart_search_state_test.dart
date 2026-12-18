@@ -34,6 +34,7 @@ class _StatusManager extends LibraryManager {
 
   SmartSearchStatus? status;
   bool consent;
+  bool byOtzaria = false;
   bool dbUpdate = false;
   Object? warning;
   SmartSearchStatus? afterApply;
@@ -69,6 +70,7 @@ class _StatusManager extends LibraryManager {
       dbPath: p.join(dataDir, 'books', 'seforim.db'),
       semanticPending: status?.installable ?? false,
       semanticConsentGranted: consent,
+      semanticByOtzaria: byOtzaria,
       semanticStatus: status,
       semanticIncompatibility:
           status?.incompatibility as SemanticEngineIncompatibleException?,
@@ -360,6 +362,24 @@ void main() {
         });
       }
     }
+
+    test('semanticByOtzaria follows the check, and is off without one',
+        () async {
+      await check(_status(SmartSearchState.readyOnDrive));
+      expect(controller.semanticByOtzaria, isFalse);
+      controller.dispose();
+      manager = _StatusManager(
+          temporary.path, _status(SmartSearchState.readyOnDrive),
+          consent: true)
+        ..byOtzaria = true;
+      controller =
+          LibraryModuleController(dataDir: temporary.path, manager: manager);
+      expect(controller.semanticByOtzaria, isFalse, reason: 'no check yet');
+      await controller.checkForUpdate();
+      expect(controller.semanticByOtzaria, isTrue);
+      expect(controller.semanticOpen, isTrue,
+          reason: 'still open: the launcher does not skip anything itself');
+    });
 
     test('unreadable drive file: the note names it, in both languages',
         () async {
