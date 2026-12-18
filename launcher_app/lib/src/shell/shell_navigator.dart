@@ -100,6 +100,20 @@ final class CustomAppsManageRoute extends ShellRoute {
   int get hashCode => (CustomAppsManageRoute).hashCode;
 }
 
+/// התור וההיסטוריה של הדיווחים על הכלי — תחת ההגדרות, מאחורי אותו שער סייפר.
+final class AppReportsRoute extends ShellRoute {
+  const AppReportsRoute();
+
+  @override
+  ShellSection get section => ShellSection.settings;
+
+  @override
+  bool operator ==(Object other) => other is AppReportsRoute;
+
+  @override
+  int get hashCode => (AppReportsRoute).hashCode;
+}
+
 /// בחירת התוספים שיורדים לכונן — תחת ההגדרות, מאחורי אותו שער סייפר.
 final class PluginFilterRoute extends ShellRoute {
   const PluginFilterRoute();
@@ -199,7 +213,8 @@ class ShellNavigator extends ChangeNotifier {
       case PluginDetailRoute() ||
             CustomAppDetailRoute() ||
             CustomAppsManageRoute() ||
-            PluginFilterRoute():
+            PluginFilterRoute() ||
+            AppReportsRoute():
         return _enter(route.section, [
           const HomeRoute(),
           if (route.section != ShellSection.home) SectionRoute(route.section),
@@ -214,6 +229,11 @@ class ShellNavigator extends ChangeNotifier {
     _stack.removeLast();
     _changed();
     return true;
+  }
+
+  /// גם מתחת לשכבת משימה: חידוש החיבור לא מחזיר דף ניהול שנסגר.
+  void closeAppReports() {
+    if (_stack.remove(const AppReportsRoute())) _changed();
   }
 
   void showTask() {

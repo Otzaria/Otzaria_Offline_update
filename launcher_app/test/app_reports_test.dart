@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:error_reports_manager/error_reports_manager.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -17,6 +18,7 @@ import 'package:launcher_app/src/screens/app_report/app_report_dialog.dart';
 import 'package:launcher_app/src/screens/app_report/app_report_form.dart';
 import 'package:launcher_app/src/screens/app_report/app_report_images_section.dart';
 import 'package:launcher_app/src/screens/app_report/app_report_preview_section.dart';
+import 'package:launcher_app/src/screens/app_report/app_reports_page.dart';
 import 'package:launcher_app/src/screens/app_report/app_reports_panel.dart';
 import 'package:launcher_app/src/screens/app_report/app_reports_settings_card.dart';
 import 'package:launcher_app/src/screens/app_report/crash_prompt_dialog.dart';
@@ -120,6 +122,7 @@ class _MemoryService extends AppReportService {
   Future<void> clearSentReports() async => history.clear();
   int flushCalls = 0;
   int? lastFlushMax;
+  Completer<void>? flushGate;
   FlushOutcome flushOutcome = const FlushOutcome();
 
   @override
@@ -128,6 +131,7 @@ class _MemoryService extends AppReportService {
   }) async {
     flushCalls++;
     lastFlushMax = maxRequests;
+    await flushGate?.future;
     return flushOutcome;
   }
 
@@ -527,6 +531,96 @@ void main() {
       expect(drafts.draft, isNull);
     });
 
+    testWidgets('#365: בחירת סוג בלחיצה מחזירה מיקוד לשדה הכותרת',
+        (tester) async {
+      final service = _MemoryService();
+      await _open(
+          tester, (_) => AppReportDialog(reports: _controller(service)));
+      final title = find.descendant(
+          of: find.byKey(const ValueKey('app-report-title')),
+          matching: find.byType(EditableText));
+      FocusNode titleFocus() => tester.widget<EditableText>(title).focusNode;
+
+      await tester.tap(find.byKey(const ValueKey('app-report-description')));
+      await tester.pump();
+      expect(titleFocus().hasFocus, isFalse);
+
+      await tester.tap(find.text(t.typeSuggestion));
+      await tester.pumpAndSettle();
+      expect(titleFocus().hasFocus, isTrue);
+      await _drainSnack(tester);
+    });
+
+    for (final kind in [PointerDeviceKind.mouse, PointerDeviceKind.touch]) {
+      testWidgets('#365: לחיצה חוזרת בסוג משאירה מיקוד ובחירה — $kind',
+          (tester) async {
+        await _open(tester,
+            (_) => AppReportDialog(reports: _controller(_MemoryService())));
+        final title = tester.widget<EditableText>(find.descendant(
+          of: find.byKey(const ValueKey('app-report-title')),
+          matching: find.byType(EditableText),
+        ));
+        await tester.tap(find.text(t.typeSuggestion), kind: kind);
+        await tester.pumpAndSettle();
+        expect(title.focusNode.hasFocus, isTrue);
+        title.controller.value = const TextEditingValue(
+          text: 'כותרת הדיווח',
+          selection: TextSelection(baseOffset: 1, extentOffset: 4),
+        );
+        await tester.pump();
+
+        await tester.tap(find.text(t.typeSuggestion), kind: kind);
+        await tester.pumpAndSettle();
+        expect(title.focusNode.hasFocus, isTrue);
+        expect(title.controller.selection,
+            const TextSelection(baseOffset: 1, extentOffset: 4));
+        expect(
+          tester
+              .widget<SegmentedButton<AppReportType>>(
+                  find.byType(SegmentedButton<AppReportType>))
+              .selected,
+          {AppReportType.suggestion},
+        );
+      },
+          variant: const TargetPlatformVariant(
+              {TargetPlatform.windows, TargetPlatform.macOS}));
+    }
+
+    testWidgets('#365: בחירה במקלדת אחרי לחיצה אינה מחזירה מיקוד לכותרת',
+        (tester) async {
+      await _open(tester,
+          (_) => AppReportDialog(reports: _controller(_MemoryService())));
+      await tester.tap(find.text(t.typeBug), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      final title = tester.widget<EditableText>(find.descendant(
+        of: find.byKey(const ValueKey('app-report-title')),
+        matching: find.byType(EditableText),
+      ));
+      expect(title.focusNode.hasFocus, isTrue);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      final segmentFocus =
+          Focus.of(tester.element(find.text(t.typeSuggestion)));
+      expect(segmentFocus.hasFocus, isTrue);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(segmentFocus.hasFocus, isTrue);
+      expect(title.focusNode.hasFocus, isFalse);
+      expect(
+        tester
+            .widget<SegmentedButton<AppReportType>>(
+                find.byType(SegmentedButton<AppReportType>))
+            .selected,
+        {AppReportType.suggestion},
+      );
+    },
+        variant: const TargetPlatformVariant(
+            {TargetPlatform.windows, TargetPlatform.macOS}));
+
     testWidgets('ללא סוג דיווח אין שליחה גם כשכל השדות מלאים', (tester) async {
       final service = _MemoryService();
       await _open(
@@ -749,6 +843,17 @@ void main() {
   });
 
   group('הכרטיס בהגדרות וחלון הניהול', () {
+    testWidgets('במחשב מנותק אין שורת ניהול הדיווחים, ויש טופס',
+        (tester) async {
+      final reports = _controller(_MemoryService());
+      await tester.pumpWidget(wrap(AppReportsSettingsCard(reports: reports)));
+      await reports.refresh();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('app-reports-manage')), findsNothing);
+      expect(find.byKey(const ValueKey('app-reports-problem')), findsOneWidget);
+    });
+
     testWidgets('הכרטיס מסכם את התור ומשנה את מצב הקריסה', (tester) async {
       final service = _MemoryService()..pending.add(_report('p1'));
       final settings = _MemorySettings();
@@ -860,46 +965,62 @@ void main() {
       expect(find.byTooltip(t.deleteButton), findsOneWidget);
     });
 
-    testWidgets('חיבור שלא נבדק — "בדוק חיבור" בודק, ובזמן הבדיקה מושבת', (
-      tester,
-    ) async {
-      final service = _MemoryService()..pending.add(_report('p1'));
-      final reports = _controller(service);
-      var checks = 0;
-      Widget page({required bool checking, bool readOnly = false}) =>
-          ReportsPage(
-            errorReports: null,
-            connection: null,
-            isUploadingAll: false,
-            busy: false,
-            reportsToCollect: 0,
-            onCollect: () {},
-            onUpload: null,
-            readOnly: readOnly,
-            appReports: reports,
-            onCheckConnection: readOnly ? null : () => checks++,
-            checkingConnection: checking,
-          );
-      await pumpScreen(tester, page(checking: false));
+    for (final details in [false, true]) {
+      testWidgets('סגירת דף הניהול סוגרת גם את הדו־שיח שלו (פרטים: $details)',
+          (tester) async {
+        final visible = ValueNotifier(true);
+        final service = _MemoryService()..pending.add(_report('p1'));
+        final panel =
+            AppReportsPage(reports: _controller(service), connection: true);
+        await pumpScreen(
+            tester,
+            ValueListenableBuilder<bool>(
+              valueListenable: visible,
+              builder: (context, show, child) =>
+                  show ? panel : const SizedBox(),
+            ));
+        await tester.pumpAndSettle();
+        await tester.tap(details
+            ? find.text(t.detailsButton)
+            : find.byKey(const ValueKey('app-reports-clear-pending')));
+        await tester.pumpAndSettle();
+        final title = find
+            .text(details ? t.detailsPendingTitle : t.clearPendingDialogTitle);
+        expect(title, findsOneWidget);
+        visible.value = false;
+        await tester.pumpAndSettle();
+        expect(title, findsNothing);
+        expect(service.pending, hasLength(1));
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('סיום שליחה אחרי סגירת דף הניהול אינו טוען אותו שוב',
+        (tester) async {
+      final visible = ValueNotifier(true);
+      final service = _MemoryService()
+        ..pending.add(_report('p1'))
+        ..flushGate = Completer<void>();
+      final panel =
+          AppReportsPage(reports: _controller(service), connection: true);
+      await pumpScreen(
+          tester,
+          ValueListenableBuilder<bool>(
+            valueListenable: visible,
+            builder: (context, show, child) => show ? panel : const SizedBox(),
+          ));
       await tester.pumpAndSettle();
-
-      final check = find.byKey(ShellKeys.reportsCheckConnection);
-      expect(check, findsOneWidget);
-      expect(find.byKey(const ValueKey('app-reports-flush')), findsNothing);
-      await tester.tap(check);
-      expect(checks, 1);
-
-      await pumpScreen(tester, page(checking: true));
+      await tester.tap(find.byKey(const ValueKey('app-reports-flush')));
+      expect(service.flushCalls, 1);
+      visible.value = false;
       await tester.pump();
-      expect(tester.widget<ActionButton>(check).onPressed, isNull);
-
-      await pumpScreen(tester, page(checking: false, readOnly: true));
-      await tester.pumpAndSettle();
-      expect(check, findsNothing);
+      service.flushGate!.complete();
+      await tester.pump();
+      expect(service.pendingListCalls, 1);
+      expect(tester.takeException(), isNull);
     });
 
-    // התור והטופס נכתבים ל-stateDir, שבכונן מוגן עובר למחשב עצמו.
-    testWidgets('כונן מוגן — הדיווחים של הכלי והטופס זמינים כרגיל', (
+    testWidgets('דף הניהול המחובר מציג תור, היסטוריה ופעולות שליחה ומחיקה', (
       tester,
     ) async {
       final service = _MemoryService()
@@ -908,17 +1029,7 @@ void main() {
       final reports = _controller(service);
       await pumpScreen(
         tester,
-        ReportsPage(
-          errorReports: null,
-          connection: true,
-          isUploadingAll: false,
-          busy: false,
-          reportsToCollect: 0,
-          onCollect: () {},
-          onUpload: null,
-          readOnly: true,
-          appReports: reports,
-        ),
+        AppReportsPage(reports: reports, connection: true),
       );
       await tester.pumpAndSettle();
 
@@ -929,6 +1040,32 @@ void main() {
         findsOneWidget,
       );
       expect(find.byTooltip(t.deleteButton), findsNWidgets(2));
+    });
+
+    testWidgets('דף הדיווחים הראשי — בלי התור וההיסטוריה, והטופס נשאר', (
+      tester,
+    ) async {
+      final service = _MemoryService()
+        ..pending.add(_report('p1'))
+        ..history.add(_report('s1'));
+      await pumpScreen(
+        tester,
+        ReportsPage(
+          errorReports: null,
+          connection: true,
+          isUploadingAll: false,
+          busy: false,
+          reportsToCollect: 0,
+          onCollect: () {},
+          onUpload: null,
+          appReports: _controller(service),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AppReportsPanel), findsNothing);
+      expect(find.byKey(const ValueKey('app-reports-flush')), findsNothing);
+      expect(find.byTooltip(t.deleteButton), findsNothing);
       final problem =
           tester.widget<AppRow>(find.byKey(ShellKeys.reportsProblem));
       expect(problem.subtitle, pages.repProblemBody);

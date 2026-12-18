@@ -46,6 +46,8 @@ void main() {
         size: size,
       );
 
+  Finder tooltipOf() => find.byKey(ShellKeys.synchronizeAllTooltip);
+
   Future<void> reveal(WidgetTester tester, Key key) async {
     await tester.scrollUntilVisible(
       find.byKey(key),
@@ -77,25 +79,25 @@ void main() {
             );
             final g = stringsOf(language).guide;
             await reveal(tester, ShellKeys.synchronizeAll);
-            expect(find.text(g.synchronizeAllTitle), findsOneWidget);
-            expect(find.text(g.synchronizeAllBody), findsOneWidget);
+            expect(find.text(g.synchronizeAllTitle), findsNothing);
+            expect(find.text(g.synchronizeAllBody), findsNothing);
+            expect(find.byKey(ShellKeys.synchronizeAllTooltip), findsOneWidget);
+            expect(find.text(g.synchronizeAllButton), findsOneWidget);
+            expect(
+              tester.widget<Tooltip>(tooltipOf()).message,
+              '${g.synchronizeAllTitle}\n${g.synchronizeAllBody}',
+            );
             expect(
               Directionality.of(
-                tester.element(find.byKey(ShellKeys.synchronizeAllNotice)),
+                tester.element(find.byKey(ShellKeys.synchronizeAllTooltip)),
               ),
               language == AppLanguage.hebrew
                   ? TextDirection.rtl
                   : TextDirection.ltr,
             );
-            for (final finder in [
-              find.text(g.synchronizeAllTitle),
-              find.text(g.synchronizeAllBody),
-              find.byKey(ShellKeys.synchronizeAll),
-            ]) {
-              final rect = tester.getRect(finder);
-              expect(rect.left, greaterThanOrEqualTo(0));
-              expect(rect.right, lessThanOrEqualTo(width));
-            }
+            final rect = tester.getRect(find.byKey(ShellKeys.synchronizeAll));
+            expect(rect.left, greaterThanOrEqualTo(0));
+            expect(rect.right, lessThanOrEqualTo(width));
             await tester.tap(find.byKey(ShellKeys.synchronizeAll));
             expect(starts, 1);
             expect(ordinaryDownloads, 0);
@@ -119,7 +121,7 @@ void main() {
         );
         await reveal(tester, ShellKeys.synchronizeAll);
         expect(find.text(stringsOf(language).guide.synchronizeAllBody),
-            findsOneWidget);
+            findsNothing);
         await tester.tap(find.byKey(ShellKeys.synchronizeAll));
         expect(calls, 1);
       } finally {
@@ -127,6 +129,16 @@ void main() {
       }
     });
   }
+
+  testWidgets('read-only drive hides the sync button', (tester) async {
+    try {
+      await show(tester, scenario: 'readonly');
+      expect(find.byKey(ShellKeys.synchronizeAll), findsNothing);
+      expect(find.byKey(ShellKeys.synchronizeAllTooltip), findsNothing);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
 
   testWidgets('unavailable sync remains disabled', (tester) async {
     var calls = 0;
@@ -177,8 +189,10 @@ void main() {
         actions: actions,
       );
       await reveal(tester, ShellKeys.cancelSynchronization);
-      expect(find.text(stringsOf().guide.synchronizeAllCancelling),
-          findsOneWidget);
+      expect(
+        tester.widget<Tooltip>(tooltipOf()).message,
+        contains(stringsOf().guide.synchronizeAllCancelling),
+      );
       final button = tester
           .widget<ActionButton>(find.byKey(ShellKeys.cancelSynchronization));
       expect(button.onPressed, isNull);

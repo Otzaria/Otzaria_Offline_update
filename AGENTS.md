@@ -856,12 +856,20 @@ full DB included.
   The pre-click bound must include the unpruned fallback: local manifests cannot
   guarantee that the later online fetch succeeds (`mirrorDownloadBytesBound`).
   Personal and readable-schema downloads never prune.
+- **Drop a mirror jump only when verified steps preserve its offline routes.**
+  Overlapping v42 patches cost about 1.4 GB for a 252 MB update (#386).
+  `MirrorReleasesClient` checks actual manifest compatibility, DB content hashes
+  and planner outcomes for each full DB. Jumps readable on older schemas than
+  the routes being compared stay. Ambiguous, personal and limited exports keep
+  their jumps.
+  The cheap size bound covers the unfiltered case. The exact probe shares the
+  export filter and each export reuses its validated manifests.
 
 **"Personal update" is the one setting that changes what a download brings.**
 `AppSettings.personalUpdateMode` → `LibraryManager.personalUpdateMode` →
 `LibraryMirrorExporter.export(fromVersion:)`: only the patches from the user's own
 DB version upwards, and **no full DB** (`personalReleases`). Patch arcs that start
-below that version are filtered here, in `PersonalReleasesClient`, since the engine
+below that version are filtered here, in `MirrorReleasesClient`, since the engine
 is not changed from this repo (#327). Personal mode exists because
 carrying ~1.5GB to update a machine already at v20 is what users objected to (forum
 post 33695). Four things hold it together:
@@ -1928,12 +1936,24 @@ the plugins tile and a bar at the top of the store with "update all" (one delive
 time, `pluginUpdateDeliverySpacing` apart). `PluginsModuleController.newPlugins`,
 `newPluginsForHome`, `AppSession.newPluginsForHome`, `PluginMeta(isNew:)`.
 
+**A plugin that needs an external service brings its installers on the drive,
+for the host OS only.** The site marks it `hasService` and lists installers
+per OS/arch at `/api/service-plugins/<id>`. `PluginServiceSync` (after the
+plugin sync, never fatal) fetches only `Platform.operatingSystem`'s files into
+`plugins/services/<id>/`, outside `files/` so `pruneUnusedFiles` ignores them
+(maintainer decision 2026-12-08: a Windows-filled drive has no macOS installer).
+Each installer has a site-supplied SHA-256. Verify it during download and
+before opening the explicitly confirmed installer (or ZIP archive). Detection is the site's probe
+`127.0.0.1:<port>/.well-known/otzaria-service`, which works offline.
+`PluginServiceMirror`, `PluginServiceDetector`, `PluginServiceInstaller`,
+`screens/plugins/plugin_service_dialog.dart`.
+
 ### 5.7 Custom apps
 
 **A custom app learns how to detect itself.** The form cannot ask "where will this
 install" or "what is the exe called" — on the online machine, where the record is
 created, the program is not installed. `InstallLearner` snapshots the uninstall
-registry *before* running the installer and looks for the key that was born. Five
+registry *before* running the installer and looks for the key that was born. Six
 load-bearing details:
 
 - **A re-install does not create a new key**, and that is the common case. The first
@@ -1959,6 +1979,14 @@ load-bearing details:
   the single-fresh guess, and the poll then gives up rather than adopt it. A scan that
   throws mid-poll learns nothing: the held candidate has not settled yet. "No entry
   appeared" is normal — a portable program registers none.
+- **A wrong learned pattern heals only on unambiguous evidence (#203).** `learn`
+  requires one distinct app across all hint matches in born/changed entries, plus
+  its full name: descriptor, repo, or installer product stem (trailing noise removed).
+  No born/changed entry may support the saved pattern; an update alone is insufficient.
+  Unchanged entries and failed snapshots (`before` empty) are never evidence; no polls.
+  With a saved `exeName`, defer the whole repair unless the registry directory's
+  exe lookup returns normally; a half-repair would prevent retrying. A null result
+  clears the saved exe; a missing/throwing lookup keeps all old rules.
 - **The learned directory is never written to the record.** `descriptor.json` travels
   on the drive, so an absolute path in it is exactly the `otzaria_install_state.json`
   disease (§5.3). It goes to the per-host `locations.json` — for free, because
@@ -2479,9 +2507,11 @@ a category it did not show is not collected — it recounts instead) and **one**
 still decides *when*, but its `perform` only counts (`recountReportsToCollect`); nothing
 is collected without a click. The upload button appears only while some module's last
 online check succeeded (`onlineState` / `connectionOf`); otherwise only a caption says
-reports are waiting. The same page hosts the launcher's own reports (`AppReportsPanel`:
-queue, history, issue links) and "report a problem with this tool" (`AppReportDialog`);
-Settings keeps only the crash mode, a link to the page and the report form. Paths, table
+reports are waiting. The same page keeps "report a problem with this tool"
+(`AppReportDialog`). The launcher's own queue, history and delete (`AppReportsPanel` behind
+`AppReportsRoute`) live **under Settings**, behind the safer-mode password, and
+the row appears only on a machine whose online check succeeded: an offline
+machine never sees what is waiting to be sent (#390, #392). Paths, table
 layout and the transaction are tabulated in `error_reports_manager/README.md`.
 
 **The report dialog attaches images by file picker or Ctrl+V.** `ImageClipboard` (`image_clipboard.dart`) reads the Windows clipboard by FFI — registered "PNG", `CF_HDROP` image files, `CF_DIB`/`CF_DIBV5` encoded to PNG by `dibToPng` — and goes through the picker's limits. Ctrl+V attaches only when the clipboard holds an image and no text, so pasting text is untouched. macOS has no paste: no plugin, so no button.

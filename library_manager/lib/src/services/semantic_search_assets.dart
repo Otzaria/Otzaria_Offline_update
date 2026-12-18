@@ -731,8 +731,8 @@ class SemanticSearchAssets {
                 expectedSize: job.file.size,
                 expectedSha256: job.file.sha256,
                 resumeToken: job.file.sha256,
-                // The engine verifies a prefix before resuming: bytes arriving
-                // end that asset's local-work stage.
+                // The engine reports verification before or after a response
+                // body. A network retry can require a final full-file hash.
                 onProgress: (done, total) {
                   showLocalWork(job.dest, null);
                   slot.report(done, total);

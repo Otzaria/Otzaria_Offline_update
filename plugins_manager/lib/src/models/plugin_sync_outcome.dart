@@ -9,6 +9,7 @@ class PluginSyncOutcome {
     required this.catalog,
     required this.fetched,
     required this.skipped,
+    this.serviceInstallersFetched = 0,
     this.failed = const [],
     this.incompleteMedia = const [],
     this.storageFailure,
@@ -26,6 +27,8 @@ class PluginSyncOutcome {
 
   /// כמה לא נגעו ברשת — כבר מעודכנים במראה.
   final int skipped;
+
+  final int serviceInstallersFetched;
 
   /// שמות התוספים שקובץ ההתקנה שלהם התבקש ולא ירד. המראה עדיין חסרה
   /// אותם, ולכן בדיקת הרשת הבאה תדווח עליהם שוב — וזה נכון.

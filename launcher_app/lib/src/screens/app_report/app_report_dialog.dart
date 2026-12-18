@@ -61,6 +61,9 @@ class _AppReportDialogState extends State<AppReportDialog> {
   late final AppReportForm _form =
       AppReportForm(reports: widget.reports, trigger: AppReportTrigger.manual);
   late final _title = TextEditingController(text: _form.title);
+  final _titleFocus = FocusNode();
+  // מקלדת לא מחזירה מיקוד לכותרת, כדי לא לשבש ניווט בחצים.
+  bool _typeByPointer = false;
   final _description = TextEditingController();
   final _steps = TextEditingController();
   late final _email = TextEditingController(text: _form.email);
@@ -135,6 +138,7 @@ class _AppReportDialogState extends State<AppReportDialog> {
     _form.removeListener(_onFormChanged);
     _form.dispose();
     _title.dispose();
+    _titleFocus.dispose();
     _description.dispose();
     _steps.dispose();
     _email.dispose();
@@ -280,18 +284,31 @@ class _AppReportDialogState extends State<AppReportDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _fieldLabel(context, FluentIcons.tag_24_regular, t.typeLabel),
-        AppSegmentedControl<AppReportType>(
-          options: [
-            for (final type in AppReportType.values)
-              SegmentOption(
-                value: type,
-                label: appReportTypeLabel(t, type),
-                icon: appReportTypeIcon(type),
-              ),
-          ],
-          currentValue: form.type,
-          expandToFillWidth: true,
-          onChanged: enabled ? (type) => form.update(type: type) : null,
+        // לחיצה בסוג שכבר נבחר אינה מפעילה onChanged, וגם היא שומרת מיקוד.
+        TextFieldTapRegion(
+          child: Listener(
+            onPointerDown: (_) => _typeByPointer = true,
+            onPointerUp: (_) => scheduleMicrotask(() => _typeByPointer = false),
+            onPointerCancel: (_) => _typeByPointer = false,
+            child: AppSegmentedControl<AppReportType>(
+              options: [
+                for (final type in AppReportType.values)
+                  SegmentOption(
+                    value: type,
+                    label: appReportTypeLabel(t, type),
+                    icon: appReportTypeIcon(type),
+                  ),
+              ],
+              currentValue: form.type,
+              expandToFillWidth: true,
+              onChanged: enabled
+                  ? (type) {
+                      form.update(type: type);
+                      if (_typeByPointer) _titleFocus.requestFocus();
+                    }
+                  : null,
+            ),
+          ),
         ),
         if (form.invalidField == 'type')
           Text(
@@ -305,6 +322,7 @@ class _AppReportDialogState extends State<AppReportDialog> {
         RtlTextField(
           key: const ValueKey('app-report-title'),
           controller: _title,
+          focusNode: _titleFocus,
           enabled: enabled,
           autofocus: true,
           decoration: _decoration(

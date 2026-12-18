@@ -142,8 +142,6 @@ class HomePage extends StatelessWidget {
               ..._driveNotices(context),
               ..._notices(context),
               ..._libraryNotices(context),
-              if (model.showSynchronizeAll && !model.readOnly)
-                _synchronizeAllBanner(context),
               if (foundNothingText(context, model) case final text?)
                 NoticeBanner(
                   key: ShellKeys.heroFoundNothing,
@@ -155,6 +153,9 @@ class HomePage extends StatelessWidget {
                 ),
             ],
             links: _welcomeLinks(context),
+            syncButton: model.showSynchronizeAll && !model.readOnly
+                ? _synchronizeAllButton(context)
+                : null,
             onDownload: actions.onDownload,
             onHelp: actions.onHelp,
             onAndroid: model.showAndroid
@@ -165,8 +166,6 @@ class HomePage extends StatelessWidget {
         }
         const padding = LayoutConstraints.pagePadding;
         final below = [
-          if (model.showSynchronizeAll && !model.readOnly)
-            _synchronizeAllBanner(context),
           ..._libraryNotices(context),
           if (model.showsNewPlugins) _newPluginsBanner(context),
           if (model.showsPendingPluginDecisions)
@@ -188,6 +187,9 @@ class HomePage extends StatelessWidget {
                   actions: actions,
                   narrow: narrow,
                   progress: taskProgress,
+                  syncButton: model.showSynchronizeAll && !model.readOnly
+                      ? _synchronizeAllButton(context)
+                      : null,
                 ),
                 if (below.isNotEmpty) ...[
                   const SizedBox(height: 12),
@@ -221,34 +223,34 @@ class HomePage extends StatelessWidget {
     );
   }
 
-  Widget _synchronizeAllBanner(BuildContext context) {
+  /// כפתור אחד; ההסבר רק בריחוף. בזמן סנכרון הוא הופך לביטול.
+  Widget _synchronizeAllButton(BuildContext context) {
     final g = context.strings.guide;
-    return NoticeBanner(
-      key: ShellKeys.synchronizeAllNotice,
-      leading: const IconTile(icon: FluentIcons.arrow_sync_24_regular),
-      title: model.synchronizationCancelling
-          ? g.synchronizeAllCancelling
-          : model.synchronizingAll
-              ? g.synchronizeAllRunning
-              : g.synchronizeAllTitle,
-      body: g.synchronizeAllBody,
-      actions: [
-        if (model.synchronizingAll)
-          ActionButton.neutral(
-            key: ShellKeys.cancelSynchronization,
-            text: g.synchronizeAllCancel,
-            onPressed: model.canCancelSynchronization
-                ? actions.onCancelSynchronization
-                : null,
-          )
-        else
-          ActionButton.neutral(
-            key: ShellKeys.synchronizeAll,
-            text: g.synchronizeAllButton,
-            onPressed:
-                model.canSynchronizeAll ? actions.onSynchronizeAll : null,
-          ),
-      ],
+    final running = model.synchronizingAll;
+    final title = model.synchronizationCancelling
+        ? g.synchronizeAllCancelling
+        : running
+            ? g.synchronizeAllRunning
+            : g.synchronizeAllTitle;
+    return Tooltip(
+      key: ShellKeys.synchronizeAllTooltip,
+      message: '$title\n${g.synchronizeAllBody}',
+      child: running
+          ? ActionButton.neutral(
+              key: ShellKeys.cancelSynchronization,
+              text: g.synchronizeAllCancel,
+              icon: FluentIcons.arrow_sync_24_regular,
+              onPressed: model.canCancelSynchronization
+                  ? actions.onCancelSynchronization
+                  : null,
+            )
+          : ActionButton.neutral(
+              key: ShellKeys.synchronizeAll,
+              text: g.synchronizeAllButton,
+              icon: FluentIcons.arrow_sync_24_regular,
+              onPressed:
+                  model.canSynchronizeAll ? actions.onSynchronizeAll : null,
+            ),
     );
   }
 
@@ -639,6 +641,18 @@ class _HeroSpec {
 
   /// "המחשב הזה · אוצריא X". במחשב לא מחובר שבכונן שלו אין חדש — בלעדיה.
   final bool eyebrow;
+
+  _HeroSpec withAction(Widget action) => _HeroSpec(
+        title: title,
+        body: body,
+        items: items,
+        total: total,
+        free: free,
+        notes: notes,
+        extra: extra,
+        eyebrow: eyebrow,
+        actions: [...actions, action],
+      );
 }
 
 class _Hero extends StatelessWidget {
@@ -647,12 +661,14 @@ class _Hero extends StatelessWidget {
     required this.actions,
     required this.narrow,
     this.progress,
+    this.syncButton,
   });
 
   final HomeViewModel model;
   final HomeActions actions;
   final bool narrow;
   final Widget? progress;
+  final Widget? syncButton;
 
   HomeGuidance get _g => model.guidance;
 
@@ -661,7 +677,7 @@ class _Hero extends StatelessWidget {
     final pad = narrow
         ? const EdgeInsets.all(24)
         : const EdgeInsets.symmetric(horizontal: 32, vertical: 28);
-    final spec = _withDownload(context, _spec(context));
+    final spec = _withSync(_withDownload(context, _spec(context)));
 
     return Container(
       key: ShellKeys.hero,
@@ -684,6 +700,12 @@ class _Hero extends StatelessWidget {
     );
   }
 
+  _HeroSpec _withSync(_HeroSpec spec) {
+    final button = syncButton;
+    if (button == null) return spec;
+    return spec.withAction(button);
+  }
+
   /// הורדה שאינה מה שהגיבור מציג נשארת נגישה בכפתור משלה.
   _HeroSpec _withDownload(BuildContext context, _HeroSpec spec) {
     final t = context.strings.task;
@@ -693,23 +715,12 @@ class _Hero extends StatelessWidget {
             ? t.showDownloadResult
             : null;
     if (text == null) return spec;
-    return _HeroSpec(
-      title: spec.title,
-      body: spec.body,
-      items: spec.items,
-      total: spec.total,
-      free: spec.free,
-      notes: spec.notes,
-      extra: spec.extra,
-      eyebrow: spec.eyebrow,
-      actions: [
-        ...spec.actions,
-        ActionButton.ghost(
-          key: ShellKeys.heroShowDownload,
-          text: text,
-          onPressed: actions.onShowDownload,
-        ),
-      ],
+    return spec.withAction(
+      ActionButton.ghost(
+        key: ShellKeys.heroShowDownload,
+        text: text,
+        onPressed: actions.onShowDownload,
+      ),
     );
   }
 
@@ -2050,9 +2061,7 @@ class _Tiles extends StatelessWidget {
                         )
                       : (
                           StatusKind.updateAvailable,
-                          g.chipReportsToSend(
-                            m.reportsToSend + m.toolReportsPending,
-                          ),
+                          g.chipReportsToSend(m.reportsToSend),
                           FluentIcons.send_16_regular,
                         ),
         ),

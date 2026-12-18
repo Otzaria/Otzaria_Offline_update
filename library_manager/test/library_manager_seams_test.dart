@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -8,6 +9,8 @@ import 'package:library_manager/library_manager.dart';
 import 'package:library_manager/src/services/recent_library_releases_client.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
+
+import 'support/biographies_fixture.dart';
 
 class _FakeGuard extends OtzariaProcessGuard {
   _FakeGuard({required this.running});
@@ -200,9 +203,29 @@ void main() {
       'id': name.hashCode.abs(),
     };
 
+    final cards = biographyBundle('v0.5.0');
+    const links = BiographyMapFixture();
+    final companionBytes = 400 + 30 + 20 + cards.length + links.bytes.length;
+
     final companionsApi = MockClient((request) async {
       final url = request.url.toString();
       if (companionsDown) return http.Response('', 503);
+      final mapData = links.response(request.url);
+      if (mapData != null) return http.Response.bytes(mapData, 200);
+      if (url == CompanionAssetsMirror.biographiesReleaseApi) {
+        return http.Response(
+          jsonEncode({
+            'tag_name': 'v0.5.0',
+            'assets': [
+              {
+                ...companionAsset('biographies-app.json.gz', cards.length),
+                'digest': 'sha256:${sha256.convert(cards)}',
+              },
+            ],
+          }),
+          200,
+        );
+      }
       if (url.contains('/repos/Otzaria/otzaria-library/')) {
         return http.Response(
           jsonEncode({
@@ -287,7 +310,10 @@ void main() {
     test('newest full DB, every patch and the pending companions — the older '
         'full DB and unrelated assets do not count', () async {
       final library = manager();
-      expect(await peekAndBound(library), 2 + 100 + 1000 + 2 + 50 + 450);
+      expect(
+        await peekAndBound(library),
+        2 + 100 + 1000 + 2 + 50 + companionBytes,
+      );
 
       // החישוב עצמו אינו פונה לרשת — רק ההצצות שלפניו.
       final before = releaseRequests;
@@ -295,7 +321,7 @@ void main() {
         library.peekedDownloadBytesBound,
         () => MockClient((request) async => fail('network: ${request.url}')),
       );
-      expect(again, 2 + 100 + 1000 + 2 + 50 + 450);
+      expect(again, 2 + 100 + 1000 + 2 + 50 + companionBytes);
       expect(releaseRequests, before);
     });
 
@@ -333,7 +359,7 @@ void main() {
         }),
       );
 
-      expect(await peekAndBound(library), 2 + 100 + 2 + 50 + 450);
+      expect(await peekAndBound(library), 2 + 100 + 2 + 50 + companionBytes);
     });
 
     test(
@@ -348,7 +374,7 @@ void main() {
         // מצב אישי בלי מחשב רשום מוריד כמו הרגיל — אותו חסם.
         expect(
           await peekAndBound(manager(personal: true)),
-          2 + 100 + 1000 + 2 + 50 + 450,
+          2 + 100 + 1000 + 2 + 50 + companionBytes,
         );
 
         releases.insert(
@@ -430,7 +456,10 @@ void main() {
         'new manifests only by name — the larger of the two routes',
         () async {
           await registered(7);
-          expect(await peekAndBound(manager(personal: true)), 1000 + 450);
+          expect(
+            await peekAndBound(manager(personal: true)),
+            1000 + companionBytes,
+          );
         },
       );
 
@@ -439,7 +468,7 @@ void main() {
         final library = manager(personal: true);
         heldManifest(library);
         // ה-manifest כבר בכונן: יורד רק קובץ העדכון.
-        expect(await peekAndBound(library), 100 + 450);
+        expect(await peekAndBound(library), 100 + companionBytes);
       });
 
       test('a held manifest marked fullRebase is not a route', () async {
@@ -459,7 +488,7 @@ void main() {
             else
               asset,
         ];
-        expect(await peekAndBound(library), 1000 + 450);
+        expect(await peekAndBound(library), 1000 + companionBytes);
       });
 
       void resize(String name, int size, {String? rename}) =>
@@ -478,7 +507,7 @@ void main() {
           final library = manager(personal: true);
           heldManifest(library);
           resize('patch-v7-v8.db.zst', 900 << 20);
-          expect(await peekAndBound(library), 1000 + 450);
+          expect(await peekAndBound(library), 1000 + companionBytes);
         },
       );
 
@@ -489,7 +518,7 @@ void main() {
           resize('patch-v7-v8.db.zst', 900 << 20);
           expect(
             await peekAndBound(manager(personal: true)),
-            2 + (900 << 20) + 450,
+            2 + (900 << 20) + companionBytes,
           );
         },
       );
@@ -506,7 +535,7 @@ void main() {
         // אחת — ולכן הגדול מבין השניים, לא המסד המלא בלבד.
         expect(
           await peekAndBound(manager(personal: true)),
-          2 + (900 << 20) + 2 + 50 + 450,
+          2 + (900 << 20) + 2 + 50 + companionBytes,
         );
       });
 
@@ -520,14 +549,20 @@ void main() {
           'patch-v5-v8.db.zst': 5000,
           'seforim.db.zst': 1000,
         });
-        expect(await peekAndBound(manager(personal: true)), 1000 + 450);
+        expect(
+          await peekAndBound(manager(personal: true)),
+          1000 + companionBytes,
+        );
       });
 
       test(
         'no chain from the registered version, even by name — the full DB',
         () async {
           await registered(5);
-          expect(await peekAndBound(manager(personal: true)), 1000 + 450);
+          expect(
+            await peekAndBound(manager(personal: true)),
+            1000 + companionBytes,
+          );
         },
       );
 
@@ -547,7 +582,7 @@ void main() {
           library.peekedDownloadBytesBound,
           () => MockClient((request) async => fail('network: ${request.url}')),
         );
-        expect(again, 1000 + 450);
+        expect(again, 1000 + companionBytes);
         expect(drive.listSync(recursive: true).length, before);
         expect(Directory(library.mirrorDir).existsSync(), isFalse);
       });
@@ -572,7 +607,7 @@ void main() {
 
       expect(
         await peekAndBound(manager()),
-        1800 * mib + 30 * mib + 3 * 2 + 450,
+        1800 * mib + 30 * mib + 3 * 2 + companionBytes,
       );
     });
 
@@ -595,7 +630,10 @@ void main() {
 
       // בלי ה-manifest בכונן — לפי השמות v7 מגיעה ל-v8, ולכן נספר.
       final library = manager();
-      expect(await peekAndBound(library), 1000 + stubSize + 345 + 2 + 50 + 450);
+      expect(
+        await peekAndBound(library),
+        1000 + stubSize + 345 + 2 + 50 + companionBytes,
+      );
 
       putOnDrive(
         library,
@@ -603,7 +641,7 @@ void main() {
         'patch-v7-v8.db.zst.manifest.json',
         stub,
       );
-      expect(await peekAndBound(library), 1000 + 2 + 450);
+      expect(await peekAndBound(library), 1000 + 2 + companionBytes);
     });
 
     test('patches the drive already knows to be unusable — schema or patch '
@@ -633,7 +671,7 @@ void main() {
         }),
       ];
 
-      expect(await peekAndBound(library), 1000 + 450);
+      expect(await peekAndBound(library), 1000 + companionBytes);
     });
 
     test('an older complete full DB on the drive that may be reused means no '
@@ -648,7 +686,7 @@ void main() {
           if ((asset as Map)['name'] != 'patch-v7-v8.db.zst.manifest.json')
             asset,
       ];
-      expect(await peekAndBound(library), 1000 + 100 + 2 + 450);
+      expect(await peekAndBound(library), 1000 + 100 + 2 + companionBytes);
     });
 
     test(
@@ -671,7 +709,7 @@ void main() {
 
         expect(
           await peekAndBound(manager()),
-          1800 * mib + 600 * mib + 1 + 2 + 2 + 450,
+          1800 * mib + 600 * mib + 1 + 2 + 2 + companionBytes,
         );
       },
     );
@@ -692,7 +730,10 @@ void main() {
           }),
         ];
         final library = manager();
-        expect(await peekAndBound(library), 1000 + 100 + 2 + 50 + 2 + 450);
+        expect(
+          await peekAndBound(library),
+          1000 + 100 + 2 + 50 + 2 + companionBytes,
+        );
 
         // המייצא שומר את המורכב בשם הארכיון; גודלו רק במניפסט שברשת.
         putOnDrive(library, 'v7-20261011', 'seforim.db.zst', 900);
@@ -860,7 +901,7 @@ void main() {
 
       test('an empty drive: at least the real download, without the v27 '
           'patches that are slower than a DB swap', () async {
-        final bound = (await peekAndBound(historyManager()))! - 450;
+        final bound = (await peekAndBound(historyManager()))! - companionBytes;
         final v27Patches = sizesOf(
           (name) => name.startsWith('patch-') && name.endsWith('-v27.db.zst'),
         );
@@ -881,8 +922,8 @@ void main() {
           () => companionsApi,
         );
 
-        expect(probed, greaterThanOrEqualTo(realLibrary + 450));
-        expect(probed, lessThan(realLibrary + 450 + 20000));
+        expect(probed, greaterThanOrEqualTo(realLibrary + companionBytes));
+        expect(probed, lessThan(realLibrary + companionBytes + 20000));
         expect(bound, greaterThanOrEqualTo(probed!));
       });
 

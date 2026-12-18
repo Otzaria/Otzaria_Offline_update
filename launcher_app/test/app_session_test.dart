@@ -32,6 +32,7 @@ import 'package:launcher_app/src/services/background_priority.dart';
 import 'package:launcher_app/src/services/byte_size.dart';
 import 'package:launcher_app/src/services/library_handoff_store.dart';
 import 'package:launcher_app/src/services/notices_seen_store.dart';
+import 'package:launcher_app/src/services/plugin_groups_store.dart';
 import 'package:launcher_app/src/services/sleep_inhibitor.dart';
 import 'package:launcher_app/src/settings/app_settings.dart';
 import 'package:launcher_app/src/settings/safer_mode.dart';
@@ -175,6 +176,51 @@ void main() {
     for (var i = 0; i < 200 && !done(); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
+  }
+
+  for (final mirrorLocked in [false, true]) {
+    test(
+        'locked drive keeps its plugin groups visible: mirrorLocked=$mirrorLocked',
+        () async {
+      final drive = Directory(p.join(tempDir.path, 'drive'))..createSync();
+      final machine = Directory(p.join(tempDir.path, 'machine'))..createSync();
+      const group = PluginGroup(name: 'Drive group', ids: ['plugin-a']);
+      await PluginGroupsStore(drive.path).save([group]);
+      await PluginGroupsStore(machine.path).save([
+        const PluginGroup(name: 'Unrelated machine group', ids: ['plugin-b']),
+      ]);
+      final s = AppSession(
+        dataDir: drive.path,
+        stateDir: mirrorLocked ? drive.path : machine.path,
+        prefsDir: machine.path,
+        settings: settings,
+        prompts: prompts,
+        readOnly: true,
+        mirrorLocked: mirrorLocked,
+        runningLocator: const _NeverRunningLocator(),
+        otzariaManager: _linuxOtzaria(
+          dataDir: drive.path,
+          stateDir: machine.path,
+        ),
+      );
+      sessions.add(s);
+      s.otzaria.status = OtzariaModuleStatus.upToDate;
+      await s.plugins.load();
+
+      expect(s.plugins.groups.map((g) => g.name), ['Drive group']);
+      await s.plugins.deleteGroup(s.plugins.groups.single);
+      expect(s.plugins.groups.map((g) => g.name), ['Drive group']);
+      s.plugins.plugins = [
+        StorePlugin.fromApi(
+            const {'id': 'plugin-a'}, 'https://example.invalid'),
+      ];
+      s.plugins.selectPlugins(s.plugins.plugins);
+      expect(await s.plugins.saveSelectionAsGroup('New group'), isFalse);
+      expect((await PluginGroupsStore(drive.path).load()).map((g) => g.name),
+          ['Drive group']);
+      expect((await PluginGroupsStore(machine.path).load()).map((g) => g.name),
+          ['Unrelated machine group']);
+    });
   }
 
   test('startup reads wait for the first frame', () async {
@@ -1337,6 +1383,36 @@ void main() {
         expect(s.tasks.hasTask, isFalse);
         expect(notices.marked, isEmpty);
         expect(s.semanticConsentUnanswered, isTrue);
+      });
+
+      test('עדכון שהתחיל בזמן הבדיקה — לא זורק ולא פותח משימה שנייה (#384)',
+          () async {
+        final gate = Completer<void>();
+        final notices = _GatedNoticesStore(gate.future);
+        final s = withPendingConsent(notices);
+        final pending = s.updateHere(const [GuidanceItem.library]);
+        await Future<void>.delayed(Duration.zero);
+        final id = s.tasks.startUpdateHere(const [GuidanceItem.library]);
+        gate.complete();
+        await pending;
+
+        expect(s.tasks.isCurrentUpdate(id), isTrue);
+        expect(prompts.calls, isNot(contains('askSemantic')));
+      });
+
+      test('שתי לחיצות בזמן קריאת ההסכמה שואלות ורושמות תשובה פעם אחת',
+          () async {
+        final gate = Completer<void>();
+        final notices = _GatedNoticesStore(gate.future);
+        final s = withPendingConsent(notices);
+        final first = s.updateHere(const [GuidanceItem.library]);
+        final second = s.answerSemanticConsent();
+        gate.complete();
+        await Future.wait([first, second]);
+
+        expect(
+            prompts.calls.where((call) => call == 'askSemantic'), hasLength(1));
+        expect(notices.marked, [answered]);
       });
 
       test('הסכמה שלא נכתבה (אין אוצריא לכתוב אליה) — לא נרשמת', () async {
@@ -3649,6 +3725,53 @@ void main() {
     s.dispose();
     expect(calls, [true, false, true, false]);
   });
+
+  test('מסירת תוספים לאוצריא אינה מורידה עדיפות (#349, #385)', () {
+    final calls = <bool>[];
+    final bg = BackgroundPriority(
+      platformSwitch: (enter) {
+        calls.add(enter);
+        return true;
+      },
+    );
+    final sleep = SleepInhibitor(acquire: () => () {});
+    final s = session(background: bg, sleep: sleep);
+
+    s.plugins.updateAllRun = (done: 0, total: 2);
+    s.plugins.notifyListeners();
+    expect(s.longTaskRunning, isTrue);
+    expect(calls, isEmpty);
+
+    s.plugins.updateAllRun = null;
+    s.plugins.watchForInstall(
+      StorePlugin.fromApi({'id': 'a', 'name': 'a'}, 'https://example.invalid')
+          .copyWith(manifestId: 'a'),
+    );
+    expect(s.plugins.isInInstallWindow, isTrue);
+    expect(sleep.isActive, isTrue);
+    expect(calls, isEmpty);
+
+    s.library.downloadStatus = MirrorDownloadStatus.downloading;
+    s.library.notifyListeners();
+    expect(calls, [true]);
+    s.library.downloadStatus = MirrorDownloadStatus.done;
+    s.library.notifyListeners();
+    expect(calls, [true, false]);
+    expect(sleep.isActive, isTrue);
+  });
+}
+
+/// קריאת ההסכמה נתקעת עד [gate] — חלון הזמן שבו משימה אחרת יכולה להתחיל.
+class _GatedNoticesStore extends MemoryNoticesStore {
+  _GatedNoticesStore(this.gate);
+
+  final Future<void> gate;
+
+  @override
+  Future<bool> hasSeen(String key) async {
+    await gate;
+    return super.hasSeen(key);
+  }
 }
 
 /// הורדת לאנצ'ר מדומה: מתקדמת בצעדים, בודקת עצירה בין צעד לצעד, ומסתיימת

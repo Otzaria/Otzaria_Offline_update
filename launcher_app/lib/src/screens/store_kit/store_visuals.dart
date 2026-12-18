@@ -432,9 +432,13 @@ class StoreFilterChip extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                     ],
-                    Text(
-                      label,
-                      style: AppTextStyles.small.copyWith(color: foreground),
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.small.copyWith(color: foreground),
+                      ),
                     ),
                   ],
                 ),

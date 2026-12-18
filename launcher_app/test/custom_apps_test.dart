@@ -407,9 +407,41 @@ void main() {
       await tester.pump();
 
       expect(find.text(t.downloadingAllLabel(3, 4)), findsOneWidget);
-      expect(find.text('75%'), findsOneWidget);
+      expect(find.text('87%'), findsOneWidget);
       expect(find.text(formatBytesProgress(2048, 4096)!), findsOneWidget);
       expect(stateNotifications, 0);
+    });
+
+    testWidgets('הורדה יחידה בסבב: הפס מתקדם עם הבייטים (#397)', (
+      tester,
+    ) async {
+      await addApp(tester, id: 'gh', source: AppSourceKind.github);
+      controller.downloadAllTotal = 1;
+      controller.downloadAllDone = 0;
+      controller.downloadReceived = 50;
+      controller.downloadTotal = 100;
+
+      await pumpScreen(tester, CustomAppsScreen(controller: controller));
+
+      expect(find.text('50%'), findsOneWidget);
+    });
+
+    testWidgets('הורדה ללא גודל ידוע מציגה פעילות ואת הבייטים שהתקבלו', (
+      tester,
+    ) async {
+      await addApp(tester, id: 'gh', source: AppSourceKind.github);
+      controller.downloadAllTotal = 1;
+      controller.downloadAllDone = 0;
+      controller.downloadReceived = 2048;
+      controller.downloadTotal = 0;
+
+      await pumpScreen(tester, CustomAppsScreen(controller: controller));
+
+      final row = tester.widget<InfoProgressRow>(find.byType(InfoProgressRow));
+      expect(row.progress, isNull);
+      expect(find.text(formatBytesProgress(2048, 0)!), findsOneWidget);
+      expect(find.text(stringsOf().customApps.downloadingAllLabel(0, 1)),
+          findsOneWidget);
     });
   });
 

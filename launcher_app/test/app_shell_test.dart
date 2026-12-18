@@ -2404,8 +2404,7 @@ void main() {
         shellSource,
         contains(
           'Listenable.merge([\n'
-          '        s.errorReports,\n'
-          '        if (s.appReports != null) s.appReports!,',
+          '        s.errorReports,',
         ),
       );
     });
@@ -2413,7 +2412,7 @@ void main() {
     test('הבית נבנה מחדש כשאיש הקשר שבעזרה משתנה', () {
       expect(
         shellSource,
-        contains('        if (s.appReports != null) s.appReports!,\n'
+        contains('        s.errorReports,\n'
             '        s.faq,\n'),
       );
     });

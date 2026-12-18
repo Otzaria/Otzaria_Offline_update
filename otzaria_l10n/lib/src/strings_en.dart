@@ -2501,6 +2501,76 @@ class _Plugins extends PluginsStrings {
   String get actionsBlockedDelivering =>
       'Plugins are being sent to Otzaria. You can continue when sending finishes.';
   @override
+  String selectPluginTooltip(String name) => 'Select $name';
+  @override
+  String selectedCount(int count) => plural(count,
+      one: 'One plugin selected', many: '$count plugins selected');
+  @override
+  String get installSelectedButton => 'Install all selected';
+  @override
+  String selectedInstallableBody(int installable, int skipped) => skipped == 0
+      ? 'To install: $installable · sent to Otzaria, where you approve each one'
+      : 'To install: $installable · not sent from here (already installed, or cannot be '
+          'installed from here): $skipped';
+  @override
+  String get selectedNothingToInstallBody =>
+      'None of the selected plugins can be installed or updated from here.';
+  @override
+  String filterSelected(int count) => 'Selected ($count)';
+  @override
+  String get clearSelectionButton => 'Clear selection';
+  @override
+  String get selectAllShownButton => 'Select all shown';
+  @override
+  String get saveGroupButton => 'Save as group';
+  @override
+  String get saveGroupTitle => 'Save the selection as a group';
+  @override
+  String get saveGroupIntro =>
+      'The group is saved in your settings and will be here next time, so you '
+      'can select the same plugins in one click. A name that already exists '
+      'replaces that group.';
+  @override
+  String get groupNameLabel => 'Group name';
+  @override
+  String get groupNameRequired => 'Enter a name for the group';
+  @override
+  String get saveGroupConfirm => 'Save';
+  @override
+  String groupSavedSnack(String name) => 'The group "$name" was saved';
+  @override
+  String get groupsLabel => 'Saved groups';
+  @override
+  String groupChipLabel(String name, int count) => '$name ($count)';
+  @override
+  String deleteGroupTooltip(String name) => 'Delete the group "$name"';
+  @override
+  String deleteGroupPrompt(String name) =>
+      'Delete the group "$name"? The plugins themselves are not affected.';
+  @override
+  String get deleteGroupConfirm => 'Delete';
+  @override
+  String installSelectedSentSnack(int count) => plural(count,
+      one: 'The plugin was sent to Otzaria — approve it there',
+      many: '$count plugins were sent to Otzaria — approve them there');
+  @override
+  String installSelectedPartlySentSnack(int sent, String names) => plural(sent,
+      one: 'One plugin was sent to Otzaria — approve it there. '
+          'Not sent: $names',
+      many: '$sent plugins were sent to Otzaria — approve them there. '
+          'Not sent: $names');
+  @override
+  String installSelectedStoppedSnack(int sent) => plural(sent,
+      one: 'Installation stopped. One plugin was sent to Otzaria — approve it '
+          'there',
+      many: 'Installation stopped. $sent plugins were sent to Otzaria — '
+          'approve them there');
+  @override
+  String get installSelectedStoppedNoneSnack =>
+      'Installation stopped. Nothing was sent to Otzaria.';
+  @override
+  String get installSelectedStoppedPrefix => 'Installation stopped.';
+  @override
   String get howItWorksButton => 'How does this work?';
   @override
   String get updatesSentTitle =>
@@ -2515,6 +2585,89 @@ class _Plugins extends PluginsStrings {
   String get newChip => 'New';
   @override
   String get networkChip => 'Needs internet';
+  @override
+  String get serviceChip => 'Needs an external service';
+  @override
+  String get serviceSectionTitle => 'External service';
+  @override
+  String get serviceWarning =>
+      'The external program keeps running in the background even when '
+      'Otzaria is closed. Its maintenance, quality and resource use are up to '
+      'the developer. Removing the plugin does not remove the service. The '
+      "store's checks do not guarantee the absence of faults or security "
+      'risks.';
+  @override
+  String get serviceInstallButton =>
+      'Install the service (includes the plugin)';
+  @override
+  String get serviceInstallConfirmTitle => 'Install an external service';
+  @override
+  String get serviceInstallConfirmButton => 'Continue to install';
+  @override
+  String get serviceChecking =>
+      'Checking whether the service is already installed here…';
+  @override
+  String serviceDetectedCompatible(String version) =>
+      'The service is installed on this computer (version $version) and '
+      'matches the plugin. Installing the plugin is enough.';
+  @override
+  String serviceDetectedIncompatible(String version, String range) =>
+      'Version $version of the service is installed here, and the plugin '
+      'needs $range. Install the latest installer — it includes the plugin.';
+  @override
+  String get serviceNotDetected =>
+      'The service is not installed on this computer, or we could not detect '
+      'it. If it is already installed in a matching version, the plugin is '
+      'enough; otherwise install the service — the installer includes the '
+      'plugin.';
+  @override
+  String get serviceNotOnDrive =>
+      'The installer for this computer is not on the drive. Download it on a '
+      'computer with internet access.';
+  @override
+  String serviceVersionsLine(String service, String plugin, String range) =>
+      'Service version: $service · Store Store plugin version: $plugin · The plugin '
+      'works with service version $range';
+  @override
+  String get serviceInstallDoneSnack => 'The service installer finished';
+  @override
+  String get serviceInstallOpenedSnack =>
+      'The service installer opened. Complete it to install the service and '
+      'the plugin.';
+  @override
+  String serviceInstallFailedSnack(String error) =>
+      'Installing the service failed: $error';
+  @override
+  String get serviceOptionsButton => 'Install options';
+  @override
+  String get servicePluginOnlyTitle => 'Plugin only';
+  @override
+  String servicePluginOnlyBody(String range) =>
+      'Suitable when the service is already installed on this computer in '
+      'version $range.';
+  @override
+  String get serviceInfoUnavailable =>
+      'The drive has no service details for the plugin version selected for this computer.';
+  @override
+  String serviceCpu(String arch) => 'Processor: ${switch (arch) {
+        'x64' => 'x64 (Intel / AMD)',
+        'arm64' => 'ARM64',
+        'x86' => 'x86 (32-bit)',
+        'universal' => 'Universal',
+        _ => arch,
+      }}';
+  @override
+  String serviceMinOs(String os) => 'Minimum system: $os';
+  @override
+  String get serviceOpenArchive => 'Open installer archive';
+  @override
+  String get serviceArchiveOpened =>
+      'The archive opened. Extract the files and follow the developer’s installation instructions.';
+  @override
+  String get serviceNeedsManualInstall =>
+      'Choose an installation option on the plugin page.';
+  @override
+  String get serviceInstallerButton => 'Install the service';
   @override
   String get installInOtzariaButton => 'Install in Otzaria';
   @override
@@ -3826,6 +3979,13 @@ class _LibraryDomain extends LibraryDomainStrings {
   @override
   String get companionDictionaryName => 'Fuzzy-search dictionary';
   @override
+  String get companionBiographiesName => 'Biographies of sages and authors';
+  @override
+  String get companionBiographyLinksName => 'Book links to author biographies';
+  @override
+  String get companionBiographiesDataRootMissing =>
+      'The Otzaria data folder could not be located. The biographies cannot be installed.';
+  @override
   String get companionSemanticName => 'Smart search';
   @override
   String get semanticIncompatibleUpdateTool =>
@@ -4298,6 +4458,35 @@ class _PluginsDomain extends PluginsDomainStrings {
   String get whatStoreStructure => 'the store structure';
   @override
   String whatCategory(String slug) => 'the $slug category';
+  @override
+  String get whatServiceInfo => "the plugin's service details";
+  @override
+  String serviceInfoUnreadable(String plugin) =>
+      'The service details of $plugin are invalid; the service was not '
+      'downloaded';
+  @override
+  String serviceDownloadFailed(String plugin, String error) =>
+      'The service of $plugin was not downloaded: $error';
+  @override
+  String serviceInstallerMissing(String name) =>
+      'The installer file $name is not on the drive';
+  @override
+  String serviceInstallerUnsupported(String name) =>
+      'The file type of $name cannot be installed';
+  @override
+  String serviceInstallerExit(int code) =>
+      'The service installer finished with code $code';
+  @override
+  String serviceInstallerStartFailed(String error) =>
+      'Could not start the service installer: $error';
+  @override
+  String get serviceElevationDeclined =>
+      'Installing needs administrator permission, which was not given';
+  @override
+  String get serviceInstallCancelled => 'Installing the service was cancelled';
+  @override
+  String get serviceInstallerNotOnDrive =>
+      'The installer for this computer is not on the drive';
   @override
   String get responseNotPluginList =>
       'The site response is not a valid plugin list';

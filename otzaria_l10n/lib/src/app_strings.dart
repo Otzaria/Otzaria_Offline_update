@@ -1318,12 +1318,62 @@ abstract class PluginsStrings {
   String get actionsBlockedElsewhere;
   String get syncBlockedSnack;
   String get actionsBlockedDelivering;
+  String selectPluginTooltip(String name);
+  String selectedCount(int count);
+  String get installSelectedButton;
+  String selectedInstallableBody(int installable, int skipped);
+  String get selectedNothingToInstallBody;
+  String filterSelected(int count);
+  String get clearSelectionButton;
+  String get selectAllShownButton;
+  String get saveGroupButton;
+  String get saveGroupTitle;
+  String get saveGroupIntro;
+  String get groupNameLabel;
+  String get groupNameRequired;
+  String get saveGroupConfirm;
+  String groupSavedSnack(String name);
+  String get groupsLabel;
+  String groupChipLabel(String name, int count);
+  String deleteGroupTooltip(String name);
+  String deleteGroupPrompt(String name);
+  String get deleteGroupConfirm;
+  String installSelectedSentSnack(int count);
+  String installSelectedPartlySentSnack(int sent, String names);
+  String installSelectedStoppedSnack(int sent);
+  String get installSelectedStoppedNoneSnack;
+  String get installSelectedStoppedPrefix;
   String get howItWorksButton;
   String get updatesSentTitle;
   String get updatesSentBody;
   String installSentSnack(String pluginName);
   String get newChip;
   String get networkChip;
+  String get serviceChip;
+  String get serviceSectionTitle;
+  String get serviceWarning;
+  String get serviceInstallButton;
+  String get serviceInstallConfirmTitle;
+  String get serviceInstallConfirmButton;
+  String get serviceChecking;
+  String serviceDetectedCompatible(String version);
+  String serviceDetectedIncompatible(String version, String range);
+  String get serviceNotDetected;
+  String get serviceNotOnDrive;
+  String serviceVersionsLine(String service, String plugin, String range);
+  String get serviceInstallDoneSnack;
+  String get serviceInstallOpenedSnack;
+  String serviceInstallFailedSnack(String error);
+  String get serviceOptionsButton;
+  String get servicePluginOnlyTitle;
+  String servicePluginOnlyBody(String range);
+  String get serviceInfoUnavailable;
+  String serviceCpu(String arch);
+  String serviceMinOs(String os);
+  String get serviceInstallerButton;
+  String get serviceOpenArchive;
+  String get serviceArchiveOpened;
+  String get serviceNeedsManualInstall;
   String get installInOtzariaButton;
   String updateToButton(String version);
   String get saveFileButton;
@@ -1948,6 +1998,9 @@ abstract class LibraryDomainStrings {
   String get companionTalmudName;
   String get companionCatalogName;
   String get companionDictionaryName;
+  String get companionBiographiesName;
+  String get companionBiographyLinksName;
+  String get companionBiographiesDataRootMissing;
   String get companionSemanticName;
 
   /// קובצי החיפוש החכם שבמראה אינם ניתנים להתקנה; ההסבר תלוי במי שצריך לזוז.
@@ -2165,6 +2218,17 @@ abstract class PluginsDomainStrings {
   String get whatStoreStructure;
   String whatCategory(String slug);
   String get responseNotPluginList;
+
+  String get whatServiceInfo;
+  String serviceInfoUnreadable(String plugin);
+  String serviceDownloadFailed(String plugin, String error);
+  String serviceInstallerMissing(String name);
+  String serviceInstallerUnsupported(String name);
+  String serviceInstallerExit(int code);
+  String serviceInstallerStartFailed(String error);
+  String get serviceElevationDeclined;
+  String get serviceInstallCancelled;
+  String get serviceInstallerNotOnDrive;
 
   /// מחליפה את הטקסט הגולמי של `TimeoutException` בכל דיווח כשל רשת —
   /// "Future not completed" אינו אומר למשתמש דבר.

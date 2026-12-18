@@ -20,6 +20,7 @@ class WelcomeView extends StatelessWidget {
     this.busy = false,
     this.notices = const [],
     this.links = const [],
+    this.syncButton,
   });
 
   /// אין מכאן הורדה: אין אינטרנט, או שהכונן מוגן.
@@ -40,6 +41,9 @@ class WelcomeView extends StatelessWidget {
 
   /// דפים שיש להם מה להציג גם בכונן ריק מאוצריא (תוכנות נוספות, דיווחים).
   final List<({String label, VoidCallback onTap})> links;
+
+  /// "סנכרן הכל" — כפתור אחד; ההסבר בריחוף.
+  final Widget? syncButton;
 
   @override
   Widget build(BuildContext context) {
@@ -130,6 +134,7 @@ class WelcomeView extends StatelessWidget {
               textAlign: TextAlign.center,
             ),
           ];
+    if (syncButton case final button?) cta.add(button);
     if (onAndroid case final open?) {
       cta.add(ActionButton.ghost(
         text: context.strings.android.title,

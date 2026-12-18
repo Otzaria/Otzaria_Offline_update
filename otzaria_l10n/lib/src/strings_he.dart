@@ -2397,6 +2397,71 @@ class _Plugins extends PluginsStrings {
   String get actionsBlockedDelivering =>
       'תוספים נשלחים עכשיו לאוצריא. אפשר יהיה להמשיך כשהשליחה תסתיים.';
   @override
+  String selectPluginTooltip(String name) => 'סימון $name';
+  @override
+  String selectedCount(int count) =>
+      plural(count, one: 'תוסף אחד מסומן', many: '$count תוספים מסומנים');
+  @override
+  String get installSelectedButton => 'התקנת כל המסומנים';
+  @override
+  String selectedInstallableBody(int installable, int skipped) => skipped == 0
+      ? 'להתקנה: $installable · יישלחו לאוצריא, ושם מאשרים כל אחד'
+      : 'להתקנה: $installable · לא יישלחו מכאן (כבר מותקנים, או שאי אפשר להתקין '
+          'אותם מכאן): $skipped';
+  @override
+  String get selectedNothingToInstallBody =>
+      'אין בין המסומנים תוסף שאפשר להתקין או לעדכן מכאן.';
+  @override
+  String filterSelected(int count) => 'מסומנים ($count)';
+  @override
+  String get clearSelectionButton => 'ניקוי הסימון';
+  @override
+  String get selectAllShownButton => 'סימון כל המוצגים';
+  @override
+  String get saveGroupButton => 'שמירה כקבוצה';
+  @override
+  String get saveGroupTitle => 'שמירת הסימון כקבוצה';
+  @override
+  String get saveGroupIntro =>
+      'הקבוצה נשמרת בהגדרות ותופיע כאן גם בפעם הבאה, כדי לסמן את אותם תוספים '
+      'בלחיצה אחת. שם של קבוצה קיימת יחליף אותה.';
+  @override
+  String get groupNameLabel => 'שם הקבוצה';
+  @override
+  String get groupNameRequired => 'כתוב שם לקבוצה';
+  @override
+  String get saveGroupConfirm => 'שמירה';
+  @override
+  String groupSavedSnack(String name) => 'הקבוצה "$name" נשמרה';
+  @override
+  String get groupsLabel => 'קבוצות שמורות';
+  @override
+  String groupChipLabel(String name, int count) => '$name ($count)';
+  @override
+  String deleteGroupTooltip(String name) => 'מחיקת הקבוצה "$name"';
+  @override
+  String deleteGroupPrompt(String name) =>
+      'למחוק את הקבוצה "$name"? התוספים עצמם לא יושפעו.';
+  @override
+  String get deleteGroupConfirm => 'מחיקה';
+  @override
+  String installSelectedSentSnack(int count) => plural(count,
+      one: 'התוסף נשלח לאוצריא — אשר שם',
+      many: '$count תוספים נשלחו לאוצריא — אשר שם');
+  @override
+  String installSelectedPartlySentSnack(int sent, String names) => plural(sent,
+      one: 'תוסף אחד נשלח לאוצריא — אשר שם. לא נשלחו: $names',
+      many: '$sent תוספים נשלחו לאוצריא — אשר שם. לא נשלחו: $names');
+  @override
+  String installSelectedStoppedSnack(int sent) => plural(sent,
+      one: 'ההתקנה נעצרה. תוסף אחד נשלח לאוצריא — אשר שם',
+      many: 'ההתקנה נעצרה. $sent תוספים נשלחו לאוצריא — אשר שם');
+  @override
+  String get installSelectedStoppedNoneSnack =>
+      'ההתקנה נעצרה. לא נשלח דבר לאוצריא.';
+  @override
+  String get installSelectedStoppedPrefix => 'ההתקנה נעצרה.';
+  @override
   String get howItWorksButton => 'איך זה עובד?';
   @override
   String get updatesSentTitle => 'העדכונים נשלחו לאוצריא — אשר שם';
@@ -2410,6 +2475,81 @@ class _Plugins extends PluginsStrings {
   String get newChip => 'חדש';
   @override
   String get networkChip => 'דורש אינטרנט';
+  @override
+  String get serviceChip => 'דורש שירות חיצוני';
+  @override
+  String get serviceSectionTitle => 'שירות חיצוני';
+  @override
+  String get serviceWarning =>
+      'התוכנה החיצונית פועלת ברקע גם כשאוצריא סגורה. התחזוקה, האיכות וצריכת '
+      'המשאבים תלויות במפתח. הסרת התוסף אינה מסירה את השירות. בדיקות החנות '
+      'אינן מבטיחות היעדר תקלות או סיכוני אבטחה.';
+  @override
+  String get serviceInstallButton => 'התקנת השירות (כולל התוסף)';
+  @override
+  String get serviceInstallConfirmTitle => 'התקנת שירות חיצוני';
+  @override
+  String get serviceInstallConfirmButton => 'המשך להתקנה';
+  @override
+  String get serviceChecking => 'בודק אם השירות כבר מותקן במחשב הזה…';
+  @override
+  String serviceDetectedCompatible(String version) =>
+      'השירות מותקן במחשב הזה (גרסה ${_ltr(version)}) ותואם לתוסף. מספיק '
+      'להתקין את התוסף.';
+  @override
+  String serviceDetectedIncompatible(String version, String range) =>
+      'במחשב הזה מותקנת גרסה ${_ltr(version)} של השירות, והתוסף דורש גרסה '
+      '${_ltr(range)}. התקן את המתקין העדכני — הוא כולל גם את התוסף.';
+  @override
+  String get serviceNotDetected =>
+      'השירות אינו מותקן במחשב הזה, או שלא הצלחנו לזהות אותו. אם הוא כבר '
+      'מותקן בגרסה תואמת, מספיק התוסף; אחרת התקן את השירות — המתקין כולל גם '
+      'את התוסף.';
+  @override
+  String get serviceNotOnDrive =>
+      'מתקין השירות למחשב הזה אינו בכונן. יש להוריד אותו במחשב שמחובר '
+      'לאינטרנט.';
+  @override
+  String serviceVersionsLine(String service, String plugin, String range) =>
+      'גרסת השירות: ${_ltr(service)} · גרסת התוסף בחנות: ${_ltr(plugin)} · התוסף '
+      'עובד עם השירות בגרסה ${_ltr(range)}';
+  @override
+  String get serviceInstallDoneSnack => 'מתקין השירות הסתיים';
+  @override
+  String get serviceInstallOpenedSnack =>
+      'מתקין השירות נפתח. השלם אותו כדי להתקין את השירות והתוסף.';
+  @override
+  String serviceInstallFailedSnack(String error) =>
+      'התקנת השירות נכשלה: $error';
+  @override
+  String get serviceOptionsButton => 'אפשרויות התקנה';
+  @override
+  String get servicePluginOnlyTitle => 'התוסף בלבד';
+  @override
+  String servicePluginOnlyBody(String range) =>
+      'מתאים כשהשירות כבר מותקן במחשב בגרסה ${_ltr(range)}.';
+  @override
+  String get serviceInfoUnavailable =>
+      'בכונן אין פרטי שירות שמתאימים לגרסת התוסף שנבחרה למחשב הזה.';
+  @override
+  String serviceCpu(String arch) => 'מעבד: ${_ltr(switch (arch) {
+        'x64' => 'x64 (Intel / AMD)',
+        'arm64' => 'ARM64',
+        'x86' => 'x86 (32 ביט)',
+        'universal' => 'אוניברסלי',
+        _ => arch,
+      })}';
+  @override
+  String serviceMinOs(String os) => 'מערכת מינימלית: ${_ltr(os)}';
+  @override
+  String get serviceOpenArchive => 'פתיחת ארכיון ההתקנה';
+  @override
+  String get serviceArchiveOpened =>
+      'ארכיון ההתקנה נפתח. חלץ את הקבצים והפעל את המתקין לפי הוראות המפתח.';
+  @override
+  String get serviceNeedsManualInstall => 'יש לבחור אפשרות התקנה בדף התוסף.';
+  @override
+  String get serviceInstallerButton => 'התקנת השירות';
   @override
   String get installInOtzariaButton => 'התקנה באוצריא';
   @override
@@ -3606,6 +3746,14 @@ class _LibraryDomain extends LibraryDomainStrings {
   @override
   String get companionDictionaryName => 'מילון החיפוש המקורב';
   @override
+  String get companionBiographiesName => 'ביוגרפיות של חכמים ומחברים';
+  @override
+  String get companionBiographyLinksName =>
+      'קישורים מהספרים לביוגרפיות המחברים';
+  @override
+  String get companionBiographiesDataRootMissing =>
+      'תיקיית הנתונים של אוצריא לא נמצאה. לא ניתן להתקין את הביוגרפיות.';
+  @override
   String get companionSemanticName => 'החיפוש החכם';
   @override
   String get semanticIncompatibleUpdateTool =>
@@ -4053,6 +4201,33 @@ class _PluginsDomain extends PluginsDomainStrings {
   String get whatStoreStructure => 'מבנה החנות';
   @override
   String whatCategory(String slug) => 'הקטגוריה $slug';
+  @override
+  String get whatServiceInfo => 'פרטי השירות של התוסף';
+  @override
+  String serviceInfoUnreadable(String plugin) =>
+      'פרטי השירות של התוסף $plugin אינם תקינים, והשירות לא ירד';
+  @override
+  String serviceDownloadFailed(String plugin, String error) =>
+      'השירות של התוסף $plugin לא ירד: $error';
+  @override
+  String serviceInstallerMissing(String name) =>
+      'קובץ המתקין ${_ltr(name)} אינו בכונן';
+  @override
+  String serviceInstallerUnsupported(String name) =>
+      'סוג הקובץ של ${_ltr(name)} אינו נתמך להתקנה';
+  @override
+  String serviceInstallerExit(int code) =>
+      'מתקין השירות הסתיים בקוד ${_ltr('$code')}';
+  @override
+  String serviceInstallerStartFailed(String error) =>
+      'לא ניתן להפעיל את מתקין השירות: $error';
+  @override
+  String get serviceElevationDeclined =>
+      'ההתקנה דורשת הרשאת מנהל, והיא לא ניתנה';
+  @override
+  String get serviceInstallCancelled => 'התקנת השירות בוטלה';
+  @override
+  String get serviceInstallerNotOnDrive => 'מתקין השירות למחשב הזה אינו בכונן';
   @override
   String get responseNotPluginList => 'תשובת האתר אינה רשימת תוספים תקינה';
   @override

@@ -88,6 +88,494 @@ void main() {
       );
     });
 
+    test('רגרסיה #203: כללים שנלמדו בטעות מתוכנה אחרת נלמדים מחדש', () async {
+      final ocrDir = p.join(tempMirrorRoot(), 'Windows OCR');
+      final zayitDir = p.join(tempMirrorRoot(), 'Zayit');
+      writeFile(p.join(zayitDir, 'Zayit.exe'));
+      final before = [
+        entry('ocr', 'Windows 11 OCR', installDir: ocrDir),
+        entry('zayit', 'Zayit 0.6.13', installDir: zayitDir),
+      ];
+      final now = [
+        before.first,
+        entry('zayit', 'Zayit 0.6.14', installDir: zayitDir)
+      ];
+
+      final learned = await learnerWith(rounds: [now], exe: 'Zayit.exe').learn(
+        descriptor: descriptor(
+          name: 'Zayit',
+          detect: AppDetectRules(
+            exeName: 'ocr.exe',
+            registryDisplayName:
+                RegistryDisplayNamePattern.fromDisplayName('Windows 11 OCR'),
+          ),
+        ),
+        before: before,
+        installerFileName: 'Zayit-0.6.14-windows-x64.exe',
+      );
+
+      expect(learned.rules?.exeName, 'Zayit.exe');
+      expect(
+        RegistryDisplayNamePattern.matches(
+            learned.rules!.registryDisplayName!, 'Zayit'),
+        isTrue,
+      );
+      expect(learned.installDir, zayitDir);
+    });
+
+    test('שם עברי ו-DisplayName אנגלי תקין אינם נדרסים ואינם ממתינים',
+        () async {
+      final before = [entry('{Z}', 'Zayit', installDir: r'C:\Z')];
+      final now = [
+        ...before,
+        entry('{VC}', 'Microsoft Visual C++ 2015', installDir: r'C:\VC'),
+      ];
+      var started = 0;
+
+      final learned =
+          await learnerWith(rounds: [now], onStart: () => started++).learn(
+        descriptor: descriptor(
+          name: 'זית',
+          detect: AppDetectRules(
+            exeName: 'Zayit.exe',
+            registryDisplayName:
+                RegistryDisplayNamePattern.fromDisplayName('Zayit'),
+          ),
+        ),
+        before: before,
+        installerFileName: 'Setup.exe',
+      );
+
+      expect(learned.rules, isNull);
+      expect(started, 0);
+    });
+
+    test('רישום ישן ולא קשור שמזכיר את השם אינו דורס כללים תקינים', () async {
+      final before = [
+        entry('{J}', 'Oracle JDK 21', installDir: r'C:J'),
+        entry('{U}', 'Java Auto Updater', installDir: r'C:U'),
+      ];
+      var started = 0;
+
+      final learned = await learnerWith(
+        rounds: [before],
+        exe: 'jusched.exe',
+        onStart: () => started++,
+      ).learn(
+        descriptor: descriptor(
+          name: 'Java',
+          detect: AppDetectRules(
+            exeName: 'java.exe',
+            registryDisplayName:
+                RegistryDisplayNamePattern.fromDisplayName('Oracle JDK 21'),
+          ),
+        ),
+        before: before,
+      );
+
+      expect(learned.rules, isNull);
+      expect(started, 0);
+    });
+
+    for (final helperWasInstalled in [false, true]) {
+      test(
+          'כלל תקין שהרישום שלו השתנה נשמר לצד מעדכן Java: $helperWasInstalled',
+          () async {
+        final before = [
+          entry('jdk', 'Oracle JDK 21', installDir: r'C:\JDK'),
+          if (helperWasInstalled)
+            entry('updater', 'Java Auto Updater 1.0',
+                installDir: r'C:\Updater'),
+        ];
+        final now = [
+          entry('jdk', 'Oracle JDK 22', installDir: r'C:\JDK'),
+          entry('updater', 'Java Auto Updater 2.0', installDir: r'C:\Updater'),
+        ];
+
+        final learned =
+            await learnerWith(rounds: [now], exe: 'jusched.exe').learn(
+          descriptor: descriptor(
+            name: 'Java',
+            detect: AppDetectRules(
+              exeName: 'java.exe',
+              registryDisplayName:
+                  RegistryDisplayNamePattern.fromDisplayName('Oracle JDK 21'),
+            ),
+          ),
+          before: before,
+          installerFileName: 'Setup.exe',
+        );
+
+        expect(learned.rules, isNull);
+        expect(learned.installDir, isNull);
+      });
+    }
+
+    for (final helperWasInstalled in [false, true]) {
+      test(
+          'התקנה חוזרת בלי שינוי JDK אינה מחליפה אותו ב-Java Auto Updater: $helperWasInstalled',
+          () async {
+        final jdk = entry('jdk', 'Oracle JDK 21', installDir: r'C:\JDK');
+        final before = [
+          jdk,
+          if (helperWasInstalled)
+            entry('updater', 'Java Auto Updater 1.0',
+                installDir: r'C:\Updater'),
+        ];
+        final now = [
+          jdk,
+          entry('updater', 'Java Auto Updater 2.0', installDir: r'C:\Updater'),
+        ];
+
+        final learned =
+            await learnerWith(rounds: [now], exe: 'jusched.exe').learn(
+          descriptor: descriptor(
+            name: 'Java',
+            detect: AppDetectRules(
+              exeName: 'java.exe',
+              registryDisplayName:
+                  RegistryDisplayNamePattern.fromDisplayName('Oracle JDK 21'),
+            ),
+          ),
+          before: before,
+          installerFileName: 'Setup.exe',
+        );
+
+        expect(learned.rules, isNull);
+        expect(learned.installDir, isNull);
+      });
+    }
+
+    for (final source in [
+      (name: 'Scripture Reader', repo: null, installer: 'Setup.exe'),
+      (name: 'ספרייה', repo: 'Scripture-Reader', installer: 'Setup.exe'),
+      (
+        name: 'ספרייה',
+        repo: null,
+        installer: 'Scripture-Reader-2.0-windows-x64.exe'
+      ),
+    ]) {
+      test('מילה אחת משם מלא אינה זהות שמחליפה כלל שמור: $source', () async {
+        final before = [entry('calibre', 'Calibre', installDir: r'C:\Calibre')];
+        final now = [
+          ...before,
+          entry('reader', 'Reader 2.0', installDir: r'C:\Reader')
+        ];
+        final learned =
+            await learnerWith(rounds: [now], exe: 'reader.exe').learn(
+          descriptor: AppDescriptor(
+            id: 'org.example.reader',
+            name: source.name,
+            sourceKind: source.repo == null
+                ? AppSourceKind.manual
+                : AppSourceKind.github,
+            github: source.repo == null
+                ? null
+                : GithubSource(
+                    owner: 'example', repo: source.repo!, assetPattern: r'.*'),
+            detect: AppDetectRules(
+              exeName: 'calibre.exe',
+              registryDisplayName:
+                  RegistryDisplayNamePattern.fromDisplayName('Calibre'),
+            ),
+          ),
+          before: before,
+          installerFileName: source.installer,
+        );
+        expect(learned.rules, isNull);
+        expect(learned.installDir, isNull);
+      });
+    }
+
+    for (final source in [
+      (
+        name: 'זית',
+        repo: null,
+        installer: 'Zayit-0.6.14-windows-arm64-nsis.exe',
+        registryName: 'Zayit'
+      ),
+      (
+        name: 'זית',
+        repo: 'Zayit',
+        installer: 'Setup.exe',
+        registryName: 'Zayit'
+      ),
+      (
+        name: 'My App',
+        repo: null,
+        installer: 'Setup.exe',
+        registryName: 'My App'
+      ),
+      (
+        name: 'היישום שלי',
+        repo: null,
+        installer: 'My-App-Setup-1.4.2-windows-x64.exe',
+        registryName: 'My App'
+      ),
+    ]) {
+      test('זהות מלאה מרפאת גם עם שם עברי או שם מורכב: $source', () async {
+        final before = [entry('ocr', 'Windows 11 OCR')];
+        final now = [
+          ...before,
+          entry('app', '${source.registryName} 2.0', installDir: r'C:\App')
+        ];
+        final learned = await learnerWith(rounds: [now], exe: 'app.exe').learn(
+          descriptor: AppDescriptor(
+            id: 'org.example.app',
+            name: source.name,
+            sourceKind: source.repo == null
+                ? AppSourceKind.manual
+                : AppSourceKind.github,
+            github: source.repo == null
+                ? null
+                : GithubSource(
+                    owner: 'example', repo: source.repo!, assetPattern: r'.*'),
+            detect: AppDetectRules(
+              exeName: 'ocr.exe',
+              registryDisplayName:
+                  RegistryDisplayNamePattern.fromDisplayName('Windows 11 OCR'),
+            ),
+          ),
+          before: before,
+          installerFileName: source.installer,
+        );
+        expect(learned.rules?.exeName, 'app.exe');
+        expect(
+            RegistryDisplayNamePattern.matches(
+                learned.rules!.registryDisplayName!,
+                '${source.registryName} 3.0'),
+            isTrue);
+      });
+    }
+
+    test('רמז ארוך אינו מסתיר תוכנה אחרת שתואמת לרמז קצר באותה שכבה', () async {
+      final before = [entry('ocr', 'Windows 11 OCR')];
+      final now = [
+        ...before,
+        entry('app', 'MyApp 2.0', installDir: r'C:\App'),
+        entry('other', 'OtherApp 2.0', installDir: r'C:\Other'),
+      ];
+      final learned = await learnerWith(rounds: [now], exe: 'other.exe').learn(
+        descriptor: AppDescriptor(
+          id: 'org.example.app',
+          name: 'MyApp',
+          sourceKind: AppSourceKind.github,
+          github: const GithubSource(
+              owner: 'example', repo: 'OtherApp', assetPattern: r'.*'),
+          detect: AppDetectRules(
+            exeName: 'ocr.exe',
+            registryDisplayName:
+                RegistryDisplayNamePattern.fromDisplayName('Windows 11 OCR'),
+          ),
+        ),
+        before: before,
+      );
+      expect(learned.rules, isNull);
+      expect(learned.installDir, isNull);
+    });
+
+    test('מפתח חדש ומפתח שהשתנה שתואמים לשם אינם ראיה יחידה', () async {
+      final before = [
+        entry('ocr', 'Windows 11 OCR'),
+        entry('app', 'MyApp 1.0', installDir: r'C:\App'),
+      ];
+      final now = [
+        before.first,
+        entry('app', 'MyApp 2.0', installDir: r'C:\App'),
+        entry('helper', 'MyApp Helper 1.0', installDir: r'C:\Helper'),
+      ];
+
+      final learned = await learnerWith(rounds: [now], exe: 'helper.exe').learn(
+        descriptor: descriptor(
+          name: 'MyApp',
+          detect: AppDetectRules(
+            exeName: 'ocr.exe',
+            registryDisplayName:
+                RegistryDisplayNamePattern.fromDisplayName('Windows 11 OCR'),
+          ),
+        ),
+        before: before,
+      );
+
+      expect(learned.rules, isNull);
+      expect(learned.installDir, isNull);
+    });
+
+    test('מפתח חדש ומפתח שהשתנה לאותה תוכנה נשארים ראיה יחידה', () async {
+      final before = [
+        entry('ocr', 'Windows 11 OCR'),
+        entry('app32', 'MyApp 1.0', installDir: r'C:\App'),
+      ];
+      final now = [
+        before.first,
+        entry('app32', 'MyApp 2.0', installDir: r'C:\App'),
+        entry('app64', 'MyApp 2.0', installDir: r'c:\app'),
+      ];
+
+      final learned = await learnerWith(rounds: [now], exe: 'myapp.exe').learn(
+        descriptor: descriptor(
+          name: 'MyApp',
+          detect: AppDetectRules(
+            exeName: 'ocr.exe',
+            registryDisplayName:
+                RegistryDisplayNamePattern.fromDisplayName('Windows 11 OCR'),
+          ),
+        ),
+        before: before,
+      );
+
+      expect(learned.rules?.exeName, 'myapp.exe');
+      expect(
+        RegistryDisplayNamePattern.matches(
+            learned.rules!.registryDisplayName!, 'MyApp 3.0'),
+        isTrue,
+      );
+    });
+
+    for (final scanFails in [false, true]) {
+      test('כשל סריקת exe אינו הוכחה שאין קובץ הרצה: $scanFails', () async {
+        final before = [entry('ocr', 'Windows 11 OCR')];
+        final dir = p.join(tempMirrorRoot(), 'Zayit');
+        if (scanFails) writeFile(p.join(dir, 'Zayit.exe'));
+        var scans = 0;
+        var slept = Duration.zero;
+        final learner = InstallLearner(
+          lookupUninstallEntries: () async {
+            scans++;
+            return [...before, entry('zayit', 'Zayit', installDir: dir)];
+          },
+          lookupExe: (_, __) async {
+            if (scanFails) throw StateError('אין הרשאה');
+            return null;
+          },
+          sleep: (duration) async => slept += duration,
+        );
+
+        final learned = await learner.learn(
+          descriptor: descriptor(
+            name: 'Zayit',
+            detect: AppDetectRules(
+              exeName: 'Zayit.exe',
+              registryDisplayName:
+                  RegistryDisplayNamePattern.fromDisplayName('Windows 11 OCR'),
+            ),
+          ),
+          before: before,
+        );
+
+        if (scanFails) {
+          expect(learned.rules, isNull);
+          expect(learned.installDir, isNull);
+        } else {
+          expect(learned.rules?.exeName, isNull);
+          expect(
+            RegistryDisplayNamePattern.matches(
+                learned.rules!.registryDisplayName!, 'Zayit'),
+            isTrue,
+          );
+        }
+        expect(scans, 1);
+        expect(slept, Duration.zero);
+      });
+    }
+
+    for (final failure in ['throws', 'no lookup', 'no directory']) {
+      test('תיקון שנדחה בגלל סריקה חסרה יכול להצליח בהתקנה הבאה: $failure',
+          () async {
+        final before = [entry('ocr', 'Windows 11 OCR')];
+        final now = [
+          ...before,
+          entry('zayit', 'Zayit 1.0',
+              installDir: failure == 'no directory' ? null : r'C:\Zayit')
+        ];
+        final original = descriptor(
+          name: 'Zayit',
+          detect: AppDetectRules(
+            exeName: 'OCR.exe',
+            registryDisplayName:
+                RegistryDisplayNamePattern.fromDisplayName('Windows 11 OCR'),
+          ),
+        );
+        final failed = await InstallLearner(
+          lookupUninstallEntries: () async => now,
+          lookupExe: failure == 'no lookup'
+              ? null
+              : (_, __) async => throw StateError('scan failed'),
+          sleep: noSleep,
+        ).learn(
+          descriptor: original,
+          before: before,
+        );
+        final saved =
+            original.copyWith(detect: failed.rules ?? original.detect);
+        final recovered = await learnerWith(rounds: [
+          [before.first, entry('zayit', 'Zayit 2.0', installDir: r'C:\Zayit')],
+        ], exe: 'Zayit.exe')
+            .learn(descriptor: saved, before: now);
+        expect(recovered.rules?.exeName, 'Zayit.exe');
+        expect(
+          RegistryDisplayNamePattern.matches(
+              recovered.rules!.registryDisplayName!, 'Zayit'),
+          isTrue,
+        );
+        expect(failed.rules, isNull);
+        expect(failed.installDir, isNull);
+      });
+    }
+
+    test('צילום ריק לפני ההתקנה אינו הופך רישום ישן לעדות', () async {
+      final old = [
+        entry('{J}', 'Oracle JDK 21', installDir: r'C:\J'),
+        entry('{U}', 'Java Auto Updater', installDir: r'C:\U'),
+      ];
+
+      final learned = await learnerWith(rounds: [old]).learn(
+        descriptor: descriptor(
+          name: 'Java',
+          detect: AppDetectRules(
+            exeName: 'java.exe',
+            registryDisplayName:
+                RegistryDisplayNamePattern.fromDisplayName('Oracle JDK 21'),
+          ),
+        ),
+        before: const [],
+      );
+      expect(learned.rules, isNull);
+    });
+
+    test('תבנית קצרה משם התוכנה אינה נדרסת', () async {
+      final before = [entry('{G}', 'Go Programming Language 1.22')];
+
+      final learned = await learnerWith(rounds: [before]).learn(
+        descriptor: descriptor(
+          name: 'Golang',
+          detect: const AppDetectRules(
+            exeName: 'go.exe',
+            registryDisplayName: '^Go Programming Language',
+          ),
+        ),
+        before: before,
+      );
+      expect(learned.rules, isNull);
+    });
+
+    test('כללים תואמים לשם התוכנה אינם נלמדים מחדש', () async {
+      final before = [entry('{A}', 'MyApp 1.0', installDir: r'C:\A')];
+
+      final learned = await learnerWith(rounds: [before]).learn(
+        descriptor: descriptor(
+          name: 'MyApp',
+          detect: AppDetectRules(
+            exeName: 'myapp.exe',
+            registryDisplayName:
+                RegistryDisplayNamePattern.fromDisplayName('MyApp 1.0'),
+          ),
+        ),
+        before: before,
+      );
+      expect(learned.rules, isNull);
+    });
+
     test('רישום קיים ששמו אינו קשור לתוכנה אינו נלמד', () async {
       final before = [entry('{OTHER}_is1', 'Runtime 1.0', installDir: r'C:\R')];
 
@@ -471,6 +959,7 @@ void main() {
 
       final learned = await learner.learn(
         descriptor: descriptor(
+          name: 'MyApp',
           detect: const AppDetectRules(
             exeName: 'app.exe',
             registryDisplayName: '^MyApp',
@@ -532,6 +1021,7 @@ void main() {
 
     await learnerWith(onStart: () => started++).learn(
       descriptor: descriptor(
+        name: 'MyApp',
         detect: const AppDetectRules(
           exeName: 'app.exe',
           registryDisplayName: '^MyApp',
