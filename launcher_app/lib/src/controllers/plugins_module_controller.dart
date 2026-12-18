@@ -1809,9 +1809,12 @@ class PluginsModuleController extends ChangeNotifier
         for (final plugin in newPlugins) plugin.id,
       }..retainAll({for (final plugin in plugins) plugin.id});
 
-  int get newForStoreCount => plugins
-      .where((p) => inActiveSection(p) && _newForStoreIds.contains(p.id))
-      .length;
+  int get newForStoreCount {
+    final ids = _newForStoreIds;
+    return plugins
+        .where((p) => inActiveSection(p) && ids.contains(p.id))
+        .length;
+  }
 
   /// מה שסומן "חדש" בהרצה הזו — השבב נשאר עד סוף ההרצה, גם אחרי הרישום.
   final Set<String> _newThisRun = {};

@@ -93,6 +93,13 @@ void main() {
     test('אין אסימון', () => expectRejected(null));
   });
 
+  test('אסימון לגרסה אחרת נדחה בלי לקרוא את הארכיון', () async {
+    stale();
+    File(archive).deleteSync();
+    await PluginTrustSidecar.sync(archive, _token, version: '9.9.9');
+    expect(sidecar.existsSync(), isFalse);
+  });
+
   test('אסימון של גרסה אחרת לא מועתק לארכיון של גרסה ישנה', () async {
     final older = p.join(temp.path, 'plugin-1.1.0.otzplugin');
     File(older).writeAsStringSync('older archive');

@@ -60,17 +60,16 @@ abstract final class PluginTrustSidecar {
     required String version,
   }) async {
     final file = File(pathFor(archivePath));
-    if (token == null ||
-        !matchesArtifact(
-          token,
-          version: version,
-          sha256: await _hashOf(archivePath),
-        )) {
+    final payload = token == null ? null : decodePayload(token);
+    if (payload == null ||
+        payload['v'] != 2 ||
+        payload['version'] != version ||
+        payload['sha256'] != await _hashOf(archivePath)) {
       if (!await file.exists()) return false;
       await file.delete();
       return true;
     }
-    final bytes = ascii.encode(token);
+    final bytes = ascii.encode(token!);
     if (await file.exists() && _same(await file.readAsBytes(), bytes)) {
       return false;
     }

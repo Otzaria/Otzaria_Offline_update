@@ -207,6 +207,20 @@ void main() {
       expect(File(archiveOf('a', '1.0.0')).existsSync(), isTrue);
     });
 
+    test('שרת ישן אינו מוחק קובץ אמון שכבר נמצא במראה', () async {
+      final site = _Site([_remote(trustToken: tokenOf('1.0.0'))]);
+      await manager(site).sync();
+      site.plugins = [
+        _remote(
+          isVerified: null,
+          aiTorahContent: null,
+          trustToken: null,
+        )
+      ];
+      await manager(site).sync();
+      expect(sidecarOf('a', '1.0.0').readAsStringSync(), tokenOf('1.0.0'));
+    });
+
     test('הגיזום משאיר את הקובץ של ארכיון שנשאר ומוחק עם ארכיון שנמחק',
         () async {
       final site = _Site([_remote(trustToken: tokenOf('1.0.0'))]);

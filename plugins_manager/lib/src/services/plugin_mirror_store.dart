@@ -182,6 +182,7 @@ class PluginMirrorStore {
   /// מיישר את ה-`.otztrust` שליד כל ארכיון לאסימון שבקטלוג: כותב, מעדכן או
   /// מוחק. קובץ נעול מדולג ומתיישר בסנכרון הבא.
   Future<void> syncTrustSidecars(StorePlugin plugin) async {
+    if (plugin.trustToken == null && !plugin.trustMarksKnown) return;
     for (final entry in plugin.localFiles.entries) {
       if (!await hasInstallableBuild(entry.value)) continue;
       try {
