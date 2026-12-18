@@ -195,6 +195,37 @@ void main() {
       expect(result.needsNewerOtzaria, isFalse);
     });
 
+    test('אוצריא שקוראת סכמה 7 אינה מקבלת את סכמה 8', () async {
+      await writeMirror('v43', [
+        'seforim-schema7.db.zst',
+        'seforim-schema8.db.zst',
+      ]);
+
+      final result = await check(appVersion: '1.0.0');
+
+      expect(result.readableDbSchemaVersion, 7);
+      expect(result.plan?.fullDbAsset?.name, 'seforim-schema7.db.zst');
+      expect(result.needsNewerOtzaria, isFalse);
+    });
+
+    test('C1 שמצהיר על סכמה 8 מקבל את סכמה 8', () async {
+      await writeMirror('v43', [
+        'seforim-schema7.db.zst',
+        'seforim-schema8.db.zst',
+      ]);
+      final root = p.join(home, '.local', 'share', 'otzaria');
+      await Directory(root).create(recursive: true);
+      await File(p.join(root, OtzariaCapabilities.fileName)).writeAsString(
+        jsonEncode({'appVersion': '1.0.0', 'readableDbSchemaVersion': 8}),
+      );
+
+      final result = await check(appVersion: '1.0.0');
+
+      expect(result.readableDbSchemaVersion, 8);
+      expect(result.plan?.fullDbAsset?.name, 'seforim-schema8.db.zst');
+      expect(result.needsNewerOtzaria, isFalse);
+    });
+
     test('אוצריא לא ידועה — ההתנהגות הקודמת, הסכמה הגבוהה הנתמכת', () async {
       await writeMirror('v31', ['seforim.db.zst', 'seforim-schema6.db.zst']);
 
