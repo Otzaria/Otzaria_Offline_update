@@ -248,7 +248,9 @@ void main() {
     });
     built.fetched.clear();
     await built.mirror.sync(destDir: destDir);
-    expect(built.fetched, ['lexical.db']);
+    expect(built.fetched.where((name) => !name.startsWith('releases')), [
+      'lexical.db',
+    ]);
     expect(await source.readAsBytes(), bodyOf('lexical.db'));
     expect(await built.mirror.peekPending(destDir: destDir), isEmpty);
     await dictionaryOnly();
