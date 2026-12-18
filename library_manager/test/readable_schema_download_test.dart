@@ -455,7 +455,10 @@ void main() {
             as Map<String, dynamic>;
     final listed = <String>{
       for (final url in (index['files'] as Map).keys)
-        Uri.parse(url as String).pathSegments.skip(4).join('/'),
+        if ((url as String).startsWith(
+          'https://github.com/Otzaria/SeforimLibrary/',
+        ))
+          Uri.parse(url).pathSegments.skip(4).join('/'),
     };
     expect(listed, await mirroredAssets());
     for (final entry in (index['files'] as Map).values) {

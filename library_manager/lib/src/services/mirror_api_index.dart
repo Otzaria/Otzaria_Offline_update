@@ -6,6 +6,9 @@ import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
 import 'atomic_file.dart';
+import 'companion_assets.dart';
+import 'companion_assets_mirror.dart';
+import 'library_changes_notes.dart';
 
 /// נכס שהכונן באמת מחזיק. [path] יחסי לשורש המראה (`mirror/`), עם `/`.
 class MirrorApiAsset {
@@ -53,6 +56,34 @@ class MirrorApiSource {
   final String sha256;
 }
 
+/// קובץ שהמראה עונה עליו לפי כתובתו בלבד, בלי להיות נכס של release.
+class MirrorApiFile {
+  const MirrorApiFile({
+    required this.url,
+    required this.path,
+    required this.size,
+    this.sha256,
+  });
+
+  final String url;
+  final String path;
+  final int size;
+  final String? sha256;
+}
+
+/// מה שנגזר מקובץ אחד בכונן: מאגרים, קבצים חופשיים וטביעות המקורות.
+class MirrorApiDerived {
+  const MirrorApiDerived({
+    this.repositories = const [],
+    this.files = const [],
+    this.sources = const [],
+  });
+
+  final List<MirrorApiRepository> repositories;
+  final List<MirrorApiFile> files;
+  final List<MirrorApiSource> sources;
+}
+
 /// מאגר GitHub שהמראה עונה במקומו. [releases] בסדר שייכתב.
 class MirrorApiRepository {
   const MirrorApiRepository({
@@ -81,6 +112,16 @@ class MirrorApiIndexWriter {
   static const String indexFileName = 'otzaria-mirror-api.json';
   static const String libraryRepositorySlug = 'Otzaria/SeforimLibrary';
   static const String librarySourceKey = 'libraryReleases';
+  static const String companionsSourceKey = 'companionsManifest';
+  static const String changesSourceKey = 'changesNotes';
+  static const String talmudRepositorySlug = 'Otzaria/otzaria-library';
+  static const String catalogRepositorySlug = 'Otzaria/otzar-HB_catalog';
+  static const String dictionaryRepositorySlug = 'Otzaria/SeforimMagicIndexer';
+  static const String biographiesRepositorySlug =
+      'Otzaria/toldot-gedolei-yisrael';
+  static const String authorLinksUrl =
+      'https://raw.githubusercontent.com/Otzaria/otzaria-library/main/'
+      '${CompanionAssetsMirror.biographyLinksFileName}';
   static const int formatVersion = 1;
   static const int _maxUnsizedJsonBytes = 1024 * 1024;
 
@@ -97,8 +138,18 @@ class MirrorApiIndexWriter {
     LocalMirrorLibraryReleaseClient.manifestFileName,
   );
 
-  /// `true` רק אם האינדקס נגזר מ-`library/releases.json` שבכונן עכשיו.
-  /// [mirrorRoot] היא תיקיית `mirror/`. קורא קבצים בלבד ואינו זורק.
+  static String _companionsSourcePath(String mirrorRoot) =>
+      p.join(mirrorRoot, 'companions', CompanionMirrorManifest.fileName);
+
+  static MirrorApiSource _fingerprint(String key, List<int> bytes) =>
+      MirrorApiSource(
+        key: key,
+        size: bytes.length,
+        sha256: sha256.convert(bytes).toString(),
+      );
+
+  /// `true` רק אם האינדקס נגזר ממה שבכונן עכשיו (ספרייה, נלווים והערות).
+  /// [mirrorRoot] היא `mirror/`; קורא קבצים בלבד ואינו זורק.
   static Future<bool> isCurrent(String mirrorRoot) async {
     try {
       final index = jsonDecode(
@@ -106,15 +157,31 @@ class MirrorApiIndexWriter {
       );
       if (index case {
         'formatVersion': MirrorApiIndexWriter.formatVersion,
-        'source': {
-          MirrorApiIndexWriter.librarySourceKey: {
+        'source': final Map<String, dynamic> recorded,
+      }) {
+        final current = {
+          librarySourceKey: _fingerprint(
+            librarySourceKey,
+            await File(_librarySourcePath(mirrorRoot)).readAsBytes(),
+          ),
+          if (await File(_companionsSourcePath(mirrorRoot)).exists())
+            companionsSourceKey: _fingerprint(
+              companionsSourceKey,
+              await File(_companionsSourcePath(mirrorRoot)).readAsBytes(),
+            ),
+          ...await _changesSource(mirrorRoot),
+        };
+        if (recorded.length != current.length) return false;
+        for (final MapEntry(:key, :value) in current.entries) {
+          if (recorded[key] case {
             'size': final int size,
             'sha256': final String hash,
-          },
-        },
-      }) {
-        final bytes = await File(_librarySourcePath(mirrorRoot)).readAsBytes();
-        return bytes.length == size && sha256.convert(bytes).toString() == hash;
+          } when size == value.size && hash == value.sha256) {
+            continue;
+          }
+          return false;
+        }
+        return true;
       }
       return false;
     } on FileSystemException {
@@ -130,24 +197,39 @@ class MirrorApiIndexWriter {
     if (await index.exists()) await index.delete();
   }
 
-  /// גוזר את מאגר הספרייה וכותב; בכל כשל האינדקס נמחק ואז נזרק.
-  Future<void> writeLibrary() async {
+  /// גוזר את מאגר הספרייה, הנלווים וההערות וכותב; בכשל הספרייה או הכתיבה
+  /// האינדקס נמחק ואז נזרק. נלווים פגומים נשמטים ונרשמים ביומן בלבד.
+  Future<void> writeAll() async {
     try {
-      await write([await libraryRepository()]);
+      await invalidate();
+      final library = await libraryRepository();
+      final companions = await companionsDerived();
+      final notes = await _changesDerived();
+      await write(
+        [library, ...companions.repositories],
+        files: [...companions.files, ...notes.files],
+        sources: [...companions.sources, ...notes.sources],
+      );
     } catch (_) {
       await _deleteQuietly(File(_indexPath));
       rethrow;
     }
   }
 
-  /// האינדקס נמחק ראשון ונכתב אחרון (אטומית), כדי שלא יתאר קבצים שנכתבו
-  /// חלקית. מאגר בלי releases נשמט; בלי אף מאגר אין אינדקס.
-  Future<void> write(List<MirrorApiRepository> repositories) async {
+  /// האינדקס נמחק ראשון ונכתב אחרון (אטומית). מאגר בלי releases נשמט; בלי אף
+  /// מאגר אין אינדקס. [files] נענים לפי כתובת בלבד.
+  Future<void> write(
+    List<MirrorApiRepository> repositories, {
+    List<MirrorApiFile> files = const [],
+    List<MirrorApiSource> sources = const [],
+  }) async {
     if (!await Directory(mirrorRoot).exists()) return;
     await invalidate();
-    final files = <String, Map<String, Object?>>{};
+    final fileEntries = <String, Map<String, Object?>>{};
     final repoEntries = <String, Object?>{};
-    final sources = <String, Object?>{};
+    final sourceEntries = <String, Object?>{
+      for (final s in sources) s.key: {'size': s.size, 'sha256': s.sha256},
+    };
     for (final repo in repositories) {
       if (!_slug.hasMatch(repo.slug) || repoEntries.containsKey(repo.slug)) {
         throw ArgumentError.value(repo.slug, 'slug');
@@ -163,7 +245,8 @@ class MirrorApiIndexWriter {
         continue;
       }
       final json = [
-        for (final release in releases) _releaseJson(repo.slug, release, files),
+        for (final release in releases)
+          _releaseJson(repo.slug, release, fileEntries),
       ];
       await releasesFile.parent.create(recursive: true);
       await writeStringAtomically(
@@ -177,18 +260,31 @@ class MirrorApiIndexWriter {
           'latest': latest,
       };
       if (repo.source case final source?) {
-        sources[source.key] = {'size': source.size, 'sha256': source.sha256};
+        sourceEntries[source.key] = {
+          'size': source.size,
+          'sha256': source.sha256,
+        };
       }
     }
 
+    for (final file in files) {
+      fileEntries.putIfAbsent(
+        file.url,
+        () => {
+          'path': file.path,
+          'size': file.size,
+          if (file.sha256 != null) 'sha256': file.sha256,
+        },
+      );
+    }
     if (repoEntries.isEmpty) return;
     await writeStringAtomically(
       _indexPath,
       const JsonEncoder.withIndent('  ').convert({
         'formatVersion': formatVersion,
         'repositories': repoEntries,
-        if (sources.isNotEmpty) 'source': sources,
-        'files': files,
+        if (sourceEntries.isNotEmpty) 'source': sourceEntries,
+        'files': fileEntries,
       }),
     );
   }
@@ -292,6 +388,238 @@ class MirrorApiIndexWriter {
         size: bytes.length,
         sha256: sha256.convert(bytes).toString(),
       ),
+    );
+  }
+
+  static String get _catalogVersionPath =>
+      'api/$catalogRepositorySlug/${CompanionAssetsMirror.catalogVersionFileName}';
+
+  /// מאגרי הנלווים מתוך `companions.json`, רק קבצים שלמים. מניפסט חסר או פגום
+  /// משמיט את כולם (האינדקס נחשב מיושן) ואינו נוגע בספרייה.
+  Future<MirrorApiDerived> companionsDerived() async {
+    const slugs = [
+      talmudRepositorySlug,
+      catalogRepositorySlug,
+      dictionaryRepositorySlug,
+      biographiesRepositorySlug,
+    ];
+    final List<int> bytes;
+    final CompanionMirrorManifest manifest;
+    try {
+      bytes = await File(_companionsSourcePath(mirrorRoot)).readAsBytes();
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('not an object');
+      }
+      manifest = CompanionMirrorManifest.fromJson(decoded);
+    } on FileSystemException {
+      return _noCompanions(slugs);
+    } catch (e) {
+      onLog?.call('mirror API index: companions.json left out: $e');
+      return _noCompanions(slugs);
+    }
+
+    MirrorApiRepository repository(
+      String slug,
+      String? tag,
+      List<MirrorApiAsset> assets,
+    ) => MirrorApiRepository(
+      slug: slug,
+      latest: tag,
+      releases: [
+        if (tag != null && tag.isNotEmpty && assets.isNotEmpty)
+          MirrorApiRelease(
+            tag: tag,
+            prerelease: false,
+            publishedAt: null,
+            assets: assets,
+          ),
+      ],
+    );
+
+    final talmud = manifest.entries[CompanionAsset.talmud];
+    final dictionary = manifest.entries[CompanionAsset.dictionary];
+    final biographies = manifest.entries[CompanionAsset.biographies];
+    final catalog = manifest.entries[CompanionAsset.catalog];
+    final catalogVersion = catalog?.version;
+    final catalogAsset = await _companionAsset(catalog);
+    // Otzaria reads the catalog version from a version.txt asset; the drive
+    // keeps only the number, so the file is derived here.
+    final versionAsset = catalogAsset != null && catalogVersion != null
+        ? await _writeCatalogVersion(catalogVersion)
+        : null;
+    if (versionAsset == null) await _deleteQuietly(_catalogVersionFile);
+
+    final authorLinks = await _companionAsset(
+      manifest.entries[CompanionAsset.biographyLinks],
+    );
+    return MirrorApiDerived(
+      repositories: [
+        repository(talmudRepositorySlug, talmud?.tag, [
+          ?await _companionAsset(
+            talmud,
+            name: CompanionAssetsMirror.talmudArchiveFileName,
+          ),
+        ]),
+        repository(
+          catalogRepositorySlug,
+          catalogVersion == null ? null : 'v$catalogVersion',
+          [
+            if (versionAsset != null) ...[catalogAsset!, versionAsset],
+          ],
+        ),
+        repository(dictionaryRepositorySlug, dictionary?.tag, [
+          ?await _companionAsset(
+            dictionary,
+            name: CompanionAssetsMirror.dictionaryFileName,
+          ),
+        ]),
+        repository(biographiesRepositorySlug, biographies?.tag, [
+          ?await _companionAsset(
+            biographies,
+            name: CompanionAssetsMirror.biographiesFileName,
+          ),
+        ]),
+      ],
+      files: [
+        if (authorLinks != null)
+          MirrorApiFile(
+            url: authorLinksUrl,
+            path: authorLinks.path,
+            size: authorLinks.size,
+            sha256: authorLinks.sha256,
+          ),
+      ],
+      sources: [_fingerprint(companionsSourceKey, bytes)],
+    );
+  }
+
+  Future<MirrorApiDerived> _noCompanions(List<String> slugs) async {
+    await _deleteQuietly(_catalogVersionFile);
+    return MirrorApiDerived(
+      repositories: [
+        for (final slug in slugs) MirrorApiRepository(slug: slug, releases: []),
+      ],
+    );
+  }
+
+  File get _catalogVersionFile =>
+      File(p.joinAll([mirrorRoot, ..._catalogVersionPath.split('/')]));
+
+  Future<MirrorApiAsset?> _writeCatalogVersion(int version) async {
+    final bytes = utf8.encode('$version\n');
+    try {
+      final file = _catalogVersionFile;
+      await file.parent.create(recursive: true);
+      await writeBytesAtomically(file.path, bytes);
+    } on FileSystemException catch (e) {
+      return _drop(
+        'companions',
+        CompanionAssetsMirror.catalogVersionFileName,
+        e.message,
+      );
+    }
+    return MirrorApiAsset(
+      name: CompanionAssetsMirror.catalogVersionFileName,
+      size: bytes.length,
+      path: _catalogVersionPath,
+      sha256: sha256.convert(bytes).toString(),
+    );
+  }
+
+  /// קובץ נלווה שלם בכונן, תחת [name] אם ניתן (שם הנכס ב-release).
+  Future<MirrorApiAsset?> _companionAsset(
+    CompanionMirrorEntry? entry, {
+    String? name,
+  }) async {
+    if (entry == null) return null;
+    final fileName = entry.fileName;
+    final unsafe =
+        fileName.isEmpty ||
+        fileName == '.' ||
+        fileName == '..' ||
+        fileName.contains(RegExp(r'[\\/:]')) ||
+        fileName.endsWith('.') ||
+        fileName.endsWith(' ');
+    if (unsafe) return _drop('companions', fileName, 'unsafe file name');
+    final int size;
+    try {
+      size = await File(p.join(mirrorRoot, 'companions', fileName)).length();
+    } on FileSystemException {
+      return _drop('companions', fileName, 'not on the drive');
+    }
+    if (entry.size > 0 ? size != entry.size : size <= 0) {
+      return _drop(
+        'companions',
+        fileName,
+        '$size bytes, ${entry.size} recorded',
+      );
+    }
+    final hex = entry.sha256?.toLowerCase();
+    return MirrorApiAsset(
+      name: name ?? fileName,
+      size: size,
+      path: 'companions/$fileName',
+      sha256: hex != null && _sha256.hasMatch(hex) ? hex : null,
+    );
+  }
+
+  /// הערות "מה חדש" שבכונן (`library/changes/<tag>.md`), החדשות בסוף לפי התג.
+  static Future<List<({String tag, int size})>> _notesOnDrive(
+    String mirrorRoot,
+  ) async {
+    final dir = Directory(
+      LibraryChangesNotes.mirrorFolder(p.join(mirrorRoot, 'library')),
+    );
+    final notes = <({String tag, int size})>[];
+    try {
+      if (!await dir.exists()) return notes;
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File || p.extension(entity.path) != '.md') continue;
+        final tag = p.basenameWithoutExtension(entity.path);
+        final size = await entity.length();
+        if (LibraryChangesNotes.isSafeTag(tag) &&
+            size > 0 &&
+            size <= LibraryChangesNotes.maxBytes) {
+          notes.add((tag: tag, size: size));
+        }
+      }
+    } on FileSystemException {
+      // A drive pulled mid-scan: what was seen so far is what is served.
+    }
+    return notes..sort((a, b) => a.tag.compareTo(b.tag));
+  }
+
+  static Future<Map<String, MirrorApiSource>> _changesSource(
+    String mirrorRoot,
+  ) async {
+    final notes = await _notesOnDrive(mirrorRoot);
+    if (notes.isEmpty) return const {};
+    return {
+      changesSourceKey: _fingerprint(
+        changesSourceKey,
+        utf8.encode([for (final n in notes) '${n.tag}:${n.size}'].join('\n')),
+      ),
+    };
+  }
+
+  /// ההערות כקבצים שנענים בכתובת ההורדה של `library-changes.md` ב-release —
+  /// בלי להפוך אותן לנכסים, כדי שאף ייצוא לא ימחק אותן.
+  Future<MirrorApiDerived> _changesDerived() async {
+    final notes = await _notesOnDrive(mirrorRoot);
+    final source = await _changesSource(mirrorRoot);
+    return MirrorApiDerived(
+      files: [
+        for (final n in notes)
+          MirrorApiFile(
+            url:
+                'https://github.com/$libraryRepositorySlug/releases/download/'
+                '${Uri.encodeComponent(n.tag)}/${LibraryChangesNotes.assetName}',
+            path: 'library/${LibraryChangesNotes.mirrorFolderName}/${n.tag}.md',
+            size: n.size,
+          ),
+      ],
+      sources: [...source.values],
     );
   }
 

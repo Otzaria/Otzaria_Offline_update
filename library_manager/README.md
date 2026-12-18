@@ -469,7 +469,8 @@ otzaria://library/reindex
 המראה את `otzaria-mirror-api.json` ואת `api/Otzaria/SeforimLibrary/releases.json`:
 תיאור סטטי בצורת GitHub API, שאוצריא קוראת דרך
 `otzaria://library/update-from-mirror` ומעדכנת ממנו את הספרייה בקוד העדכון
-הרגיל שלה. הוא נגזר תמיד מ-`library/releases.json` ואינו מקור אמת.
+הרגיל שלה. הוא נגזר תמיד מהקבצים שבכונן ואינו מקור אמת: `library/releases.json`,
+`companions/companions.json` והערות `library/changes/`.
 
 - **מה נכנס:** נכס שקובצו בכונן בגודל שנרשם. מניפסט JSON שגודלו לא נרשם (0,
   כפי שהמייצא שומר מניפסטים) נכנס בגודלו בכונן, אם הוא קטן (עד 1MiB) ותקין.
@@ -484,13 +485,29 @@ otzaria://library/reindex
 - **טריות:** `LibraryManager` מוחק את האינדקס לפני כל ייצוא (המייצא משנה נכסים
   לפני `releases.json`); הכותב מוחק אותו ראשון, כותב אותו אחרון, ומוחק בכל
   כשל. תחת `source.libraryReleases` נרשמים גודל ו-sha256 של
-  `library/releases.json`, ו-`MirrorApiIndexWriter.isCurrent` משווה אליהם —
+  `library/releases.json` (וכך גם `companionsManifest` ו-`changesNotes`), ו-`MirrorApiIndexWriter.isCurrent` משווה אליהם —
   הצד שמעביר את העדכון לאוצריא חייב לקרוא לו לפני כן.
-- **מתי:** `LibraryManager.writeMirrorApiIndex` רץ אחרי הייצוא, אחרי ביטול
+- **נלווים:** לכל אחד מארבעת המאגרים שאוצריא קוראת (`Otzaria/otzaria-library`
+  — תלמוד, `Otzaria/otzar-HB_catalog` — קטלוג, `Otzaria/SeforimMagicIndexer` —
+  מילון, `Otzaria/toldot-gedolei-yisrael` — ביוגרפיות) נכתב
+  `api/<Owner>/<Repo>/releases.json` עם release **אחד** (זה שבכונן) ו-`latest`
+  באינדקס. ה-digest הוא ה-sha256 מ-`companions.json` (אוצריא כותבת אותו כסימון
+  התלמוד), ובהיעדרו הוא מושמט. לקטלוג אין ב-`companions.json` אלא מספר גרסה,
+  ולכן התג הוא `v<גרסה>` ו-`version.txt` נגזר ונכתב ל-`api/Otzaria/otzar-HB_catalog/`.
+  תאריכי release אינם ידועים ולכן מושמטים. נכסים: תלמוד `talmud_bavli_latest.tar.zst`,
+  מילון `lexical.db` (גם אם המקור `lexical-v2.db`; אוצריא מתקינה אותו בשם
+  `lexical.db` ממילא), ביוגרפיות `biographies-app.json.gz`. קובץ שחסר או קטוע לא
+  נכנס. `releases/tags/<tag>` עונה רק על התג שבכונן (404 לאחרים).
+- **קבצים ללא release:** קובץ קישורי המחברים (`author-biographies-<blob>.json`
+  בכונן) נענה בכתובת `raw.githubusercontent.com/.../main/author_biographies.json`,
+  שאוצריא קוראת; וכל הערת `library/changes/<tag>.md` נענית בכתובת ההורדה
+  `releases/download/<tag>/library-changes.md` של `Otzaria/SeforimLibrary`, כמפתחות
+  `files` בלבד, כך שהמייצא (שמוחק נכסים לפי `releases.json`) אינו נוגע בהן.
+- **מתי:** `LibraryManager.writeMirrorApiIndex` רץ אחרי הייצוא, אחרי הנלווים וההערות, אחרי ביטול
   שהחזיר את המראה (`CancelledDownloadRollback`) ובסוף הורדה שלא הריצה את
   הספרייה. לא בכונן לקריאה בלבד; כשל נרשם ביומן ואינו מכשיל את ההורדה.
 - המטאטא ושורשי הביטול אינם נוגעים בקבצים האלה. מאגר נוסף הוא איבר נוסף ברשימה
-  שמועברת ל-`write`.
+  שמועברת ל-`write`; קובצי `files` נוספים ו-`source` נוספים עוברים כפרמטרים בשמם.
 
 ## מבנה
 

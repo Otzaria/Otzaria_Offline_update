@@ -65,7 +65,7 @@ void main() {
   setUp(logs.clear);
 
   Future<void> writeAll() =>
-      MirrorApiIndexWriter(mirrorRoot: mirror, onLog: logs.add).writeLibrary();
+      MirrorApiIndexWriter(mirrorRoot: mirror, onLog: logs.add).writeAll();
 
   File indexFile() => File(p.join(mirror, MirrorApiIndexWriter.indexFileName));
 

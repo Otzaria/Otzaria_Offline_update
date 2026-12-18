@@ -453,12 +453,12 @@ class LibraryManager {
   /// יחד איתה למחשב הלא־מקוון בלי שום צעד העתקה נוסף.
   String get mirrorDir => p.join(dataDir, 'mirror', 'library');
 
-  /// מתאים את תיאור ה-API של המראה ל-[mirrorDir]. כשל מוחק את האינדקס
+  /// מתאים את תיאור ה-API של המראה לספרייה, לנלווים ולהערות. כשל מוחק את האינדקס
   /// ונרשם ביומן בלבד — ההורדה אינה תלויה בו.
   Future<void> writeMirrorApiIndex() async {
     if (mirrorReadOnly) return;
     try {
-      await _mirrorApiIndexWriter.writeLibrary();
+      await _mirrorApiIndexWriter.writeAll();
     } catch (e) {
       _log?.call('mirror API index not written: $e');
     }
@@ -703,6 +703,9 @@ class LibraryManager {
     }();
 
     final companionsFuture = () async {
+      // The index describes companion files, which change before
+      // companions.json does.
+      await _invalidateMirrorApiIndex();
       try {
         await _companionsMirror.sync(
           destDir: companionsMirrorDir,
@@ -740,13 +743,14 @@ class LibraryManager {
       storageFailure = (error, stack);
     }
     if (!exported) exportBytes.report(0, 0);
-    await writeMirrorApiIndex();
     if (storageFailure == null && !(isCancelled?.call() ?? false)) {
       await _syncChangesNotes(
         onWarning: onCompanionWarning,
         isCancelled: isCancelled,
       );
     }
+    // Last, so the index lists the companions and notes this run brought.
+    await writeMirrorApiIndex();
 
     // Under a limit the vectors follow the library the drive now reaches, not
     // the base full DB; the light check then reads the same answer back.
