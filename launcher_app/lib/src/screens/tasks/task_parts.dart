@@ -2,6 +2,7 @@ import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../controllers/drive_notice.dart';
 import '../../services/byte_size.dart';
 import '../../theme/theme_exports.dart';
 import '../../widgets/widgets_exports.dart';
@@ -271,9 +272,11 @@ TextDirection? textDirectionOf(String text) {
   return TextDirection.ltr;
 }
 
-/// "אל תנתקו את הכונן עד הסוף" (`.keep`).
+/// "אל תנתק את הכונן עד הסוף" (`.keep`); אחרי שאוצריא שחררה אותו — מה שנכון.
 class KeepDriveNotice extends StatelessWidget {
-  const KeepDriveNotice({super.key});
+  const KeepDriveNotice({super.key, this.notice = DriveNotice.keep});
+
+  final DriveNotice notice;
 
   @override
   Widget build(BuildContext context) {
@@ -296,7 +299,12 @@ class KeepDriveNotice extends StatelessWidget {
           const SizedBox(width: 10),
           Flexible(
             child: Text(
-              context.strings.task.keepDrive,
+              switch (notice) {
+                DriveNotice.keep => context.strings.task.keepDrive,
+                DriveNotice.keepUntilToolFinishes =>
+                  context.strings.task.keepDriveUntilToolFinishes,
+                DriveNotice.disconnectNow => context.strings.task.driveReleased,
+              },
               style: AppTextStyles.small.copyWith(
                 color: cs.onSecondaryContainer,
                 fontWeight: AppTextStyles.semibold,

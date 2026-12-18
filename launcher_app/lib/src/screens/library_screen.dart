@@ -79,6 +79,7 @@ class LibraryScreen extends StatelessWidget {
 
   bool get _isBusy =>
       library.isApplying ||
+      library.isOtzariaUpdating ||
       library.status == LibraryModuleStatus.updating ||
       isDownloading;
 
@@ -206,7 +207,7 @@ class LibraryScreen extends StatelessWidget {
           title: s.verifyingAfterInterruptionTitle,
           body: s.verifyingAfterInterruptionBody,
         ),
-      if (otzariaIsRunning)
+      if (otzariaIsRunning && !c.isOtzariaUpdating)
         NoticeBanner(
           kind: NoticeKind.banner,
           leading: const IconTile(child: OtzariaLogo()),

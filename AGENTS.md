@@ -138,6 +138,7 @@ paths are allowed; dev runs are exempt because only the stub sets
 
 ```
 mirror/library/     releases.json + assets/                               ← LibraryManager.mirrorDir
+mirror/otzaria-mirror-api.json + mirror/api/   GitHub-API-shaped index for Otzaria ← MirrorApiIndexWriter
 mirror/companions/  companions.json + Talmud archive, catalog, dictionary ← LibraryManager.companionsMirrorDir
 mirror/app/         latest-release.json (Latest per platform) + installers/<tag>/ ← OtzariaAppMirror
 mirror/plugins/     catalog.json, download_filter.json + files/<id>/…      ← PluginMirrorStore
@@ -795,6 +796,17 @@ export (asset list only; 404 = not uploaded yet, retried next run) and never
 fails the download; after an apply they go to Otzaria's
 `pending_library_changes` (issue Otzaria/otzaria#1966).
 
+**`mirror/otzaria-mirror-api.json` and `mirror/api/` are derived, never
+authoritative.** Otzaria's own update code reads them through
+`otzaria://library/update-from-mirror`. `MirrorApiIndexWriter` rebuilds them
+from `library/releases.json`, listing only assets whose file exists with the
+recorded size (no zero-byte markers, no drafts, no manifest whose listed patch
+file is unusable), paths relative with `/`. `LibraryManager.writeMirrorApiIndex`
+runs after the export, after a cancel revert (`CancelledDownloadRollback`) and
+at the end of a `downloadAll` run that did not run the library;
+never on a read-only drive, and a failure is only logged. The sweeper and the
+undo roots do not cover them. Add a repository by adding it to the `write` list.
+
 **What goes into the mirror is decided by how long the update will take on the
 *offline* machine, not by which files are smaller.** A patch pays a full-database
 hash scan **per chain** on top of the apply; the full route is one decompress.
@@ -1430,6 +1442,15 @@ Three things about our half:
   `booksDone` and the tantivy index are Otzaria's internal structures, and writing
   into them from outside bypasses its mechanism exactly as unpacking an
   `.otzplugin` by hand bypasses the plugin registry.
+
+**A DB update handed to Otzaria (`library/update-from-mirror`) is Otzaria's
+until a final line: no apply, download, or close of Otzaria meanwhile.** It
+writes `completed` before its own re-indexing ends, so nothing closes Otzaria
+after it (companions and smart search wait for the next run) and no
+`.otzaria-external-update.json` is written; a missing line is never success.
+Non-final `source_released` frees the drive (`deriveDriveNotice`) until a
+later `waiting_for_user`. The pending request survives a closed tool
+(`LibraryHandoffStore`). `updateViaOtzaria`, `UpdateHereFlow._handOff`.
 
 ### 5.5 The Otzaria app: detect, install, version
 

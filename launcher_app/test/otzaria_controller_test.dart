@@ -488,6 +488,65 @@ void main() {
       expect(t.controller.errorMessage, isNotNull);
     });
 
+    // עדכון הספרייה בידי אוצריא נמסר דרך אותו משגר מוזרק, ולא מפעיל את
+    // אוצריא האמיתית; התוצאה נקראת מקובץ התוצאות של שורש הנתונים שלה.
+    test(
+      'המסירה עוברת דרך המשגר, וההמתנה והקריאה מוצאות את השורה הסופית',
+      () async {
+        if (!writeManagedInstall()) return;
+        final install = p.join(tempDir.path, 'otzaria-app');
+        File(p.join(install, 'portable.marker')).writeAsStringSync('');
+        final dataRoot = Directory(p.join(install, 'otzaria_data'))
+          ..createSync();
+        File(p.join(dataRoot.path, OtzariaCapabilities.fileName))
+            .writeAsStringSync('{"libraryUpdateFromMirror":1}');
+        Directory(p.join(tempDir.path, 'mirror')).createSync();
+        File(p.join(
+          tempDir.path,
+          'mirror',
+          otzariaMirrorIndexFileName,
+        )).writeAsStringSync('{}');
+        final t = controllerWith(uri: null);
+        await t.controller.checkForUpdate();
+
+        expect(await t.controller.canUpdateLibraryFromMirror(), isTrue);
+
+        final seen = <String>[];
+        final handoff = await t.controller.requestLibraryUpdateFromMirror();
+        final request =
+            Uri.parse(t.launcher.uris.single!).queryParameters['request'];
+        expect(request, handoff.requestId);
+        expect(await t.controller.lastLibraryUpdateReport(handoff), isNull);
+        File(p.join(dataRoot.path, LibraryMirrorUpdateResults.fileName))
+            .writeAsStringSync(
+          '{"request":"$request","outcome":"completed","final":true,'
+          '"message":null,"at":"${DateTime.now().toUtc().toIso8601String()}"}\n',
+        );
+        final result = await t.controller.watchLibraryUpdateFromMirror(
+          handoff,
+          onReport: (r) => seen.add(r.outcomeName),
+        );
+
+        expect(result.end, LibraryMirrorWatchEnd.reported);
+        expect(
+          (await t.controller.lastLibraryUpdateReport(handoff))?.outcome,
+          LibraryMirrorOutcome.completed,
+        );
+        expect(result.report?.outcome, LibraryMirrorOutcome.completed);
+        expect(seen, ['completed']);
+        expect(t.controller.isRunning, isTrue);
+      },
+      testOn: 'windows',
+    );
+
+    test('בלי אינדקס בכונן או בלי יכולת — המסלול החדש אינו זמין', () async {
+      if (!writeManagedInstall()) return;
+      final t = controllerWith(uri: null);
+      await t.controller.checkForUpdate();
+
+      expect(await t.controller.canUpdateLibraryFromMirror(), isFalse);
+    }, testOn: 'windows');
+
     test('בדיקה שהצליחה מנקה שגיאה קודמת', () async {
       final t = controllerWith(launchFails: true);
       await t.controller.launch();

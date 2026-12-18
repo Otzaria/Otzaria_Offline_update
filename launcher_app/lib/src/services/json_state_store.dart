@@ -28,8 +28,9 @@ class JsonStateStore {
 
   /// החזרת null משאירה את הקובץ ללא כתיבה.
   Future<void> update(
-    Map<String, Object?>? Function(Map<String, dynamic> json) change,
-  ) =>
+    Map<String, Object?>? Function(Map<String, dynamic> json) change, {
+    bool requiredWrite = false,
+  }) =>
       _queue.run(() async {
         try {
           final next = change(await load());
@@ -37,6 +38,7 @@ class JsonStateStore {
           await _file.parent.create(recursive: true);
           await writeStringAtomically(_file.path, jsonEncode(next));
         } catch (_) {
+          if (requiredWrite) rethrow;
           // מצב עזר שלא נשמר ייבדק שוב בהרצה הבאה.
         }
       });

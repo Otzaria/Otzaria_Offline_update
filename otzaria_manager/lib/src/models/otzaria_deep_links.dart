@@ -10,4 +10,13 @@ abstract final class OtzariaDeepLinks {
   /// בשביל תוכנה חיצונית שמחליפה את `seforim.db`. אין לו פרמטרים: אוצריא
   /// מזהה לבד אילו ספרים השתנו (השוואת טביעות-אצבע ב-`ReconcileIndex`).
   static const String libraryReindex = 'otzaria://library/reindex';
+
+  /// אוצריא מעדכנת את הספרייה בעצמה מתיקיית ה-`mirror` שבכונן. [requestId]
+  /// חוזר בשורות התוצאה שלה (`library_update_results.jsonl`).
+  static String libraryUpdateFromMirror({
+    required String mirrorPath,
+    required String requestId,
+  }) =>
+      'otzaria://library/update-from-mirror'
+      '?path=${Uri.encodeComponent(mirrorPath)}&request=$requestId';
 }

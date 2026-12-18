@@ -150,6 +150,50 @@ class _Library implements UpdateHereLibrary {
     if (estimateAfterRecheck != null) estimate = estimateAfterRecheck;
     return true;
   }
+
+  /// אוצריא יודעת לעדכן את המסד בעצמה; ברירת המחדל כמו לפני שנוסף המסלול.
+  bool handOffCapable = false;
+  LibraryHandoffEnd handoff = LibraryHandoffEnd.completed;
+  String? handOffError;
+  Object? handOffThrows;
+  int handOffs = 0;
+  int handOffStops = 0;
+
+  /// מה שנשאר אחרי שאוצריא סיימה (קבצים נלווים וכד'), ומה שנעשה בזמן המסירה.
+  bool availableAfterHandOff = false;
+  void Function()? onHandOff;
+
+  @override
+  Future<bool> canHandOffToOtzaria() async => handOffCapable;
+
+  /// מה שהמסירה קיבלה ממי שקרא לה, ומה שאוצריא "כותבת" בזמנה.
+  bool? laterWorkSeen;
+  List<bool> releasesToReport = const [];
+
+  @override
+  Future<LibraryHandoffEnd> handOffToOtzaria({
+    bool laterWorkReadsDrive = false,
+    void Function(bool released)? onDriveReleased,
+  }) async {
+    laterWorkSeen = laterWorkReadsDrive;
+    for (final r in releasesToReport) {
+      onDriveReleased?.call(r);
+    }
+    handOffs++;
+    log.add('handoff');
+    onHandOff?.call();
+    if (handOffThrows case final error?) throw error;
+    if (handoff == LibraryHandoffEnd.completed ||
+        handoff == LibraryHandoffEnd.completedUnverified ||
+        handoff == LibraryHandoffEnd.upToDate) {
+      hasUpdateAvailable = availableAfterHandOff;
+    }
+    if (handoff == LibraryHandoffEnd.failed) errorMessage = handOffError;
+    return handoff;
+  }
+
+  @override
+  void stopWaitingForOtzaria() => handOffStops++;
 }
 
 class _Plugins implements UpdateHerePlugins {
@@ -1444,6 +1488,269 @@ void main() {
         expect(await flow.run(const [GuidanceItem.library]), isFalse);
         expect(host.asks, 0);
       });
+    });
+  });
+
+  group('עדכון הספרייה בידי אוצריא', () {
+    const onlyLibrary = [GuidanceItem.library];
+
+    setUp(() => library.handOffCapable = true);
+
+    test('הושלם ואין מה להשלים — בלי סגירה ובלי החלה מהכלי', () async {
+      host.running = true;
+      library.onHandOff = () {
+        expect(task()!.libraryByOtzaria, isTrue);
+        expect(task()!.currentStage, GuidanceItem.library);
+      };
+
+      await flow.run(onlyLibrary);
+
+      expect(log, ['handoff']);
+      expect(host.closes, 0);
+      expect(task()!.phase, UpdateHereTaskPhase.done);
+      expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
+      expect(task()!.libraryByOtzaria, isFalse);
+    });
+
+    // סגירה הייתה קוטעת את האינדוקס שאוצריא מריצה אחרי completed.
+    test('הושלם ונשארו קבצים נלווים — אוצריא לא נסגרת, והם לפעם הבאה',
+        () async {
+      host.running = true;
+      library.availableAfterHandOff = true;
+
+      await flow.run(onlyLibrary);
+
+      expect(log, ['handoff']);
+      expect(host.closes, 0);
+      expect(library.applies, 0);
+      expect(task()!.phase, UpdateHereTaskPhase.done);
+      expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
+    });
+
+    test('הושלם ואחריו תוספים — נמסרים לאוצריא הפתוחה, בלי סגירה', () async {
+      host.running = true;
+      plugins.deliverableUpdates = const ['תוסף'];
+
+      await flow.run(const [GuidanceItem.library, GuidanceItem.plugins]);
+
+      expect(log, ['handoff', 'plugins']);
+      expect(host.closes, 0);
+      expect(task()!.phase, UpdateHereTaskPhase.done);
+    });
+
+    test('התקנת התוכנה באותה הרצה — בלי מסירה: האשף היה סוגר את אוצריא',
+        () async {
+      await flow.run(const [GuidanceItem.library, GuidanceItem.app]);
+
+      expect(library.handOffs, 0);
+      expect(log, ['library', 'app']);
+    });
+
+    test('הסכמה לחיפוש חכם — בלי מסירה: הכתיבה דורשת את אוצריא סגורה',
+        () async {
+      library.semanticAwaitsConsent = true;
+      host
+        ..consentUnanswered = true
+        ..consentAnswer = true
+        ..onGranted = () {};
+
+      await flow.run(onlyLibrary);
+
+      expect(library.handOffs, 0);
+      expect(log, containsAllInOrder(['grant', 'library']));
+      expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
+    });
+
+    test('"עדכנית" ואין מה להחיל — דילוג עם ההודעה של אוצריא', () async {
+      library.handoff = LibraryHandoffEnd.upToDate;
+
+      await flow.run(onlyLibrary);
+
+      expect(log, ['handoff']);
+      expect(task()!.phase, UpdateHereTaskPhase.done);
+      expect(task()!.outcomes[GuidanceItem.library], StageOutcome.skipped);
+      expect(task()!.libraryNote, AppL10n.strings.task.libraryAlreadyCurrent);
+    });
+
+    test('"עדכנית" והבדיקה עוד מוצאת עדכון — הכלי מחיל בעצמו באותה הרצה',
+        () async {
+      library
+        ..handoff = LibraryHandoffEnd.upToDate
+        ..availableAfterHandOff = true;
+      host.running = true;
+
+      final run = flow.run(onlyLibrary);
+      await settle();
+      expect(task()!.phase, UpdateHereTaskPhase.closeOtzaria);
+      host.tasks.respond(true);
+      await run;
+
+      expect(log, ['handoff', 'close', 'library']);
+      expect(library.handOffs, 1);
+      expect(task()!.phase, UpdateHereTaskPhase.done);
+      expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
+    });
+
+    test('ביטול בחלון של אוצריא — סיום רגוע, ו"נסה שוב" מוסר שוב', () async {
+      library.handoff = LibraryHandoffEnd.declined;
+
+      await flow.run(onlyLibrary);
+
+      expect(task()!.phase, UpdateHereTaskPhase.cancelledByUser);
+      expect(task()!.outcomes[GuidanceItem.library], StageOutcome.declined);
+      // השלב נשאר במקומו, כדי שהמסך ידבר עליו.
+      expect(task()!.stageIndex, 0);
+
+      library.handoff = LibraryHandoffEnd.completed;
+      await flow.retry();
+      expect(log, ['handoff', 'handoff']);
+      expect(task()!.phase, UpdateHereTaskPhase.done);
+    });
+
+    test('גרסת ביניים שלא אומתה: שלב גמור עם הערה שממליצה על הורדה מלאה',
+        () async {
+      library.handoff = LibraryHandoffEnd.completedUnverified;
+
+      await flow.run(onlyLibrary);
+
+      expect(task()!.phase, UpdateHereTaskPhase.done);
+      expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
+      expect(
+        task()!.libraryNote,
+        AppL10n.strings.task.libraryCompletedUnverifiedNote,
+      );
+    });
+
+    test('בלי דיווח סופי — לא ידוע: לא הצלחה, ולא החלה מהכלי', () async {
+      library.handoff = LibraryHandoffEnd.unconfirmed;
+
+      await flow.run(onlyLibrary);
+
+      expect(task()!.phase, UpdateHereTaskPhase.cancelledByUser);
+      expect(
+        task()!.outcomes[GuidanceItem.library],
+        StageOutcome.stoppedWaiting,
+      );
+      expect(library.applies, 0);
+    });
+
+    group('הכונן אחרי source_released', () {
+      test('שחרור נרשם במשימה, ונשאר אחרי סיום ההמתנה', () async {
+        library
+          ..releasesToReport = const [true]
+          ..handoff = LibraryHandoffEnd.unconfirmed;
+
+        await flow.run(onlyLibrary);
+
+        expect(library.laterWorkSeen, isFalse);
+        expect(task()!.libraryDriveReleased, isTrue);
+      });
+
+      test('waiting_for_user אחרי השחרור מחזיר את הצורך בכונן', () async {
+        library
+          ..releasesToReport = const [true, false]
+          ..handoff = LibraryHandoffEnd.unconfirmed;
+
+        await flow.run(onlyLibrary);
+
+        expect(task()!.libraryDriveReleased, isFalse);
+      });
+
+      test('שלב שאחרי הספרייה נמסר כעבודה שעוד קוראת מהכונן', () async {
+        plugins.deliverableUpdates = const ['לוח'];
+
+        await flow.run(const [GuidanceItem.library, GuidanceItem.plugins]);
+
+        expect(library.laterWorkSeen, isTrue);
+      });
+
+      test('"מעודכנת" ועוד יש מה להחיל: הכלי קורא שוב, והשחרור מתאפס',
+          () async {
+        library
+          ..releasesToReport = const [true]
+          ..handoff = LibraryHandoffEnd.upToDate
+          ..availableAfterHandOff = true;
+
+        await flow.run(onlyLibrary);
+
+        expect(task()!.libraryDriveReleased, isFalse);
+      });
+    });
+
+    test('כשל — הנוסח שהספרייה ניסחה, בלי החלה מהכלי', () async {
+      library
+        ..handoff = LibraryHandoffEnd.failed
+        ..handOffError = 'אוצריא לא הצליחה\nהודעת אוצריא';
+
+      await flow.run(onlyLibrary);
+
+      final current = task()!;
+      expect(current.phase, UpdateHereTaskPhase.failed);
+      expect(current.failure?.stage, GuidanceItem.library);
+      expect(current.failure?.message, 'אוצריא לא הצליחה\nהודעת אוצריא');
+      expect(current.libraryByOtzaria, isFalse);
+      expect(library.applies, 0);
+    });
+
+    test('חריג במסירה — כשל, לא תקיעה', () async {
+      library.handOffThrows = StateError('לא צפוי');
+
+      await flow.run(onlyLibrary);
+
+      expect(task()!.phase, UpdateHereTaskPhase.failed);
+      expect(task()!.failure?.stage, GuidanceItem.library);
+    });
+
+    test('בלי יכולת — המסלול הרגיל, כולל סגירת אוצריא', () async {
+      library.handOffCapable = false;
+      host.running = true;
+
+      final run = flow.run(onlyLibrary);
+      await settle();
+      host.tasks.respond(true);
+      await run;
+
+      expect(log, ['close', 'library']);
+      expect(library.handOffs, 0);
+    });
+
+    test('הספרייה המלאה — המסלול הרגיל גם כשיש יכולת', () async {
+      library.canApplyFull = true;
+
+      await flow.run(onlyLibrary, fullLibrary: true);
+
+      expect(log, ['library-full']);
+      expect(library.handOffs, 0);
+    });
+
+    test('אחרי התוכנה — מוסר לאוצריא שהאשף פתח, בלי לסגור אותה', () async {
+      library
+        ..awaitsAppUpdate = true
+        ..hasUpdateAvailable = false;
+      app.onInstall = () => host.running = true;
+
+      await flow.run(const [GuidanceItem.app, GuidanceItem.library]);
+
+      expect(log, ['app', 'recheck', 'handoff']);
+      expect(host.closes, 0);
+      expect(task()!.phase, UpdateHereTaskPhase.done);
+      expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
+    });
+
+    test('הסשן פורק בזמן ההמתנה — המשימה אינה נגעת', () async {
+      library.onHandOff = () => host.isActive = false;
+
+      await flow.run(onlyLibrary);
+
+      expect(task()!.phase, UpdateHereTaskPhase.running);
+      expect(task()!.outcomes, isEmpty);
+    });
+
+    test('"הפסק להמתין" מגיע גם להמתנה לאוצריא', () async {
+      await flow.run(onlyLibrary);
+      flow.stopWaiting();
+
+      expect(library.handOffStops, 1);
     });
   });
 }

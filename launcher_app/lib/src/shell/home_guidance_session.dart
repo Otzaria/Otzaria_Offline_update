@@ -29,7 +29,7 @@ GuidanceFacts guidanceFactsFromSession(
     otzariaInstalled: otzaria.currentVersion != null,
     otzariaMirrorVersion: otzaria.latestVersion,
     otzariaRunning: s.otzariaIsRunning,
-    libraryApplyActive: library.isApplying,
+    libraryApplyActive: library.isApplying || library.isOtzariaUpdating,
     libraryStatus: LibraryStatusFact.values.byName(library.status.name),
     libraryFreshInstall: library.isFreshInstall,
     libraryAwaitsApp: library.awaitsOtzariaUpdate,
