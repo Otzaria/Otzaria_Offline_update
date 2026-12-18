@@ -29,6 +29,7 @@ class LibraryUpdateCheckResult {
     this.mirroredCompanions = const {},
     this.semanticPending = false,
     this.semanticConsentGranted = false,
+    this.semanticByOtzaria = false,
     this.semanticStatus,
     this.semanticIncompatibility,
     this.mirrorDownloadIncomplete = false,
@@ -61,6 +62,10 @@ class LibraryUpdateCheckResult {
 
   final bool semanticPending;
   final bool semanticConsentGranted;
+
+  /// Otzaria declares `semanticFromMirror` and would take this update after
+  /// a hand-off; a first install is never its.
+  final bool semanticByOtzaria;
 
   /// What the smart-search check found, state by state; `null` = it did not
   /// run. Only [SmartSearchStatus.allClear] means nothing is left to do:

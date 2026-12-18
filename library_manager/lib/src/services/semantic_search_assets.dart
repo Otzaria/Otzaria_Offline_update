@@ -1270,6 +1270,7 @@ class SemanticSearchAssets {
       Set<SmartSearchPart> missing = const {},
       Set<SmartSearchPart> present = const {},
       Object? incompatibility,
+      bool otzariaCanUpdate = false,
     }) => SmartSearchStatus(
       state: state,
       reason: reason,
@@ -1277,6 +1278,7 @@ class SemanticSearchAssets {
       present: present,
       incompatibility: incompatibility,
       proofKey: key(meta),
+      otzariaCanUpdate: otzariaCanUpdate,
     );
     if (spec == null) {
       if (catalog == null && catalogStore.exists) {
@@ -1397,6 +1399,15 @@ class SemanticSearchAssets {
         meta: meta,
         missing: missing,
         present: present,
+        otzariaCanUpdate:
+            missing.length == 1 &&
+            missing.contains(SmartSearchPart.vectors) &&
+            live != null &&
+            live.windows &&
+            live.familyId == spec.familyId &&
+            (live.chunkingIdentity ?? spec.chunkingIdentity) ==
+                spec.chunkingIdentity &&
+            live.libraryVersion < meta.libraryVersion,
       );
     }
     return status(

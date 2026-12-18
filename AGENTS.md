@@ -810,6 +810,13 @@ split `.part-NNN` set is how a large segment fits). Only `plans[0]` of
 `semantic.json` is published. Otzaria reads at most 300 releases of a list; the
 writer writes them all. The hand-off stays centred on a pending DB update.
 
+**Who installs the smart-search vectors is decided by the app's own
+capabilities, never by a guess.** `semanticByOtzaria` is true only when just the
+vectors are behind, an older installed set of the drive's family exists, consent
+is granted and the capabilities file of *this exact build* declares
+`semanticFromMirror >= 1`; a first install is always the launcher's. Nothing
+skips the launcher's install on this alone (`declaresSemanticFromMirror`).
+
 **What goes into the mirror is decided by how long the update will take on the
 *offline* machine, not by which files are smaller.** A patch pays a full-database
 hash scan **per chain** on top of the apply; the full route is one decompress.

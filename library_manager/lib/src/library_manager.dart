@@ -1967,6 +1967,11 @@ class LibraryManager {
       mirroredCompanions: companions.mirrored,
       semanticPending: semanticPending,
       semanticConsentGranted: settings?.searchFeedbackGranted ?? false,
+      semanticByOtzaria:
+          semanticPending &&
+          semanticStatus.otzariaCanUpdate &&
+          (settings?.searchFeedbackGranted ?? false) &&
+          await _otzariaUpdatesSemantic(locator),
       semanticStatus: semanticStatus,
       semanticIncompatibility: semanticIncompatibility,
       mirrorDownloadIncomplete: mirrorDownloadIncomplete,
@@ -2026,6 +2031,18 @@ class LibraryManager {
     );
     if (readsText == false || readsCatalog == false) return false;
     return readsText == true && readsCatalog == true ? true : null;
+  }
+
+  /// The installed app's own, current capabilities declare it updates its
+  /// smart search from the drive.
+  Future<bool> _otzariaUpdatesSemantic(LibraryDbLocator locator) async {
+    final launch = await locator.otzariaLaunchPath?.call();
+    final root = await locator.otzariaSettingsRoot(launch);
+    return OtzariaCapabilities.declaresSemanticFromMirror(
+      capabilities: root == null ? null : await OtzariaCapabilities.read(root),
+      launchPath: launch,
+      installedVersion: await _otzariaAppVersion?.call(),
+    );
   }
 
   /// Once per run, only when the drive already holds the catalogue's model

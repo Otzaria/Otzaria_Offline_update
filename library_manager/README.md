@@ -498,6 +498,11 @@ otzaria://library/reindex
   מילון `lexical.db` (גם אם המקור `lexical-v2.db`; אוצריא מתקינה אותו בשם
   `lexical.db` ממילא), ביוגרפיות `biographies-app.json.gz`. קובץ שחסר או קטוע לא
   נכנס. `releases/tags/<tag>` עונה על כל תג ברשימה, אבל רק נכסי התג שבכונן ניתנים להורדה.
+- **מי מתקין את הווקטורים:** `LibraryUpdateCheckResult.semanticByOtzaria` נכון רק
+  כשהווקטורים לבדם מאחור, יש סט מותקן של משפחת הכונן שישן מה-base שבכונן, יש
+  הסכמה, וקובץ היכולות של ה-exe הזה עצמו (`exePath`, `appVersion`, `buildNumber`)
+  מצהיר `semanticFromMirror >= 1`. התקנה ראשונה נשארת של הכלי. הדגל אינו משנה
+  דבר בעצמו: דילוג על ההתקנה של הכלי בטוח רק אחרי שמסירה לאוצריא רצה.
 - **היסטוריית releases (מילון וביוגרפיות):** בהכנה נמשכת רשימת ה-releases של
   המאגר (`releases?per_page=100`, בקשה אחת לכל מאגר, ורק כשהתג השתנה או שאין עדיין
   היסטוריה) ונרשמת ב-`companions.json` תחת `history` (תג, `publishedAt`,
