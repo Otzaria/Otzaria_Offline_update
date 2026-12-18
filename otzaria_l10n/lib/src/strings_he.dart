@@ -4917,6 +4917,9 @@ class _ErrorReportsDomain extends ErrorReportsDomainStrings {
   String uploadReportKept(String reason) =>
       '$reason. הדיווח וכל צרופותיו נשמרו בכונן להמשך טיפול.';
   @override
+  String get uploadLinkTargetUnsupported =>
+      'אתר אוצריא עדיין לא מכיר הצעות לתיקון קישורים';
+  @override
   String get uploadShabbat =>
       'אתר אוצריא סגור בשבת ובימים טובים. הדיווחים נשמרו בכונן ויישלחו בפעם הבאה, אחרי צאת השבת.';
   @override

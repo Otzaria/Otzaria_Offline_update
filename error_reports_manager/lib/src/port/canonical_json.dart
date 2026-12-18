@@ -16,6 +16,13 @@ String canonicalJsonEncode(Object? value) {
 String canonicalJsonSha256(Object? value) =>
     sha256.convert(utf8.encode(canonicalJsonEncode(value))).toString();
 
+final RegExp _loneSurrogate = RegExp(
+  r'[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]',
+);
+
+/// surrogate בודד פוסל את הדיווח כולו ב-OCJ-1 (§4.3).
+bool hasLoneSurrogate(String value) => _loneSurrogate.hasMatch(value);
+
 /// Number.MAX_SAFE_INTEGER — מעבר לו JS מאבד דיוק והאתר דוחה.
 const int _maxSafeInteger = 9007199254740991;
 

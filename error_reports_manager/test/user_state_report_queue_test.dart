@@ -358,6 +358,68 @@ void main() {
     expect(await UserStateReportQueue(dbPath).countSendable(), 1);
   });
 
+  group('הצעות קישור', () {
+    const link = UserStateReportQueue.linkPendingKind;
+    final golden = jsonDecode(
+            File('test/fixtures/link_target_golden.json').readAsStringSync())
+        as Map<String, dynamic>;
+    Map<String, dynamic> linkStored(String id) => {
+          ...Map<String, dynamic>.from(
+              (golden['cases'] as List).first['stored'] as Map),
+          'id': id,
+        };
+
+    test('נספרות ונאספות מהתור הנפרד שלהן, בגוף שאוצריא הייתה שולחת', () async {
+      final db = create();
+      insert(db, link, linkStored('l1'));
+      insert(db, pending, _stored('a'));
+      db.close();
+
+      expect(await UserStateReportQueue(dbPath).countSendable(), 2);
+      final outbox = MemoryOutbox(const []);
+      final result = await UserStateReportQueue(dbPath).collectTo(outbox);
+
+      expect(result.collected, 2);
+      expect(result.error, isNull);
+      final l1 = outbox.reports.firstWhere((r) => r.reportId == 'l1');
+      expect(l1.isAllowedEndpoint, isTrue);
+      expect(outbox.bodyOf(l1)['report_kind'], 'link_target');
+      expect(outbox.bodyOf(l1)['proposed_target'], isNotEmpty);
+      expect(rows(link), isEmpty);
+      final history = rows(sent).firstWhere((r) => r['id'] == 'l1');
+      expect(history['carriedBy'], 'offline-update');
+      expect(history['linkTarget'], isNotNull);
+      expect(counter(), 2);
+    });
+
+    test('אותו מזהה בשני סוגי התור — נאסף פעם אחת, ושתי השורות נמחקות',
+        () async {
+      final db = create();
+      insert(db, link, linkStored('dup'));
+      insert(db, pending, _stored('dup'));
+      db.close();
+      final outbox = MemoryOutbox(const []);
+      await UserStateReportQueue(dbPath).collectTo(outbox);
+      expect(outbox.reports, hasLength(1));
+      expect(rows(link), isEmpty);
+      expect(rows(pending), isEmpty);
+    });
+
+    test('הצעה פגומה או משודרגת נשארת בתור ואינה נספרת', () async {
+      final db = create();
+      insert(db, link, linkStored('ok'));
+      insert(db, link, linkStored('newer')..['schemaVersion'] = 3);
+      insert(db, link, linkStored('nolink')..remove('linkTarget'));
+      db.close();
+
+      expect(await UserStateReportQueue(dbPath).countSendable(), 1);
+      final outbox = MemoryOutbox(const []);
+      await UserStateReportQueue(dbPath).collectTo(outbox);
+      expect(outbox.reports.map((r) => r.reportId), ['ok']);
+      expect(rows(link).map((r) => r['id']), ['newer', 'nolink']);
+    });
+  });
+
   test('איסוף: קובץ בתיבה, השורה עוברת להיסטוריה, המונה עולה', () async {
     final db = create();
     insert(db, sent, _stored('old'));

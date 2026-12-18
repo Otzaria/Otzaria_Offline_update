@@ -1,0 +1,602 @@
+{
+  "source": "Otzaria/otzaria dev 5af2c4187390e237c83476096fbb203eb4753ff4, packages/otzaria_report_contract (DirectErrorReport.fromJson -> toApiPayload / contentDigest)",
+  "cases": [
+    {
+      "name": "link-target-basic",
+      "stored": {
+        "id": "l-1",
+        "senderEmail": "user@example.com",
+        "subject": "דיווח על קישור: בראשית",
+        "bookTitle": "בראשית",
+        "currentRef": "בראשית א",
+        "lineNumber": 3,
+        "selectedText": "רש\"י",
+        "errorDetails": "הקישור מוביל למקום לא נכון",
+        "contextText": "בראשית ברא אלהים",
+        "filePath": "אוצריא/תנך/בראשית.txt",
+        "sourceFolder": "otzaria",
+        "libraryVersion": "27",
+        "queueType": "automaticRetry",
+        "createdAt": "2026-12-01T10:00:00.000Z",
+        "schemaVersion": 2,
+        "reportKind": "link_target",
+        "location": {
+          "lineIndex": 2,
+          "bookId": 1,
+          "libraryBuildId": "27",
+          "heRef": "בראשית א"
+        },
+        "client": {
+          "appVersion": "0.9.99",
+          "platform": "windows"
+        },
+        "linkTarget": {
+          "link_context": {
+            "version": 1,
+            "line_index_base": 1,
+            "sourceReference": "בראשית א",
+            "sourceText": "בראשית ברא אלהים",
+            "readerReference": null,
+            "linkedText": "רש\"י",
+            "selectedAnchorIndex": null,
+            "sourceBook": {
+              "id": 1,
+              "title": "בראשית",
+              "source": "otzaria",
+              "categoryId": 2,
+              "versionTitle": "מקור",
+              "fileType": "txt",
+              "filePath": "אוצריא/תנך/בראשית.txt",
+              "externalLibraryId": null
+            },
+            "sourceLines": {
+              "first": 3,
+              "last": 4
+            },
+            "targetBook": {
+              "id": 9,
+              "title": "רש\"י",
+              "path": "אוצריא/רש\"י על בראשית.txt",
+              "source": "otzaria",
+              "categoryId": 5,
+              "fileType": "txt"
+            },
+            "targetLines": {
+              "first": 7,
+              "last": 7,
+              "heRef": "רש\"י בראשית א:א",
+              "heRefEnd": null
+            },
+            "connectionType": "commentary",
+            "targetAnchor": {
+              "start": 0,
+              "end": 5,
+              "unit": "utf16_code_units",
+              "coordinate_space": "visible_text_with_notes"
+            },
+            "legacySpan": {
+              "start": 1,
+              "end": 6,
+              "unit": "utf16_code_units",
+              "coordinate_space": "raw_text"
+            },
+            "anchor": {
+              "start": 2,
+              "end": 9,
+              "label": "רש\"י",
+              "offsetsAreRaw": false,
+              "unit": "utf16_code_units",
+              "coordinate_space": "visible_text_with_notes",
+              "spans": [
+                {
+                  "start": 2,
+                  "end": 9,
+                  "label": "רש\"י"
+                }
+              ]
+            }
+          },
+          "proposed_target": "רש\"י בראשית א:ב"
+        }
+      },
+      "payload": {
+        "report_id": "l-1",
+        "sender_email": "user@example.com",
+        "subject": "דיווח על קישור: בראשית",
+        "book_title": "בראשית",
+        "current_ref": "בראשית א",
+        "line_number": 3,
+        "selected_text": "רש\"י",
+        "error_details": "הקישור מוביל למקום לא נכון",
+        "context_text": "בראשית ברא אלהים",
+        "file_path": "אוצריא/תנך/בראשית.txt",
+        "source_folder": "otzaria",
+        "library_version": "27",
+        "created_at": "2026-12-01T10:00:00.000Z",
+        "schema_version": 2,
+        "report_kind": "link_target",
+        "content_digest": "fecf52d482d7e3b667507064c0e8e3adacb238faa89c87dac8aeffe01c48ecda",
+        "location": {
+          "line_index": 2,
+          "book_id": 1,
+          "library_build_id": "27",
+          "he_ref": "בראשית א"
+        },
+        "source_hint": {
+          "source_folder": "otzaria",
+          "library_relative_path": "אוצריא/תנך/בראשית.txt",
+          "repo_path": null
+        },
+        "client": {
+          "app_version": "0.9.99",
+          "platform": "windows"
+        },
+        "link_context": {
+          "version": 1,
+          "line_index_base": 1,
+          "sourceReference": "בראשית א",
+          "sourceText": "בראשית ברא אלהים",
+          "readerReference": null,
+          "linkedText": "רש\"י",
+          "selectedAnchorIndex": null,
+          "sourceBook": {
+            "id": 1,
+            "title": "בראשית",
+            "source": "otzaria",
+            "categoryId": 2,
+            "versionTitle": "מקור",
+            "fileType": "txt",
+            "filePath": "אוצריא/תנך/בראשית.txt",
+            "externalLibraryId": null
+          },
+          "sourceLines": {
+            "first": 3,
+            "last": 4
+          },
+          "targetBook": {
+            "id": 9,
+            "title": "רש\"י",
+            "path": "אוצריא/רש\"י על בראשית.txt",
+            "source": "otzaria",
+            "categoryId": 5,
+            "fileType": "txt"
+          },
+          "targetLines": {
+            "first": 7,
+            "last": 7,
+            "heRef": "רש\"י בראשית א:א",
+            "heRefEnd": null
+          },
+          "connectionType": "commentary",
+          "targetAnchor": {
+            "start": 0,
+            "end": 5,
+            "unit": "utf16_code_units",
+            "coordinate_space": "visible_text_with_notes"
+          },
+          "legacySpan": {
+            "start": 1,
+            "end": 6,
+            "unit": "utf16_code_units",
+            "coordinate_space": "raw_text"
+          },
+          "anchor": {
+            "start": 2,
+            "end": 9,
+            "label": "רש\"י",
+            "offsetsAreRaw": false,
+            "unit": "utf16_code_units",
+            "coordinate_space": "visible_text_with_notes",
+            "spans": [
+              {
+                "start": 2,
+                "end": 9,
+                "label": "רש\"י"
+              }
+            ]
+          }
+        },
+        "proposed_target": "רש\"י בראשית א:ב"
+      },
+      "contentDigest": "fecf52d482d7e3b667507064c0e8e3adacb238faa89c87dac8aeffe01c48ecda"
+    },
+    {
+      "name": "link-target-raw-anchor",
+      "stored": {
+        "id": "l-2",
+        "senderEmail": "user@example.com",
+        "subject": "דיווח על קישור: בראשית",
+        "bookTitle": "בראשית",
+        "currentRef": "בראשית א",
+        "lineNumber": 3,
+        "selectedText": "רש\"י",
+        "errorDetails": "הקישור מוביל למקום לא נכון",
+        "contextText": "בראשית ברא אלהים",
+        "filePath": "אוצריא/תנך/בראשית.txt",
+        "sourceFolder": "otzaria",
+        "libraryVersion": "27",
+        "queueType": "automaticRetry",
+        "createdAt": "2026-12-01T10:00:00.000Z",
+        "schemaVersion": 2,
+        "reportKind": "link_target",
+        "location": {
+          "lineIndex": 2,
+          "bookId": 1,
+          "libraryBuildId": "27",
+          "heRef": "בראשית א"
+        },
+        "client": {
+          "appVersion": "0.9.99",
+          "platform": "windows"
+        },
+        "linkTarget": {
+          "link_context": {
+            "version": 1,
+            "line_index_base": 1,
+            "sourceReference": "בראשית א",
+            "sourceText": "בראשית ברא אלהים",
+            "readerReference": null,
+            "linkedText": "רש\"י",
+            "selectedAnchorIndex": null,
+            "sourceBook": {
+              "id": 1,
+              "title": "בראשית",
+              "source": "otzaria",
+              "categoryId": 2,
+              "versionTitle": "מקור",
+              "fileType": "txt",
+              "filePath": "אוצריא/תנך/בראשית.txt",
+              "externalLibraryId": null
+            },
+            "sourceLines": {
+              "first": 3,
+              "last": 4
+            },
+            "targetBook": {
+              "id": 9,
+              "title": "רש\"י",
+              "path": "אוצריא/רש\"י על בראשית.txt",
+              "source": "otzaria",
+              "categoryId": 5,
+              "fileType": "txt"
+            },
+            "targetLines": {
+              "first": 7,
+              "last": 7,
+              "heRef": "רש\"י בראשית א:א",
+              "heRefEnd": null
+            },
+            "connectionType": "commentary",
+            "targetAnchor": {
+              "start": 0,
+              "end": 5,
+              "unit": "utf16_code_units",
+              "coordinate_space": "visible_text_with_notes"
+            },
+            "legacySpan": {
+              "start": 1,
+              "end": 6,
+              "unit": "utf16_code_units",
+              "coordinate_space": "raw_text"
+            },
+            "anchor": {
+              "start": 2,
+              "end": 9,
+              "label": "רש\"י",
+              "offsetsAreRaw": true,
+              "unit": "utf16_code_units",
+              "coordinate_space": "raw_text",
+              "spans": [
+                {
+                  "start": 2,
+                  "end": 9,
+                  "label": "רש\"י"
+                }
+              ]
+            }
+          },
+          "proposed_target": "רש\"י בראשית א:ב"
+        }
+      },
+      "payload": {
+        "report_id": "l-2",
+        "sender_email": "user@example.com",
+        "subject": "דיווח על קישור: בראשית",
+        "book_title": "בראשית",
+        "current_ref": "בראשית א",
+        "line_number": 3,
+        "selected_text": "רש\"י",
+        "error_details": "הקישור מוביל למקום לא נכון",
+        "context_text": "בראשית ברא אלהים",
+        "file_path": "אוצריא/תנך/בראשית.txt",
+        "source_folder": "otzaria",
+        "library_version": "27",
+        "created_at": "2026-12-01T10:00:00.000Z",
+        "schema_version": 2,
+        "report_kind": "link_target",
+        "content_digest": "4ca205ffe6f7557849f4c4cb1e08e60f531daeb9deb259dc359ce48734fe0881",
+        "location": {
+          "line_index": 2,
+          "book_id": 1,
+          "library_build_id": "27",
+          "he_ref": "בראשית א"
+        },
+        "source_hint": {
+          "source_folder": "otzaria",
+          "library_relative_path": "אוצריא/תנך/בראשית.txt",
+          "repo_path": null
+        },
+        "client": {
+          "app_version": "0.9.99",
+          "platform": "windows"
+        },
+        "link_context": {
+          "version": 1,
+          "line_index_base": 1,
+          "sourceReference": "בראשית א",
+          "sourceText": "בראשית ברא אלהים",
+          "readerReference": null,
+          "linkedText": "רש\"י",
+          "selectedAnchorIndex": null,
+          "sourceBook": {
+            "id": 1,
+            "title": "בראשית",
+            "source": "otzaria",
+            "categoryId": 2,
+            "versionTitle": "מקור",
+            "fileType": "txt",
+            "filePath": "אוצריא/תנך/בראשית.txt",
+            "externalLibraryId": null
+          },
+          "sourceLines": {
+            "first": 3,
+            "last": 4
+          },
+          "targetBook": {
+            "id": 9,
+            "title": "רש\"י",
+            "path": "אוצריא/רש\"י על בראשית.txt",
+            "source": "otzaria",
+            "categoryId": 5,
+            "fileType": "txt"
+          },
+          "targetLines": {
+            "first": 7,
+            "last": 7,
+            "heRef": "רש\"י בראשית א:א",
+            "heRefEnd": null
+          },
+          "connectionType": "commentary",
+          "targetAnchor": {
+            "start": 0,
+            "end": 5,
+            "unit": "utf16_code_units",
+            "coordinate_space": "visible_text_with_notes"
+          },
+          "legacySpan": {
+            "start": 1,
+            "end": 6,
+            "unit": "utf16_code_units",
+            "coordinate_space": "raw_text"
+          },
+          "anchor": {
+            "start": 2,
+            "end": 9,
+            "label": "רש\"י",
+            "offsetsAreRaw": true,
+            "unit": "utf16_code_units",
+            "coordinate_space": "raw_text",
+            "spans": [
+              {
+                "start": 2,
+                "end": 9,
+                "label": "רש\"י"
+              }
+            ]
+          }
+        },
+        "proposed_target": "רש\"י בראשית א:ב"
+      },
+      "contentDigest": "4ca205ffe6f7557849f4c4cb1e08e60f531daeb9deb259dc359ce48734fe0881"
+    },
+    {
+      "name": "link-target-oversized-optional-hints",
+      "stored": {
+        "id": "l-3",
+        "senderEmail": "user@example.com",
+        "subject": "דיווח על קישור: בראשית",
+        "bookTitle": "בראשית",
+        "currentRef": "בראשית א",
+        "lineNumber": 3,
+        "selectedText": "רש\"י",
+        "errorDetails": "הקישור מוביל למקום לא נכון",
+        "contextText": "בראשית ברא אלהים",
+        "filePath": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+        "sourceFolder": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "libraryVersion": "27",
+        "queueType": "automaticRetry",
+        "createdAt": "2026-12-01T10:00:00.000Z",
+        "schemaVersion": 2,
+        "reportKind": "link_target",
+        "location": {
+          "lineIndex": 2,
+          "bookId": 1,
+          "libraryBuildId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "heRef": "אאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאאא"
+        },
+        "client": {
+          "appVersion": "0.9.99",
+          "platform": "windows"
+        },
+        "linkTarget": {
+          "link_context": {
+            "version": 1,
+            "line_index_base": 1,
+            "sourceReference": "בראשית א",
+            "sourceText": "בראשית ברא אלהים",
+            "readerReference": null,
+            "linkedText": "רש\"י",
+            "selectedAnchorIndex": null,
+            "sourceBook": {
+              "id": 1,
+              "title": "בראשית",
+              "source": "otzaria",
+              "categoryId": 2,
+              "versionTitle": "מקור",
+              "fileType": "txt",
+              "filePath": "אוצריא/תנך/בראשית.txt",
+              "externalLibraryId": null
+            },
+            "sourceLines": {
+              "first": 3,
+              "last": 4
+            },
+            "targetBook": {
+              "id": 9,
+              "title": "רש\"י",
+              "path": "אוצריא/רש\"י על בראשית.txt",
+              "source": "otzaria",
+              "categoryId": 5,
+              "fileType": "txt"
+            },
+            "targetLines": {
+              "first": 7,
+              "last": 7,
+              "heRef": "רש\"י בראשית א:א",
+              "heRefEnd": null
+            },
+            "connectionType": "commentary",
+            "targetAnchor": {
+              "start": 0,
+              "end": 5,
+              "unit": "utf16_code_units",
+              "coordinate_space": "visible_text_with_notes"
+            },
+            "legacySpan": {
+              "start": 1,
+              "end": 6,
+              "unit": "utf16_code_units",
+              "coordinate_space": "raw_text"
+            },
+            "anchor": {
+              "start": 2,
+              "end": 9,
+              "label": "רש\"י",
+              "offsetsAreRaw": false,
+              "unit": "utf16_code_units",
+              "coordinate_space": "visible_text_with_notes",
+              "spans": [
+                {
+                  "start": 2,
+                  "end": 9,
+                  "label": "רש\"י"
+                }
+              ]
+            }
+          },
+          "proposed_target": "רש\"י בראשית א:ב"
+        }
+      },
+      "payload": {
+        "report_id": "l-3",
+        "sender_email": "user@example.com",
+        "subject": "דיווח על קישור: בראשית",
+        "book_title": "בראשית",
+        "current_ref": "בראשית א",
+        "line_number": 3,
+        "selected_text": "רש\"י",
+        "error_details": "הקישור מוביל למקום לא נכון",
+        "context_text": "בראשית ברא אלהים",
+        "file_path": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+        "source_folder": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "library_version": "27",
+        "created_at": "2026-12-01T10:00:00.000Z",
+        "schema_version": 2,
+        "report_kind": "link_target",
+        "content_digest": "d2f299c5271fe8f1ab80ccc975d22f5141f8df2576806c6a16fc81878dfb5865",
+        "location": {
+          "line_index": 2,
+          "book_id": 1,
+          "library_build_id": null,
+          "he_ref": null
+        },
+        "source_hint": {
+          "source_folder": null,
+          "library_relative_path": null,
+          "repo_path": null
+        },
+        "client": {
+          "app_version": "0.9.99",
+          "platform": "windows"
+        },
+        "link_context": {
+          "version": 1,
+          "line_index_base": 1,
+          "sourceReference": "בראשית א",
+          "sourceText": "בראשית ברא אלהים",
+          "readerReference": null,
+          "linkedText": "רש\"י",
+          "selectedAnchorIndex": null,
+          "sourceBook": {
+            "id": 1,
+            "title": "בראשית",
+            "source": "otzaria",
+            "categoryId": 2,
+            "versionTitle": "מקור",
+            "fileType": "txt",
+            "filePath": "אוצריא/תנך/בראשית.txt",
+            "externalLibraryId": null
+          },
+          "sourceLines": {
+            "first": 3,
+            "last": 4
+          },
+          "targetBook": {
+            "id": 9,
+            "title": "רש\"י",
+            "path": "אוצריא/רש\"י על בראשית.txt",
+            "source": "otzaria",
+            "categoryId": 5,
+            "fileType": "txt"
+          },
+          "targetLines": {
+            "first": 7,
+            "last": 7,
+            "heRef": "רש\"י בראשית א:א",
+            "heRefEnd": null
+          },
+          "connectionType": "commentary",
+          "targetAnchor": {
+            "start": 0,
+            "end": 5,
+            "unit": "utf16_code_units",
+            "coordinate_space": "visible_text_with_notes"
+          },
+          "legacySpan": {
+            "start": 1,
+            "end": 6,
+            "unit": "utf16_code_units",
+            "coordinate_space": "raw_text"
+          },
+          "anchor": {
+            "start": 2,
+            "end": 9,
+            "label": "רש\"י",
+            "offsetsAreRaw": false,
+            "unit": "utf16_code_units",
+            "coordinate_space": "visible_text_with_notes",
+            "spans": [
+              {
+                "start": 2,
+                "end": 9,
+                "label": "רש\"י"
+              }
+            ]
+          }
+        },
+        "proposed_target": "רש\"י בראשית א:ב"
+      },
+      "contentDigest": "d2f299c5271fe8f1ab80ccc975d22f5141f8df2576806c6a16fc81878dfb5865"
+    }
+  ]
+}

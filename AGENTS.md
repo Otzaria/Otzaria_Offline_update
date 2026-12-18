@@ -2567,6 +2567,16 @@ and `lib/utils/canonical_json.dart`, plus `AppReport` and `PluginReportRecord`.
 by Otzaria's own code (commit named in the fixture); a change there must be re-ported
 and the vectors regenerated, or the server receives a body Otzaria would never send.
 
+**Link proposals travel in their own queue kind and need the server's
+acknowledgement.** Otzaria dev keeps `link_target` reports in
+`error_reports_queue/pending_link_targets`, away from old collectors that
+would read them as free text. `UserStateReportQueue` reads that kind too, and
+`ErrorReportUploader` removes such a file only on a 2xx carrying
+`link_target_supported: true`; any other answer (an old site that filed it as
+free text, a rejection) keeps it on the drive and the batch moves on — it was
+already posted once, and a 2xx is retried at most `maxUnconfirmedAnswers` times.
+Port: `port/link_target_report.dart`.
+
 **Never write to a DB we do not understand.** A `reportsQueueFormat` other than 1 or 2 in
 `otzaria_capabilities.json` (or, without that file, `PRAGMA user_version` above
 `UserStateReportQueue.knownSchemaVersion`), a missing `pending_reports` table, or a

@@ -14,6 +14,7 @@ class OutboxReport {
     this.createdAt,
     this.hasImages = false,
     this.hasMinidump = false,
+    this.isLinkTarget = false,
     this.autoUpload = false,
   });
 
@@ -56,6 +57,7 @@ class OutboxReport {
 
   final bool hasImages;
   final bool hasMinidump;
+  final bool isLinkTarget;
   final bool autoUpload;
 
   /// הקובץ בתיבת היציאה — נמחק כשהדיווח נשלח או נדחה סופית.
@@ -92,6 +94,7 @@ class OutboxReport {
       filePath: filePath,
       hasImages: images is List && images.isNotEmpty,
       hasMinidump: attachments is Map && attachments['minidump'] != null,
+      isLinkTarget: body['report_kind'] == 'link_target',
       autoUpload: json['auto_upload'] == true,
     );
   }
