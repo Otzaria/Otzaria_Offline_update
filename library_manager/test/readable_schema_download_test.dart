@@ -20,6 +20,7 @@ import 'package:seforim_library_updater/seforim_library_updater.dart'
         LibraryUpdatePlanKind,
         OfflineLibraryUpdateDiscovery,
         OfflineLibraryUpdatePlanner,
+        PatchDownloadCancelled,
         PatchEdge,
         LocalMirrorLibraryReleaseClient,
         fullDbArchiveNameForSchema;
@@ -1927,6 +1928,29 @@ void main() {
       });
     });
 
+    test('a cancel in the smart search still leaves an index', () {
+      return online(() async {
+        final manager = LibraryManager(
+          dataDir: dataDir,
+          semanticAssetsFactory: (_) => _CancelledSemanticAssets(),
+        );
+        addTearDown(manager.dispose);
+        await expectLater(
+          manager.downloadToMirror(
+            readableDbSchema: 5,
+            includeSemanticSearch: true,
+          ),
+          throwsA(isA<PatchDownloadCancelled>()),
+        );
+        final mirror = p.join(dataDir, 'mirror');
+        expect(
+          File(p.join(mirror, MirrorApiIndexWriter.indexFileName)).existsSync(),
+          isTrue,
+        );
+        expect(await MirrorApiIndexWriter.isCurrent(mirror), isTrue);
+      });
+    });
+
     test('an export stopped by it leaves the previous target and a '
         'consistent mirror', () async {
       await stateStore().saveReadableSemanticTarget({
@@ -1973,4 +1997,15 @@ class _CorruptSemanticAssets extends SemanticSearchAssets {
     void Function(int, int?)? onBytesProgress,
     bool Function()? isCancelled,
   }) async => throw StorageCorruptException(dir: mirrorDir, errno: 1392);
+}
+
+class _CancelledSemanticAssets extends SemanticSearchAssets {
+  @override
+  Future<void> sync({
+    required String mirrorDir,
+    required String libraryTag,
+    void Function(String)? onStage,
+    void Function(int, int?)? onBytesProgress,
+    bool Function()? isCancelled,
+  }) async => throw const PatchDownloadCancelled();
 }
