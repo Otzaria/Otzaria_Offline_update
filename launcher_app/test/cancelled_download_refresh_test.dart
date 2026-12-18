@@ -3,12 +3,14 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:launcher_app/src/controllers/cancelled_download_refresh.dart';
+import 'package:launcher_app/src/controllers/defender_module_controller.dart';
 import 'package:launcher_app/src/controllers/download_plan.dart';
 import 'package:launcher_app/src/controllers/library_module_controller.dart';
 import 'package:launcher_app/src/controllers/online_check.dart';
 import 'package:launcher_app/src/controllers/otzaria_module_controller.dart';
 import 'package:launcher_app/src/controllers/plugins_module_controller.dart';
 import 'package:launcher_app/src/controllers/shell_module_ports.dart';
+import 'package:launcher_app/src/defender/defender_models.dart';
 import 'package:launcher_app/src/services/app_logger.dart';
 import 'package:launcher_app/src/settings/app_settings.dart';
 import 'package:library_manager/library_manager.dart';
@@ -291,6 +293,59 @@ void main() {
           Directory(library.mirrorDir).listSync(recursive: true), hasLength(2));
       expect(otzaria.latestVersion, isNull);
     });
+  });
+
+  test('cancelling Defender keeps the old package and reloads the metadata',
+      () async {
+    final dir = p.join(tempDir.path, 'mirror', 'defender');
+    DefenderPackage package(String version, int size) => DefenderPackage(
+          arch: DefenderArch.x64,
+          version: version,
+          file: DefenderPackage.relativeFile(DefenderArch.x64, version),
+          sizeBytes: size,
+          sha256: 'a' * 64,
+          downloadedAt: DateTime.utc(2026, 12, 1),
+        );
+    final old = package('1.0.0.0', 8);
+    final oldFile = File(p.join(dir, old.file))
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(List.filled(8, 1));
+    final oldChecked = DateTime.utc(2026, 12, 1);
+    await DefenderMetadata(
+      checkedAt: oldChecked,
+      packages: {DefenderArch.x64: old},
+    ).write(dir);
+    final defender = DefenderModuleController(
+      mirrorRootDir: p.join(tempDir.path, 'mirror'),
+    );
+    addTearDown(defender.dispose);
+    await defender.load();
+
+    startDownload();
+    final rollback = await CancelledDownloadRollback.capture(
+      otzaria: otzaria,
+      library: library,
+      plugins: plugins,
+      mirrorDirs: {MirrorComponent.defender: defender.mirrorDirs},
+      defender: defender,
+    );
+    final next = package('2.0.0.0', 4);
+    final partial = File(p.join(dir, next.file))
+      ..parent.createSync(recursive: true)
+      ..writeAsBytesSync(List.filled(4, 2));
+    await DefenderMetadata(
+      checkedAt: DateTime.utc(2026, 12, 9),
+      packages: {DefenderArch.x64: next},
+    ).write(dir);
+    await defender.load();
+    expect(defender.checkedAt, DateTime.utc(2026, 12, 9));
+
+    await rollback.rollback({MirrorComponent.defender});
+
+    expect(partial.existsSync(), isFalse);
+    expect(oldFile.readAsBytesSync(), List.filled(8, 1));
+    expect(defender.checkedAt, oldChecked);
+    expect(defender.hasAnyPackage, isTrue);
   });
 
   test('a reverted app download is no longer proven up to date', () async {

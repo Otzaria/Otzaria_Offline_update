@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:launcher_app/src/app_report/launcher_crash_session.dart';
 import 'package:launcher_app/src/controllers/app_reports_controller.dart';
 import 'package:launcher_app/src/controllers/custom_apps_controller.dart';
+import 'package:launcher_app/src/controllers/defender_module_controller.dart';
 import 'package:launcher_app/src/controllers/download_plan.dart';
 import 'package:launcher_app/src/controllers/error_reports_controller.dart';
 import 'package:launcher_app/src/controllers/launcher_update_controller.dart';
@@ -18,6 +19,8 @@ import 'package:launcher_app/src/controllers/library_module_controller.dart';
 import 'package:launcher_app/src/controllers/otzaria_module_controller.dart';
 import 'package:launcher_app/src/controllers/plugins_module_controller.dart';
 import 'package:launcher_app/src/controllers/search_feedback_controller.dart';
+import 'package:launcher_app/src/defender/defender_mirror.dart';
+import 'package:launcher_app/src/defender/defender_models.dart';
 import 'package:launcher_app/src/screens/home/home_view_model.dart';
 import 'package:launcher_app/src/self_update/launcher_release.dart';
 import 'package:launcher_app/src/self_update/launcher_release_client.dart'
@@ -135,6 +138,7 @@ void main() {
     ErrorReportsController? errorReports,
     Duration closeDeliveryPatience = const Duration(seconds: 10),
     WriteBehindPool? driveWrites,
+    DefenderModuleController? defender,
   }) {
     final s = AppSession(
       dataDir: tempDir.path,
@@ -163,6 +167,7 @@ void main() {
       errorReports: errorReports,
       closeDeliveryPatience: closeDeliveryPatience,
       driveWrites: driveWrites,
+      defender: defender,
     );
     sessions.add(s);
     return s;
@@ -3489,6 +3494,83 @@ void main() {
       });
     });
 
+    group('חתימות Defender בהורדה', () {
+      late _Engines engines;
+      late _FakeDefenderMirror mirror;
+
+      Future<AppSession> defenderSession() async {
+        await settings.update(settings.settings.copyWith(
+          semanticDownload: SemanticDownloadPreference.never,
+          defenderUpdates: true,
+        ));
+        engines = _Engines(tempDir.path);
+        mirror =
+            _FakeDefenderMirror(p.join(tempDir.path, 'mirror', 'defender'));
+        final s = session(
+          otzariaManager: engines.otzaria,
+          libraryManager: engines.library,
+          pluginsManager: engines.plugins,
+          defender: DefenderModuleController(
+            mirrorRootDir: p.join(tempDir.path, 'mirror'),
+            mirror: mirror,
+          ),
+        )..start();
+        await waitFor(() => s.plugins.status != PluginsModuleStatus.loading);
+        return s;
+      }
+
+      DownloadTask task(AppSession s) => s.tasks.current! as DownloadTask;
+
+      test('יורדת אחרונה, אחרי התוספים ותוכנת החנות, והמסך נגמר בהצלחה',
+          () async {
+        final s = await defenderSession();
+        int? storeAppCallsAtSync;
+        mirror.onSync =
+            () async => storeAppCallsAtSync = engines.plugins.storeAppCalls;
+        await s.downloadAll();
+        expect(mirror.syncs, 1);
+        expect(storeAppCallsAtSync, greaterThanOrEqualTo(1));
+        expect(task(s).components.last, MirrorComponent.defender);
+        expect(task(s).phase, DownloadTaskPhase.done);
+        expect(task(s).skipped, isNot(contains(MirrorComponent.defender)));
+      });
+
+      test('כבויה בהגדרות: לא יורדת', () async {
+        final s = await defenderSession();
+        await settings.update(
+          settings.settings.copyWith(defenderUpdates: false),
+        );
+        await s.downloadAll();
+        expect(mirror.syncs, 0);
+        expect(task(s).components, isNot(contains(MirrorComponent.defender)));
+      });
+
+      test('כשל: רק היא בכשלים, והמסך מציג כשל', () async {
+        final s = await defenderSession();
+        mirror.error = StateError('boom');
+        await s.downloadAll();
+        expect(task(s).phase, DownloadTaskPhase.failed);
+        expect(task(s).failure!.components, [MirrorComponent.defender]);
+        expect(s.defender.downloadFailed, isTrue);
+      });
+
+      test('הבית מציע הורדה כשרק היא ממתינה, ושורש הביטול כולל אותה', () async {
+        final s = await defenderSession();
+        expect(s.defenderDownloadDue, isTrue);
+        expect(
+          s.downloadMirrorDirs[MirrorComponent.defender],
+          [p.join(tempDir.path, 'mirror', 'defender')],
+        );
+        await settings.update(settings.settings.copyWith(
+          syncApp: false,
+          syncLibrary: false,
+          syncPlugins: false,
+        ));
+        expect(s.defenderDownloadDue, isFalse,
+            reason: 'Defender alone cannot start a download');
+      });
+    });
+
     test('"אל תציג שוב" עם "לא" שומר "לא להוריד"; "חזרה" לא שומרת', () async {
       await settings.update(settings.settings.copyWith(
         personalUpdateMode: true,
@@ -4353,6 +4435,31 @@ class _SlowDriveHandle implements RandomAccessFile {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FakeDefenderMirror extends DefenderMirror {
+  _FakeDefenderMirror(String dir) : super(defenderDir: dir);
+
+  int syncs = 0;
+  Object? error;
+  Future<void> Function()? onSync;
+
+  @override
+  Future<void> sync({
+    required Set<DefenderArch> archs,
+    required int refreshDays,
+    required bool Function() isCancelled,
+    void Function(DefenderArch arch)? onResolving,
+    void Function(DefenderArch arch, DefenderPart part)? onDownloading,
+    void Function(DefenderArch arch, int received, int total)? onProgress,
+  }) async {
+    syncs++;
+    await onSync?.call();
+    if (error case final error?) throw error;
+  }
+
+  @override
+  Future<DefenderMetadata?> load() async => null;
 }
 
 class _Engines {

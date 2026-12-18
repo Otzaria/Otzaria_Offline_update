@@ -91,6 +91,9 @@ void main() {
         'personalAsked',
         'personalAutoRegister',
         'semantic',
+        'defender',
+        'defenderArm64',
+        'defenderDays',
         'ui',
         'language',
         'textScale',
@@ -198,6 +201,30 @@ void main() {
             'sync': {'semantic': bad},
           }).semanticDownload,
           SemanticDownloadPreference.ask,
+        );
+      }
+    });
+
+    test('עדכוני Defender כבויים כברירת מחדל; ימים לא מוכרים חוזרים ל-7', () {
+      const defaults = AppSettings();
+      expect(defaults.defenderUpdates, isFalse);
+      expect(defaults.defenderArm64, isFalse);
+      expect(defaults.defenderRefreshDays, 7);
+      final chosen = defaults.copyWith(
+        defenderUpdates: true,
+        defenderArm64: true,
+        defenderRefreshDays: 30,
+      );
+      final restored = AppSettings.fromJson(chosen.toJson());
+      expect(restored.defenderUpdates, isTrue);
+      expect(restored.defenderArm64, isTrue);
+      expect(restored.defenderRefreshDays, 30);
+      for (final bad in [0, 3, -7, '7', 7.0, null]) {
+        expect(
+          AppSettings.fromJson({
+            'sync': {'defenderDays': bad},
+          }).defenderRefreshDays,
+          7,
         );
       }
     });

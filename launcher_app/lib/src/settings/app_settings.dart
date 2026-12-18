@@ -107,6 +107,17 @@ class AppSettings {
 
   final SemanticDownloadPreference semanticDownload;
 
+  // ── עדכוני Defender (#305) ───────────────────────────────────────────────
+  /// ההורדה לכונן מביאה גם את חבילת ההגדרות הלא-מקוונת של Microsoft Defender
+  /// (`mpam-fe.exe`, כ-220 מ"ב לכל ארכיטקטורה). כבוי כברירת מחדל.
+  final bool defenderUpdates;
+
+  /// גם החבילה למחשבי ARM64, נוסף על x64.
+  final bool defenderArm64;
+
+  /// כל כמה ימים לכל היותר החבילה יורדת מחדש; אחת מ-[defenderRefreshChoices].
+  final int defenderRefreshDays;
+
   // ── התקנה אוטומטית מהתיקייה המקומית ─────────────────────────────────────
   /// התוכנה והספרייה יחד — התקנה ראשונה לעולם אינה אוטומטית.
   final bool autoInstall;
@@ -150,6 +161,9 @@ class AppSettings {
     this.showAndroid = false,
     this.personalAutoRegisterPending = false,
     this.semanticDownload = SemanticDownloadPreference.ask,
+    this.defenderUpdates = false,
+    this.defenderArm64 = false,
+    this.defenderRefreshDays = 7,
     this.autoInstall = false,
     this.languagePreference = AppLanguagePreference.system,
     this.textScale = 1.0,
@@ -180,6 +194,8 @@ class AppSettings {
   static const double minTextScale = 0.5;
   static const double maxTextScale = 3.0;
 
+  static const List<int> defenderRefreshChoices = [1, 7, 14, 30];
+
   AppSettings copyWith({
     bool? autoCheckUpdates,
     bool? syncApp,
@@ -190,6 +206,9 @@ class AppSettings {
     bool? showAndroid,
     bool? personalAutoRegisterPending,
     SemanticDownloadPreference? semanticDownload,
+    bool? defenderUpdates,
+    bool? defenderArm64,
+    int? defenderRefreshDays,
     bool? autoInstall,
     AppLanguagePreference? languagePreference,
     double? textScale,
@@ -209,6 +228,9 @@ class AppSettings {
       personalAutoRegisterPending:
           personalAutoRegisterPending ?? this.personalAutoRegisterPending,
       semanticDownload: semanticDownload ?? this.semanticDownload,
+      defenderUpdates: defenderUpdates ?? this.defenderUpdates,
+      defenderArm64: defenderArm64 ?? this.defenderArm64,
+      defenderRefreshDays: defenderRefreshDays ?? this.defenderRefreshDays,
       autoInstall: autoInstall ?? this.autoInstall,
       languagePreference: languagePreference ?? this.languagePreference,
       textScale: textScale ?? this.textScale,
@@ -233,6 +255,9 @@ class AppSettings {
           'personalAsked': personalModeAsked,
           'personalAutoRegister': personalAutoRegisterPending,
           'semantic': semanticDownload.code,
+          'defender': defenderUpdates,
+          'defenderArm64': defenderArm64,
+          'defenderDays': defenderRefreshDays,
         },
         'ui': {
           'language': languagePreference.code,
@@ -322,6 +347,12 @@ class AppSettings {
       showAndroid: flag(ui, 'showAndroid', defaults.showAndroid),
       personalAutoRegisterPending: flag(sync, 'personalAutoRegister', false),
       semanticDownload: SemanticDownloadPreference.fromCode(sync['semantic']),
+      defenderUpdates: flag(sync, 'defender', defaults.defenderUpdates),
+      defenderArm64: flag(sync, 'defenderArm64', defaults.defenderArm64),
+      defenderRefreshDays: switch (sync['defenderDays']) {
+        final int days when defenderRefreshChoices.contains(days) => days,
+        _ => defaults.defenderRefreshDays,
+      },
       autoInstall: merged(
         'install',
         'installApp',

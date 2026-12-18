@@ -1144,6 +1144,23 @@ void main() {
   });
 
   // Custom-app management writes to mirror/apps on the drive (issue #25).
+  // The settings list is lazy: a card far down is not built until scrolled to.
+  Future<Finder> scrollToCustomAppsCard(WidgetTester tester) async {
+    final card = find.byType(CustomAppsSettingsCard, skipOffstage: false);
+    await tester.scrollUntilVisible(
+      find.byType(CustomAppsSettingsCard),
+      300,
+      scrollable: find
+          .descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pump();
+    return card;
+  }
+
   for (final readOnly in [true, false]) {
     testWidgets('settings custom-apps card with readOnly=$readOnly', (
       tester,
@@ -1151,7 +1168,7 @@ void main() {
       await pumpShell(tester, readOnly: readOnly);
       await open(tester, ShellSection.settings);
 
-      final card = find.byType(CustomAppsSettingsCard, skipOffstage: false);
+      final card = await scrollToCustomAppsCard(tester);
       expect(card, findsOneWidget);
       await tester.ensureVisible(card);
       await tester.pump();
@@ -1178,7 +1195,7 @@ void main() {
     await pumpShell(tester, readOnly: true, driveFull: true);
     await open(tester, ShellSection.settings);
 
-    final card = find.byType(CustomAppsSettingsCard, skipOffstage: false);
+    final card = await scrollToCustomAppsCard(tester);
     await tester.ensureVisible(card);
     await tester.pump();
     final t = stringsOf().readOnlyDrive;
@@ -1205,7 +1222,7 @@ void main() {
     await open(tester, ShellSection.settings);
     final nav = navigatorOf(tester);
 
-    final card = find.byType(CustomAppsSettingsCard, skipOffstage: false);
+    final card = await scrollToCustomAppsCard(tester);
     await tester.ensureVisible(card);
     await tester.pump();
     await tester.tap(

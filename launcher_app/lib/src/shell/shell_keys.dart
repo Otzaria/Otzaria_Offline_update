@@ -54,6 +54,13 @@ abstract final class ShellKeys {
       ValueKey('dialog.semanticAsk.whatIsSent');
   static const settingsSemanticConsent = ValueKey('settings.semanticConsent');
 
+  static const settingsDefender = ValueKey('settings.defender');
+  static const settingsDefenderPeriod = ValueKey('settings.defender.period');
+  static const settingsDefenderArm64 = ValueKey('settings.defender.arm64');
+  static const settingsDefenderPage = ValueKey('settings.defender.page');
+  static const defenderLine = ValueKey('home.foot.defender');
+  static const defenderButton = ValueKey('home.foot.defenderUpdate');
+
   static const launcherLine = ValueKey('home.foot.launcher');
   static const launcherUpdateButton = ValueKey('home.foot.launcherUpdate');
   static const statusBar = ValueKey('home.statusBar');
