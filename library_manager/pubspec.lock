@@ -481,9 +481,9 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "3038d567d9e7f22b111e1a1586edb7ca59330bab"
-      resolved-ref: "3038d567d9e7f22b111e1a1586edb7ca59330bab"
-      url: "https://github.com/Otzaria/otzaria_library_updater.git"
+      ref: "868a03d7982fa1a059ac19369a8b214a32293ea4"
+      resolved-ref: "868a03d7982fa1a059ac19369a8b214a32293ea4"
+      url: "https://github.com/yeuda-zaksh/otzaria_library_updater.git"
     source: git
     version: "0.10.0"
   shelf:

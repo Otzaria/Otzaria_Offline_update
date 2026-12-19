@@ -15,8 +15,9 @@ dependencies:
     sdk: flutter
   seforim_library_updater:
     git:
-      url: https://github.com/Otzaria/otzaria_library_updater.git
-      ref: 3038d567d9e7f22b111e1a1586edb7ca59330bab
+      # זמני: יש להחזיר ל-Otzaria/otzaria_library_updater עם ה-hash הממוזג לפני מיזוג PR זה.
+      url: https://github.com/yeuda-zaksh/otzaria_library_updater.git
+      ref: 868a03d7982fa1a059ac19369a8b214a32293ea4
   sqlite3: ^3.3.3
 
 dev_dependencies:
