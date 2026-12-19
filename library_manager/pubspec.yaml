@@ -15,7 +15,8 @@ dependencies:
   seforim_library_updater:
     git:
       url: https://github.com/Otzaria/otzaria_library_updater.git
-      ref: 94e1bf1a7c010ec3f15d14afeb795b19bff8d549
+      # TODO: after Otzaria/otzaria_library_updater#53 merges pin the merge commit.
+      ref: 3038d567d9e7f22b111e1a1586edb7ca59330bab
   sqlite3_flutter_libs: ^0.5.24
   otzaria_downloads:
     path: ../otzaria_downloads

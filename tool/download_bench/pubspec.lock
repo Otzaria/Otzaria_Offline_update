@@ -307,11 +307,11 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "94e1bf1a7c010ec3f15d14afeb795b19bff8d549"
-      resolved-ref: "94e1bf1a7c010ec3f15d14afeb795b19bff8d549"
+      ref: "3038d567d9e7f22b111e1a1586edb7ca59330bab"
+      resolved-ref: "3038d567d9e7f22b111e1a1586edb7ca59330bab"
       url: "https://github.com/Otzaria/otzaria_library_updater.git"
     source: git
-    version: "0.9.1"
+    version: "0.10.0"
   shelf:
     dependency: transitive
     description:

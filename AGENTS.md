@@ -498,7 +498,7 @@ surfaces as `LocalDbUnreadableException` and the check fails instead of planning
 
 **Two version axes, never one constant.** `patch_meta.schema_version` is the
 **patch.db format** version, not the logical DB schema. They travelled together
-until DB schema 5 shipped in patch format 4, so `kSupportedDbSchemaVersion` (7) and
+until DB schema 5 shipped in patch format 4, so `kSupportedDbSchemaVersion` (8) and
 `kSupportedPatchFormatVersion` (4) are separate constants with separate predicates
 (`isSupportedSchemaVersion` / `isSupportedPatchFormatVersion`) and separate filters. Collapsing them makes `PatchApplier` silently accept a format
 it cannot apply. `patchFormatVersion` stays **optional** in the manifest even where
