@@ -131,6 +131,9 @@ jobs:
         if: inputs.release
         shell: bash
         run: bash ../tool/set_launcher_version.sh "${{ needs.version.outputs.version }}"
+      - name: Ensure unzip is available (flutter-action needs it on Windows)
+        shell: bash
+        run: command -v unzip >/dev/null 2>&1 || choco install unzip -y --no-progress
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
@@ -271,6 +274,10 @@ jobs:
         if: ${{ !matrix.flutter }}
         with:
           sdk: 3.13.2
+      - name: Ensure unzip is available (flutter-action needs it on Windows)
+        if: ${{ matrix.flutter }}
+        shell: bash
+        run: command -v unzip >/dev/null 2>&1 || choco install unzip -y --no-progress
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: ${{ matrix.flutter }}
         with:
