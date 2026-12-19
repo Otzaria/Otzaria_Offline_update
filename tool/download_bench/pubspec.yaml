@@ -18,7 +18,7 @@ dependencies:
     git:
       url: https://github.com/Otzaria/otzaria_library_updater.git
       # TODO: after Otzaria/otzaria_library_updater#53 merges pin the merge commit.
-      ref: f9276462c0264ea9ddf60b6916ac029bbde708f1
+      ref: 3038d567d9e7f22b111e1a1586edb7ca59330bab
 
 dev_dependencies:
   lints: ^4.0.0
