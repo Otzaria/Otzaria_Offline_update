@@ -593,14 +593,17 @@ class LibraryManager {
         : null;
 
     Future<bool> runExport(int? from) async {
+      final reserve = partsScratchReserveBytes?.call() ?? 0;
       final scratch = choosePartsScratchDir(
         mirrorDir: mirrorDir,
         isRemovable: _removableProbe ?? isRemovableDrive,
         freeBytesFor: _freeBytesFor,
         root: partsScratchRoot,
-        reserveBytes: partsScratchReserveBytes?.call() ?? 0,
+        reserveBytes: reserve,
       );
-      if (scratch != null) _log?.call('תיקיית חלקים מקומית זמינה: $scratch');
+      if (scratch != null) {
+        _log?.call('Local split-parts scratch available: $scratch');
+      }
       final exporter = LibraryMirrorExporter(
         supportedDbSchemaVersion: kSupportedDbSchemaVersion,
         client: _exportClient(
@@ -610,6 +613,13 @@ class LibraryManager {
           isCancelled: stopRequested,
         ),
         scheduler: _scheduler,
+        freeBytesFor: scratch == null
+            ? null
+            : (path) {
+                final free = _freeBytesFor(path);
+                if (free == null || !p.equals(path, scratch)) return free;
+                return free > reserve ? free - reserve : 0;
+              },
         segmentThresholdBytes: _segmentThresholdBytes,
         connectionsForAsset: (destPath, size, sha256, resumeToken) =>
             exportConnectionsFor(

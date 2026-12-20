@@ -383,12 +383,15 @@ void main() {
     Future<void> splitDownload({
       required bool removable,
       int free = 100 * 1024 * 1024 * 1024,
+      int reserve = 0,
+      int? Function(String path)? freeBytesFor,
     }) => online(() async {
       github.onRequest = (_) => snapshot();
       final manager = LibraryManager(
         dataDir: dataDir,
         removableProbe: (path) => removable && p.isWithin(dataDir, path),
-        freeBytesFor: (_) => free,
+        freeBytesFor: freeBytesFor ?? (_) => free,
+        partsScratchReserveBytes: () => reserve,
         partsScratchRoot: scratch,
       );
       addTearDown(manager.dispose);
@@ -436,6 +439,30 @@ void main() {
       expect(await mirroredAssets(), contains('v30-20261011/seforim.db.zst'));
     });
 
+    test(
+      'the exporter keeps the write-behind reserve in its exact budget',
+      () async {
+        var scratchProbes = 0;
+        const reserve = 4 * 1024 * 1024 * 1024;
+        await splitDownload(
+          removable: true,
+          reserve: reserve,
+          freeBytesFor: (path) {
+            if (path == scratch.path) {
+              scratchProbes++;
+              return scratchProbes == 1 ? reserve * 2 : reserve + 1;
+            }
+            return reserve * 10;
+          },
+        );
+
+        expect(scratchProbes, greaterThan(1));
+        expect(partsSeen, isNotEmpty);
+        expect(partsSeen.any(inScratch), isFalse);
+        expect(await mirroredAssets(), contains('v30-20261011/seforim.db.zst'));
+      },
+    );
+
     test('a cancel keeps the downloaded parts for the next run', () async {
       cancelOnParts = true;
       await expectLater(splitDownload(removable: true), throwsA(anything));
@@ -448,6 +475,18 @@ void main() {
             .where((file) => !file.path.endsWith('.lock')),
         isNotEmpty,
       );
+
+      final partsRequests = github.requests
+          .where((u) => u.path.contains('.part-'))
+          .length;
+      cancelOnParts = false;
+      await splitDownload(removable: true);
+      expect(
+        github.requests.where((u) => u.path.contains('.part-')).length,
+        partsRequests,
+        reason: 'the next run must reuse the downloaded parts',
+      );
+      expect(await mirroredAssets(), contains('v30-20261011/seforim.db.zst'));
     });
   });
 
