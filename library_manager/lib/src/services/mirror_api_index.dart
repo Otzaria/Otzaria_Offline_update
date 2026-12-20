@@ -224,18 +224,14 @@ class MirrorApiIndexWriter {
     }
   }
 
-  /// A cheap shape check, no parse: a list starts with `[` and ends with `]`.
-  static bool _looksLikeList(List<int> bytes) {
-    bool space(int b) => b == 0x20 || b == 0x09 || b == 0x0a || b == 0x0d;
-    var start = 0;
-    var end = bytes.length - 1;
-    while (start <= end && space(bytes[start])) {
-      start++;
+  // Match the reader's list shape so a corrupt generated file is rebuilt.
+  static bool _isReleasesList(List<int> bytes) {
+    try {
+      final json = jsonDecode(utf8.decode(bytes));
+      return json is List && json.every((r) => r is Map<String, dynamic>);
+    } on FormatException {
+      return false;
     }
-    while (end > start && space(bytes[end])) {
-      end--;
-    }
-    return end > start && bytes[start] == 0x5b && bytes[end] == 0x5d;
   }
 
   /// A listed file that is gone, cut or a link makes the index stale even when
@@ -250,7 +246,7 @@ class MirrorApiIndexWriter {
       if (repo case {'releases': final String path}) {
         final file = File(p.joinAll([root, ...path.split('/')]));
         try {
-          if (!_looksLikeList(await _readJson(root, file))) return false;
+          if (!_isReleasesList(await _readJson(root, file))) return false;
         } on FileSystemException {
           return false;
         }
@@ -314,8 +310,9 @@ class MirrorApiIndexWriter {
     for (final dir in dirs) {
       try {
         if (await FileSystemEntity.type(dir.path, followLinks: false) !=
-            FileSystemEntityType.directory)
+            FileSystemEntityType.directory) {
           continue;
+        }
         await for (final e in dir.list(
           recursive: dir.path != mirrorRoot,
           followLinks: false,
@@ -976,6 +973,9 @@ class MirrorApiIndexWriter {
   /// Every component under [root] must be a real directory and the last a
   /// real file: Otzaria refuses a link at any level of the mirror.
   static Future<int> _regularLength(String root, File file) async {
+    if (!p.isWithin(root, file.path)) {
+      throw FileSystemException('file is outside the mirror', file.path);
+    }
     final parts = p.split(p.relative(file.path, from: root));
     var path = root;
     for (final (i, part) in parts.indexed) {

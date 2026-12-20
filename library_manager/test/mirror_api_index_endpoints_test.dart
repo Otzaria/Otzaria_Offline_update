@@ -252,6 +252,33 @@ void main() {
       expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
     });
 
+    for (final broken in ['[broken]', '[0]']) {
+      test(
+        'a releases list that the reader rejects is stale: $broken',
+        () async {
+          await current();
+          drive(
+            MirrorApiIndexWriter.releasesPathOf(slug),
+          ).writeAsStringSync(broken);
+          expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
+          await writeAll();
+          expect(await MirrorApiIndexWriter.isCurrent(mirror), isTrue);
+        },
+      );
+    }
+
+    test('an indexed path outside the mirror is stale', () async {
+      await current();
+      final json = index();
+      final entry = (json['files'] as Map).values.first as Map;
+      File(p.join(root.path, 'outside.bin')).writeAsBytesSync([1, 2]);
+      entry['path'] = '../outside.bin';
+      drive(
+        MirrorApiIndexWriter.indexFileName,
+      ).writeAsStringSync(jsonEncode(json));
+      expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
+    });
+
     test('a linked index is stale even if its target is current', () async {
       await current();
       final file = drive(MirrorApiIndexWriter.indexFileName);
