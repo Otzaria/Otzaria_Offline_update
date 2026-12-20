@@ -5,6 +5,9 @@
 # ב-checkout על Windows — עם core.autocrlf=true הוא הפך ל-CRLF והבדיקה נכשלה.
 *.json text eol=lf
 
+# קובצי הכוננים לדוגמה מושווים בית-אחר-בית; אין לנרמל את סופי השורות.
+library_manager/test/fixtures/mirror_api_otzaria/** -text
+
 # סקריפט שרץ כ-hook דרך bash (shebang) — CRLF שובר אותו בדיוק כמו למעלה.
 .githooks/* text eol=lf
 
