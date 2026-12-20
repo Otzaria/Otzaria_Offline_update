@@ -16,9 +16,8 @@ dependencies:
   # חייב להיות זהה ל-ref שבשורש (pubspec.yaml), ב-library_manager וב-launcher_app.
   seforim_library_updater:
     git:
-      # זמני: יש להחזיר ל-Otzaria/otzaria_library_updater עם ה-hash הממוזג לפני מיזוג PR זה.
-      url: https://github.com/yeuda-zaksh/otzaria_library_updater.git
-      ref: 868a03d7982fa1a059ac19369a8b214a32293ea4
+      url: https://github.com/Otzaria/otzaria_library_updater.git
+      ref: e930bddcf71a4b25af27cef96642875f8347cde6
 
 dev_dependencies:
   lints: ^4.0.0

@@ -47,6 +47,28 @@ void main() {
     expect(Directory(p.join(mirrorDir, 'assets', 'v2')).existsSync(), isFalse);
   });
 
+  test('cancel restores the drive while local split parts remain resumable',
+      () async {
+    write('assets/v1/seforim.db.zst', 'previous database');
+    final scratch = Directory(p.join(tempDir.path, 'local', 'library-parts'));
+    final undo = await MirrorDownloadUndo.capture([mirrorDir]);
+    write('assets/v2/seforim.db.zst', 'new database');
+    final part =
+        File(p.join(scratch.path, 'release', 'seforim.db.zst.part-000'))
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('downloaded part');
+    final resume = File('${part.path}.resume')
+      ..writeAsStringSync('resume token');
+
+    await undo.revert();
+
+    expect(file('assets/v1/seforim.db.zst').readAsStringSync(),
+        'previous database');
+    expect(file('assets/v2/seforim.db.zst').existsSync(), isFalse);
+    expect(part.readAsStringSync(), 'downloaded part');
+    expect(resume.readAsStringSync(), 'resume token');
+  });
+
   test('תיקייה שלא הייתה כלל לפני ההורדה נמחקת כולה', () async {
     final undo = await MirrorDownloadUndo.capture([mirrorDir]);
     write('assets/v3/seforim.db.zst', 'ההורדה הראשונה');
