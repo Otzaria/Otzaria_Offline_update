@@ -796,16 +796,28 @@ export (asset list only; 404 = not uploaded yet, retried next run) and never
 fails the download; after an apply they go to Otzaria's
 `pending_library_changes` (issue Otzaria/otzaria#1966).
 
-**`mirror/otzaria-mirror-api.json` and `mirror/api/` are derived, never
-authoritative.** Otzaria's own update code reads them through
-`otzaria://library/update-from-mirror`. `MirrorApiIndexWriter` rebuilds them
-from `library/releases.json`, listing only assets whose file exists with the
-recorded size (no zero-byte markers, no drafts, no manifest whose listed patch
-file is unusable), paths relative with `/`. `LibraryManager.writeMirrorApiIndex`
-runs after the export, after a cancel revert (`CancelledDownloadRollback`) and
-at the end of a `downloadAll` run that did not run the library;
-never on a read-only drive, and a failure is only logged. The sweeper and the
-undo roots do not cover them. Add a repository by adding it to the `write` list.
+**The mirror API index (`mirror/otzaria-mirror-api.json` + `mirror/api/`)
+must never outlive the data it describes.** Otzaria updates its library from it
+(`otzaria://library/update-from-mirror`), and the exporter rewrites assets
+before `releases.json`, so a stale one offers files that changed under it.
+`LibraryManager` deletes it before any export; `MirrorApiIndexWriter` writes it
+last, deletes it on failure and records `library/releases.json`'s sha256 for
+`isCurrent`, which the hand-off must call. See `library_manager/README.md`.
+
+**Known limits of the mirror index, documented and not fixed.** A file over the
+FAT32 4GB limit cannot be on the drive, so only what exists is published (a
+split `.part-NNN` set is how a large segment fits). Only `plans[0]` of
+`semantic.json` is published. Otzaria reads at most 300 releases of a list; the
+writer writes them all. The hand-off stays centred on a pending DB update.
+
+**Who installs the smart-search vectors is decided by the app's own
+capabilities, never by a guess.** `semanticByOtzaria` is true only when just the
+vectors are behind, an older installed set of the drive's family exists, consent
+is granted and the capabilities file of *this exact build* declares
+`semanticFromMirror >= 1`. Only a *completed* hand-off (DB update only, never
+vectors alone) leaves them to Otzaria: no apply, and a note that it will try
+(`semanticByOtzariaNote`). Every other path installs as before. The hand-off
+needs `ensureMirrorApiIndexCurrent`, else the tool applies the update itself.
 
 **What goes into the mirror is decided by how long the update will take on the
 *offline* machine, not by which files are smaller.** A patch pays a full-database

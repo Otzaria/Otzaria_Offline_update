@@ -1350,16 +1350,23 @@ class LibraryModuleController extends ChangeNotifier
   /// אם אוצריא פתוחה כרגע (בווינדוס), או `LibraryApplyException`
   /// על כשל הורדה/אימות/כתיבה — בשני המקרים ה-`toString()` של החריג
   /// כבר מנוסח כהודעה קריאה למשתמש, ומוצג ישירות ב-[errorMessage].
-  Future<void> update() => _apply(useFullDownloadFallback: false);
+  Future<void> update() {
+    _semanticHandedToOtzaria = false;
+    return _apply(useFullDownloadFallback: false);
+  }
 
   /// מתקין את הספרייה המלאה שבמראה במקום ה-patches — ההתאוששות מכשל של
   /// מסלול הדלתא. פעולה ארוכה, ולכן נקראת רק מאישור מפורש של המשתמש.
-  Future<void> updateWithFullDownload() =>
-      _apply(useFullDownloadFallback: true);
+  Future<void> updateWithFullDownload() {
+    _semanticHandedToOtzaria = false;
+    return _apply(useFullDownloadFallback: true);
+  }
 
   final OtzariaLibraryHandoffPort? _otzariaHandoff;
   final LibraryHandoffStore _handoffStore;
   bool _otzariaUpdating = false;
+  bool _semanticHandedToOtzaria = false;
+  bool _semanticOffered = false;
   bool _stopOtzariaWait = false;
   bool _reconciling = false;
   _HandoffState? _otzariaSaidCurrent;
@@ -1400,11 +1407,21 @@ class LibraryModuleController extends ChangeNotifier
     try {
       return await port.canUpdateLibraryFromMirror() &&
           check.dbPath != null &&
-          await _manager.isActiveOtzariaDb(check.dbPath!);
+          await _manager.isActiveOtzariaDb(check.dbPath!) &&
+          await _indexReady();
     } catch (e, st) {
       AppLogger.instance.error('בדיקת עדכון הספרייה בידי אוצריא נכשלה', e, st);
       return false;
     }
+  }
+
+  /// A hand-off needs an index that matches the drive; when it cannot be made
+  /// to, the tool applies the update itself.
+  Future<bool> _indexReady() async {
+    if (await _manager.ensureMirrorApiIndexCurrent()) return true;
+    AppLogger.instance.warn('תיאור הכונן לאוצריא אינו מעודכן ולא ניתן '
+        'להתאימו; הכלי יחיל את העדכון בעצמו');
+    return false;
   }
 
   static _HandoffState _handoffState(LibraryUpdateCheckResult check) => (
@@ -1426,6 +1443,7 @@ class LibraryModuleController extends ChangeNotifier
     try {
       return await _updateViaOtzaria();
     } finally {
+      _semanticOffered = false;
       _onDriveReleased = null;
       _laterWorkReadsDrive = false;
     }
@@ -1447,12 +1465,23 @@ class LibraryModuleController extends ChangeNotifier
       return LibraryHandoffEnd.failed;
     }
     final t = AppL10n.strings.libraryDomain;
+    // Claimed before the first await: a concurrent apply must see it.
+    _semanticHandedToOtzaria = false;
+    _semanticOffered = check.semanticByOtzaria;
     lastApplyCompleted = false;
     applyNote = null;
     errorMessage = null;
     needsElevation = false;
     _stopOtzariaWait = false;
     _setOtzariaUpdating(true, stage: t.handoffWaitingForUser);
+    // Otzaria reads the index as the single truth.
+    if (!await _manager.ensureMirrorApiIndexCurrent()) {
+      AppLogger.instance.warn('תיאור הכונן לאוצריא אינו מעודכן ולא ניתן '
+          'להתאימו; העדכון לא נמסר');
+      errorMessage = t.handoffIndexStale;
+      _setOtzariaUpdating(false);
+      return LibraryHandoffEnd.failed;
+    }
     final LibraryMirrorHandoff handoff;
     PendingLibraryHandoff? savedPending;
     try {
@@ -1638,6 +1667,9 @@ class LibraryModuleController extends ChangeNotifier
         LibraryHandoffEnd.declined,
       _ => LibraryHandoffEnd.failed,
     };
+    // Only a completed hand-off leaves the vectors to Otzaria.
+    _semanticHandedToOtzaria =
+        _semanticOffered && end == LibraryHandoffEnd.completed;
     if (isDisposed) return end;
     await checkForUpdate(fresh: true);
     final check = _lastCheck;
@@ -1846,12 +1878,18 @@ class LibraryModuleController extends ChangeNotifier
 
   /// Why smart search is open, for "update here" and the final screen;
   /// "ready on the drive" is the consent flow's, unless consent is given.
-  String? get semanticOpenNote => switch (semanticState) {
-        null || SmartSearchState.installedVerified => null,
-        SmartSearchState.notInUse => null,
-        SmartSearchState.readyOnDrive when !semanticConsentGranted => null,
-        _ => semanticNote,
-      };
+  String? get semanticOpenNote {
+    if (_semanticHandedToOtzaria &&
+        semanticState == SmartSearchState.readyOnDrive) {
+      return AppL10n.strings.libraryDomain.semanticByOtzariaNote;
+    }
+    return switch (semanticState) {
+      null || SmartSearchState.installedVerified => null,
+      SmartSearchState.notInUse => null,
+      SmartSearchState.readyOnDrive when !semanticConsentGranted => null,
+      _ => semanticNote,
+    };
+  }
 
   String _companionFailureNote(
     Map<String, Object> failures,

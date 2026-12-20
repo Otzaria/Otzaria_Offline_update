@@ -20,6 +20,7 @@ import 'package:seforim_library_updater/seforim_library_updater.dart'
         LibraryUpdatePlanKind,
         OfflineLibraryUpdateDiscovery,
         OfflineLibraryUpdatePlanner,
+        PatchDownloadCancelled,
         PatchEdge,
         LocalMirrorLibraryReleaseClient,
         fullDbArchiveNameForSchema;
@@ -596,7 +597,10 @@ void main() {
             as Map<String, dynamic>;
     final listed = <String>{
       for (final url in (index['files'] as Map).keys)
-        Uri.parse(url as String).pathSegments.skip(4).join('/'),
+        if ((url as String).startsWith(
+          'https://github.com/Otzaria/SeforimLibrary/',
+        ))
+          Uri.parse(url).pathSegments.skip(4).join('/'),
     };
     expect(listed, await mirroredAssets());
     for (final entry in (index['files'] as Map).values) {
@@ -720,6 +724,60 @@ void main() {
     expect(outcome.newerNeedsOtzaria, 31);
     expect(File(p.join(mirrorDir(), 'releases.json')).existsSync(), isFalse);
   });
+
+  test('an export removes the old mirror API index before it starts', () async {
+    final index = File(
+      p.join(dataDir, 'mirror', MirrorApiIndexWriter.indexFileName),
+    )..createSync(recursive: true);
+    github.failManifests = true;
+
+    await expectLater(download(), throwsA(anything));
+
+    expect(index.existsSync(), isFalse);
+  });
+
+  test('an old index that cannot be removed stops the export', () async {
+    Directory(
+      p.join(dataDir, 'mirror', MirrorApiIndexWriter.indexFileName, 'x'),
+    ).createSync(recursive: true);
+
+    await expectLater(download(), throwsA(isA<FileSystemException>()));
+
+    expect(Directory(p.join(mirrorDir(), 'assets')).existsSync(), isFalse);
+  });
+
+  test(
+    'a decision query does not rewrite the index during a download',
+    () async {
+      final index = File(
+        p.join(dataDir, 'mirror', MirrorApiIndexWriter.indexFileName),
+      );
+      final exportFinished = Completer<void>();
+      final release = Completer<void>();
+      github.beforeDictionary = () => release.future;
+      late LibraryManager manager;
+      late Future<MirrorDownloadOutcome> running;
+      await online(() async {
+        manager = LibraryManager(dataDir: dataDir);
+        addTearDown(manager.dispose);
+        running = manager.downloadToMirror(
+          readableDbSchema: 5,
+          onStage: (stage) {
+            if (stage == AppL10n.strings.libraryDomain.exportDone &&
+                !exportFinished.isCompleted) {
+              exportFinished.complete();
+            }
+          },
+        );
+        await exportFinished.future;
+        expect(await manager.ensureMirrorApiIndexCurrent(), isFalse);
+        expect(index.existsSync(), isFalse, reason: 'nothing rewritten midway');
+        release.complete();
+        await running;
+      });
+      expect(await manager.ensureMirrorApiIndexCurrent(), isTrue);
+    },
+  );
 
   test('a manifest that cannot be fetched fails before any asset', () async {
     github.failManifests = true;
@@ -2054,6 +2112,29 @@ void main() {
       });
     });
 
+    test('a cancel in the smart search still leaves an index', () {
+      return online(() async {
+        final manager = LibraryManager(
+          dataDir: dataDir,
+          semanticAssetsFactory: (_) => _CancelledSemanticAssets(),
+        );
+        addTearDown(manager.dispose);
+        await expectLater(
+          manager.downloadToMirror(
+            readableDbSchema: 5,
+            includeSemanticSearch: true,
+          ),
+          throwsA(isA<PatchDownloadCancelled>()),
+        );
+        final mirror = p.join(dataDir, 'mirror');
+        expect(
+          File(p.join(mirror, MirrorApiIndexWriter.indexFileName)).existsSync(),
+          isTrue,
+        );
+        expect(await MirrorApiIndexWriter.isCurrent(mirror), isTrue);
+      });
+    });
+
     test('an export stopped by it leaves the previous target and a '
         'consistent mirror', () async {
       await stateStore().saveReadableSemanticTarget({
@@ -2100,4 +2181,15 @@ class _CorruptSemanticAssets extends SemanticSearchAssets {
     void Function(int, int?)? onBytesProgress,
     bool Function()? isCancelled,
   }) async => throw StorageCorruptException(dir: mirrorDir, errno: 1392);
+}
+
+class _CancelledSemanticAssets extends SemanticSearchAssets {
+  @override
+  Future<void> sync({
+    required String mirrorDir,
+    required String libraryTag,
+    void Function(String)? onStage,
+    void Function(int, int?)? onBytesProgress,
+    bool Function()? isCancelled,
+  }) async => throw const PatchDownloadCancelled();
 }

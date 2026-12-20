@@ -1,0 +1,85 @@
+{
+  "formatVersion": 1,
+  "repositories": {
+    "Otzaria/SeforimLibrary": {
+      "releases": "api/Otzaria/SeforimLibrary/releases.json",
+      "latest": "v40-20261201064231"
+    },
+    "Otzaria/otzaria-library": {
+      "releases": "api/Otzaria/otzaria-library/releases.json",
+      "latest": "lib-v9"
+    },
+    "Otzaria/otzar-HB_catalog": {
+      "releases": "api/Otzaria/otzar-HB_catalog/releases.json",
+      "latest": "v55"
+    },
+    "Otzaria/SeforimMagicIndexer": {
+      "releases": "api/Otzaria/SeforimMagicIndexer/releases.json",
+      "latest": "v2026.11.20"
+    },
+    "Otzaria/toldot-gedolei-yisrael": {
+      "releases": "api/Otzaria/toldot-gedolei-yisrael/releases.json",
+      "latest": "v0.3.0"
+    }
+  },
+  "source": {
+    "companionsManifest": {
+      "size": 2762,
+      "sha256": "9ba0d0bfd04baab41bc09e22ad18ea284d9cc4509f01996f603ad5369c8b1ae4"
+    },
+    "semanticManifest": {
+      "size": 1012,
+      "sha256": "956ef1073ff77da2404a65da7a18717143da08f6d9504ade664cd45cbc9daf67"
+    },
+    "libraryReleases": {
+      "size": 366,
+      "sha256": "07d06a2ca2f2dc54887bb3391d71f07b262c1e01c93bdb17ec4e715a81522357"
+    }
+  },
+  "files": {
+    "https://github.com/Otzaria/SeforimLibrary/releases/download/v40-20261201064231/seforim.db.zst": {
+      "path": "library/assets/v40-20261201064231/seforim.db.zst",
+      "size": 2
+    },
+    "https://github.com/Otzaria/SeforimLibrary/releases/download/vectors-qa491-v40-20261201064231/otzaria-vectors-0e87cbd9-v40-base.manifest.json": {
+      "path": "semantic/v40-20261201064231/vectors/otzaria-vectors-0e87cbd9-v40-base.manifest.json",
+      "size": 2856,
+      "sha256": "542c7c90938be2dff4358a6555b38ee3785a8b1f5093cf113aa3da6d077967f7"
+    },
+    "https://github.com/Otzaria/SeforimLibrary/releases/download/vectors-qa491-v40-20261201064231/otzaria-vectors-0e87cbd9-v40-base.oxv.zst": {
+      "path": "semantic/v40-20261201064231/vectors/otzaria-vectors-0e87cbd9-v40-base.oxv.zst",
+      "size": 7,
+      "sha256": "32632ba72723025128afcf72a793cae2b80ced6409b6746017a12c58af5dd0a7"
+    },
+    "https://github.com/Otzaria/otzaria-library/releases/download/lib-v9/talmud_bavli_latest.tar.zst": {
+      "path": "companions/talmud_bavli_latest.tar.zst",
+      "size": 6,
+      "sha256": "979fc22184a2a463dc0428de8104131ef09a9fe4e010e714d287744e9c41e05d"
+    },
+    "https://github.com/Otzaria/otzar-HB_catalog/releases/download/v55/otzar-HB_catalog.db.zst": {
+      "path": "companions/otzar-HB_catalog.db.zst",
+      "size": 3,
+      "sha256": "15b89a569474240a616f9a94dd045b2711d445dde955b62bf4b8f2a2afaf0f6b"
+    },
+    "https://github.com/Otzaria/otzar-HB_catalog/releases/download/v55/version.txt": {
+      "path": "api/Otzaria/otzar-HB_catalog/version.txt",
+      "size": 3,
+      "sha256": "4c82a221b575ce7fe118b2e8cdf0764bf4ef570a3017e80b6d3438af9095f376"
+    },
+    "https://github.com/Otzaria/SeforimMagicIndexer/releases/download/v2026.11.20/lexical-v2.db": {
+      "path": "companions/lexical.db",
+      "size": 4,
+      "sha256": "8a2e3259a824bf554a53deba37b276b7aaac1f3a6c7ae85b791a80b0f57b182a"
+    },
+    "https://github.com/Otzaria/toldot-gedolei-yisrael/releases/download/v0.3.0/biographies-app.json.gz": {
+      "path": "companions/biographies-13a4f1d1012b11f30725dadd19555d0fc1b839f493f2d33a86439dcd9e1e6a1d.json.gz",
+      "size": 3,
+      "sha256": "13a4f1d1012b11f30725dadd19555d0fc1b839f493f2d33a86439dcd9e1e6a1d"
+    },
+    "https://raw.githubusercontent.com/Otzaria/otzaria-library/main/author_biographies.json": {
+      "path": "companions/author-biographies-c4b2905797c129a9411dcef5796e47a1b63c709f.json",
+      "size": 46,
+      "sha256": "c5403816d8f4bcc3fb084ad8bb6b64c603991658f28ab893b28c6bad89f6ca02"
+    }
+  }
+}

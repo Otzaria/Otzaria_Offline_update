@@ -6,6 +6,79 @@ import 'package:path/path.dart' as p;
 /// הקבצים הנלווים שאפשר לעדכן מהמראה גם כאשר מסד הספרים כבר מעודכן.
 enum CompanionAsset { talmud, catalog, dictionary, biographies, biographyLinks }
 
+/// נכס של release כפי ש-GitHub מדווח עליו; מטא-נתונים בלבד, בלי קובץ בכונן.
+class CompanionReleaseAsset {
+  const CompanionReleaseAsset({
+    required this.name,
+    required this.size,
+    this.sha256,
+  });
+
+  final String name;
+  final int size;
+  final String? sha256;
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'size': size,
+    if (sha256 != null) 'sha256': sha256,
+  };
+
+  static CompanionReleaseAsset? fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) return null;
+    final name = json['name'];
+    if (name is! String || name.isEmpty) return null;
+    final hash = json['sha256'];
+    return CompanionReleaseAsset(
+      name: name,
+      size: (json['size'] as num?)?.toInt() ?? 0,
+      sha256: hash is String ? hash : null,
+    );
+  }
+}
+
+/// release מההיסטוריה של מאגר נלווה: אוצריא משייכת אליו את ה-digest של מה
+/// שמותקן אצלה, כדי להוכיח שהוא ישן מהכונן.
+class CompanionReleaseRecord {
+  const CompanionReleaseRecord({
+    required this.tag,
+    required this.prerelease,
+    required this.assets,
+    this.publishedAt,
+  });
+
+  final String tag;
+  final bool prerelease;
+
+  /// `published_at` כפי ש-GitHub החזיר אותו.
+  final String? publishedAt;
+  final List<CompanionReleaseAsset> assets;
+
+  Map<String, dynamic> toJson() => {
+    'tag': tag,
+    if (prerelease) 'prerelease': true,
+    if (publishedAt != null) 'publishedAt': publishedAt,
+    'assets': [for (final a in assets) a.toJson()],
+  };
+
+  static CompanionReleaseRecord? fromJson(Object? json) {
+    if (json is! Map<String, dynamic>) return null;
+    final tag = json['tag'];
+    if (tag is! String || tag.isEmpty) return null;
+    final at = json['publishedAt'];
+    final assets = json['assets'];
+    return CompanionReleaseRecord(
+      tag: tag,
+      prerelease: json['prerelease'] == true,
+      publishedAt: at is String && DateTime.tryParse(at) != null ? at : null,
+      assets: [
+        if (assets is List)
+          ...assets.map(CompanionReleaseAsset.fromJson).nonNulls,
+      ],
+    );
+  }
+}
+
 /// רשומה אחת ב-`companions.json` של המראה: הקובץ שהורד ומה שמזהה את
 /// הגרסה שלו. [version] הוא מספר גרסת הקטלוג או זמן שינוי מפת המחברים.
 class CompanionMirrorEntry {
@@ -17,6 +90,10 @@ class CompanionMirrorEntry {
     this.version,
     this.previousBlobSha1,
     this.compressed = false,
+    this.assetName,
+    this.publishedAt,
+    this.history = const [],
+    this.historyChecked = false,
   });
 
   final String fileName;
@@ -31,6 +108,19 @@ class CompanionMirrorEntry {
   /// `true` כשהקובץ במראה דחוס ב-zstd ויש לחלץ אותו בהתקנה.
   final bool compressed;
 
+  /// שם הנכס ב-release כשהוא שונה מ-[fileName] (המילון: `lexical-v2.db`).
+  final String? assetName;
+
+  /// `published_at` של ה-release, כפי ש-GitHub החזיר אותו.
+  final String? publishedAt;
+
+  /// ה-releases האחרונים של המאגר, מהחדש לישן, כפי שנמשכו בהכנה; ריק כשלא
+  /// נמשכו. הם מטא-נתונים: הקובץ היחיד בכונן הוא של [tag].
+  final List<CompanionReleaseRecord> history;
+
+  /// The list of releases was read for this [tag]: no request is needed again.
+  final bool historyChecked;
+
   /// הערך שנכתב לסימון הגרסה אצל אוצריא — digest אם יש, אחרת התג. זהה
   /// לכלל ב-`CompanionAssetsService._ensureTalmud`.
   String? get versionMarker => sha256 ?? tag;
@@ -43,7 +133,28 @@ class CompanionMirrorEntry {
     if (version != null) 'version': version,
     if (previousBlobSha1 != null) 'previousBlobSha1': previousBlobSha1,
     if (compressed) 'compressed': true,
+    if (assetName != null) 'assetName': assetName,
+    if (publishedAt != null) 'publishedAt': publishedAt,
+    if (history.isNotEmpty) 'history': [for (final r in history) r.toJson()],
+    if (historyChecked) 'historyChecked': true,
   };
+
+  CompanionMirrorEntry withHistory(
+    List<CompanionReleaseRecord> value, {
+    bool checked = false,
+  }) => CompanionMirrorEntry(
+    fileName: fileName,
+    size: size,
+    tag: tag,
+    sha256: sha256,
+    version: version,
+    previousBlobSha1: previousBlobSha1,
+    compressed: compressed,
+    assetName: assetName,
+    publishedAt: publishedAt,
+    history: value,
+    historyChecked: checked,
+  );
 
   factory CompanionMirrorEntry.fromJson(Map<String, dynamic> json) {
     return CompanionMirrorEntry(
@@ -54,6 +165,15 @@ class CompanionMirrorEntry {
       version: (json['version'] as num?)?.toInt(),
       previousBlobSha1: json['previousBlobSha1'] as String?,
       compressed: (json['compressed'] as bool?) ?? false,
+      assetName: json['assetName'] as String?,
+      publishedAt: json['publishedAt'] as String?,
+      history: switch (json['history']) {
+        final List<dynamic> raw => [
+          ...raw.map(CompanionReleaseRecord.fromJson).nonNulls,
+        ],
+        _ => const [],
+      },
+      historyChecked: json['historyChecked'] == true,
     );
   }
 }

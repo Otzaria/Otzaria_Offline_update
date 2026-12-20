@@ -49,6 +49,15 @@ class CompanionAssetsMirror {
   static const String dictionaryReleaseApi =
       'https://api.github.com/repos/Otzaria/SeforimMagicIndexer/releases/latest';
 
+  /// רשימת ה-releases של מאגרי המילון והביוגרפיות, למשיכת ההיסטוריה.
+  static const int releaseHistoryLimit = 100;
+  static const String dictionaryReleasesApi =
+      'https://api.github.com/repos/Otzaria/SeforimMagicIndexer/releases'
+      '?per_page=$releaseHistoryLimit';
+  static const String biographiesReleasesApi =
+      'https://api.github.com/repos/Otzaria/toldot-gedolei-yisrael/releases'
+      '?per_page=$releaseHistoryLimit';
+
   static const String biographiesReleaseApi =
       'https://api.github.com/repos/Otzaria/toldot-gedolei-yisrael/releases/latest';
   static final _gitId = RegExp(r'^[0-9a-f]{40}$');
@@ -58,6 +67,12 @@ class CompanionAssetsMirror {
   static const String biographyLinksFileName = 'author_biographies.json';
   static const String biographyLinksCommitsApi =
       '$_libraryApi/commits?sha=main&path=$biographyLinksFileName&per_page=2';
+
+  /// סדר ההעדפה של `DatabaseConstants.lexicalReleaseAssetFileNames` באוצריא.
+  static const List<String> dictionaryAssetNames = [
+    'lexical-v2.db',
+    dictionaryFileName,
+  ];
 
   static const String talmudArchiveFileName = 'talmud_bavli_latest.tar.zst';
   static const String catalogArchiveFileName = 'otzar-HB_catalog.db.zst';
@@ -351,7 +366,11 @@ class CompanionAssetsMirror {
             if (entry.key == CompanionAsset.biographies) {
               await validateBiographiesBundle(plan.destPath, plan.entry.tag!);
             }
-            entries[entry.key] = plan.entry;
+            entries[entry.key] = await _withHistory(
+              entry.key,
+              plan.entry,
+              previous?.entries[entry.key],
+            );
           });
         },
     ]);
@@ -543,7 +562,7 @@ class CompanionAssetsMirror {
     final tag = (json['tag_name'] as String?)?.trim();
     // סדר ההעדפה של `DatabaseConstants.lexicalReleaseAssetFileNames` באוצריא.
     final assets = _assetList(json);
-    final asset = ['lexical-v2.db', dictionaryFileName]
+    final asset = dictionaryAssetNames
         .map(
           (name) =>
               assets.where((a) => a.downloadUrl.endsWith('/$name')).firstOrNull,
@@ -568,6 +587,8 @@ class CompanionAssetsMirror {
         size: asset.size,
         tag: tag,
         sha256: asset.sha256,
+        assetName: asset.name,
+        publishedAt: _publishedAt(json),
       ),
     );
   }
@@ -604,6 +625,7 @@ class CompanionAssetsMirror {
         size: asset.size,
         tag: tag,
         sha256: digest,
+        publishedAt: _publishedAt(release),
       ),
     );
   }
@@ -890,6 +912,107 @@ class CompanionAssetsMirror {
     }
     return decoded;
   }
+
+  /// תג שלא השתנה שומר את ההיסטוריה שבכונן בלי בקשת API (המכסה קטנה); כשל
+  /// משיכה משאיר אותה בלי אזהרה, כי היא מידע לאוצריא בלבד.
+  Future<CompanionMirrorEntry> _withHistory(
+    CompanionAsset item,
+    CompanionMirrorEntry entry,
+    CompanionMirrorEntry? previous,
+  ) async {
+    final api = switch (item) {
+      CompanionAsset.dictionary => dictionaryReleasesApi,
+      CompanionAsset.biographies => biographiesReleasesApi,
+      _ => null,
+    };
+    if (api == null) return entry;
+    var history = previous?.history ?? const <CompanionReleaseRecord>[];
+    var checked = previous?.tag == entry.tag && previous!.historyChecked;
+    if (!checked) {
+      try {
+        final fetched = _historyOf(await _getJsonList(api));
+        if (fetched.isNotEmpty) {
+          history = fetched;
+          checked = true;
+        }
+      } catch (error) {
+        if (_isCancellation(error)) rethrow;
+      }
+    }
+    // What the drive held until now stays known even when the list failed.
+    for (final held in [entry, ?previous]) {
+      if (held.tag != null &&
+          held.tag!.isNotEmpty &&
+          !history.any((r) => r.tag == held.tag)) {
+        history = [
+          ...held == entry
+              ? [_recordOf(held)]
+              : const <CompanionReleaseRecord>[],
+          ...history,
+          if (held != entry) _recordOf(held),
+        ];
+      }
+    }
+    return entry.withHistory(history, checked: checked);
+  }
+
+  static CompanionReleaseRecord _recordOf(CompanionMirrorEntry entry) =>
+      CompanionReleaseRecord(
+        tag: entry.tag!,
+        prerelease: false,
+        publishedAt: entry.publishedAt,
+        assets: [
+          CompanionReleaseAsset(
+            name: entry.assetName ?? entry.fileName,
+            size: entry.size,
+            sha256: entry.sha256,
+          ),
+        ],
+      );
+
+  static final RegExp _digestPattern = RegExp(r'^sha256:([0-9a-fA-F]{64})$');
+
+  static List<CompanionReleaseRecord> _historyOf(
+    List<Map<String, dynamic>> releases,
+  ) {
+    final records = <CompanionReleaseRecord>[];
+    final seen = <String>{};
+    for (final release in releases) {
+      final tag = (release['tag_name'] as String?)?.trim();
+      // A draft is not published: Otzaria would read it as a real release.
+      if (tag == null || tag.isEmpty || release['draft'] == true) continue;
+      if (!seen.add(tag)) continue;
+      final assets = release['assets'];
+      records.add(
+        CompanionReleaseRecord(
+          tag: tag,
+          prerelease: release['prerelease'] == true,
+          publishedAt: _publishedAt(release),
+          assets: [
+            if (assets is List)
+              for (final a in assets.whereType<Map<String, dynamic>>())
+                if (a['name'] is String && (a['name'] as String).isNotEmpty)
+                  CompanionReleaseAsset(
+                    name: a['name'] as String,
+                    size: (a['size'] as num?)?.toInt() ?? 0,
+                    sha256: switch (a['digest']) {
+                      final String d when _digestPattern.hasMatch(d) =>
+                        d.substring('sha256:'.length).toLowerCase(),
+                      _ => null,
+                    },
+                  ),
+          ],
+        ),
+      );
+    }
+    return records;
+  }
+
+  static String? _publishedAt(Map<String, dynamic> release) =>
+      switch (release['published_at']) {
+        final String at when DateTime.tryParse(at) != null => at,
+        _ => null,
+      };
 
   Future<List<Map<String, dynamic>>> _getJsonList(String url) async {
     final decoded = await _getApiJson(url);

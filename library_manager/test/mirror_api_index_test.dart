@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:library_manager/library_manager.dart';
 import 'package:path/path.dart' as p;
@@ -36,11 +37,13 @@ void main() {
     String tag,
     List<Map<String, Object?>> assets, {
     bool draft = false,
+    bool prerelease = false,
+    String? publishedAt = '2026-11-01T10:00:00.000Z',
   }) => {
     'tag': tag,
-    'isPrerelease': false,
+    'isPrerelease': prerelease,
     'isDraft': draft,
-    'publishedAt': '2026-11-01T10:00:00.000Z',
+    'publishedAt': ?publishedAt,
     'assets': assets,
   };
 
@@ -58,11 +61,13 @@ void main() {
     'digest': ?digest,
   };
 
-  Future<MirrorApiIndexWriter> writeAll() async {
-    final writer = MirrorApiIndexWriter(mirrorRoot: mirror);
-    await writer.write([await writer.libraryRepository()]);
-    return writer;
-  }
+  final logs = <String>[];
+  setUp(logs.clear);
+
+  Future<void> writeAll() =>
+      MirrorApiIndexWriter(mirrorRoot: mirror, onLog: logs.add).writeAll();
+
+  File indexFile() => File(p.join(mirror, MirrorApiIndexWriter.indexFileName));
 
   Map<String, dynamic> readIndex() =>
       jsonDecode(
@@ -109,6 +114,7 @@ void main() {
     expect(index['repositories'], {
       'Otzaria/SeforimLibrary': {
         'releases': 'api/Otzaria/SeforimLibrary/releases.json',
+        'latest': 'v2',
       },
     });
     final files = index['files'] as Map<String, dynamic>;
@@ -191,12 +197,35 @@ void main() {
         {'name': 'x', 'downloadUrl': '../x', 'size': 4},
         {'name': 'y', 'downloadUrl': r'C:\y', 'size': 4},
         {'name': 'z', 'downloadUrl': '/z', 'size': 4},
+        {'name': 'u', 'downloadUrl': r'\\server\share\u', 'size': 4},
+        {'name': 'w', 'downloadUrl': r'\w', 'size': 4},
+        {'name': 's', 'downloadUrl': 'assets/.. /s', 'size': 4},
+        {'name': 'd', 'downloadUrl': r'assets\...\d', 'size': 4},
       ]),
     ]);
 
     await writeAll();
 
     expect(readIndex()['files'] as Map, hasLength(1));
+    for (final name in ['x', 'y', 'z', 'u', 'w', 's', 'd']) {
+      expect(logs, contains(contains('v2/$name left out: unsafe path')));
+    }
+  });
+
+  test('a backslash-separated relative path is kept, with slashes', () async {
+    asset('assets/v2/ok.bin', 4);
+    writeReleases([
+      release('v2', [
+        {'name': 'ok.bin', 'downloadUrl': r'assets\v2\ok.bin', 'size': 4},
+      ]),
+    ]);
+
+    await writeAll();
+
+    expect(
+      ((readIndex()['files'] as Map).values.single as Map)['path'],
+      'library/assets/v2/ok.bin',
+    );
   });
 
   test('a manifest whose listed patch file is unusable is dropped', () async {
@@ -228,6 +257,10 @@ void main() {
     await writeAll();
 
     expect((readReleases().single as Map)['assets'], isEmpty);
+    expect(
+      logs,
+      contains(contains('patch-a.db.zst.manifest.json left out: its patch')),
+    );
   });
 
   test('a manifest whose patch file is not listed at all is kept', () async {
@@ -250,12 +283,105 @@ void main() {
     expect((readReleases().single as Map)['assets'], hasLength(1));
   });
 
-  test('draft releases are left out, order is kept', () async {
-    asset('assets/v3/a.bin', 1);
+  test('a size-0 JSON manifest is kept with its size on the drive', () async {
+    final manifest = asset('assets/v2/patch-v1-v2.db.zst.manifest.json', 0)
+      ..writeAsStringSync(jsonEncode({'patchFiles': <Object>[]}));
+    asset('assets/v2/seforim-schema9.db.zst', 0);
+    asset('assets/v2/bad.manifest.json', 0).writeAsStringSync('{');
+    writeReleases([
+      release('v2', [
+        entry('v2', 'patch-v1-v2.db.zst.manifest.json', 0),
+        entry('v2', 'seforim-schema9.db.zst', 0),
+        entry('v2', 'bad.manifest.json', 0),
+      ]),
+    ]);
+
+    await writeAll();
+
+    final assets = (readReleases().single as Map)['assets'] as List;
+    expect(
+      [for (final a in assets) (a as Map)['name']],
+      ['patch-v1-v2.db.zst.manifest.json'],
+    );
+    expect((assets.single as Map)['size'], manifest.lengthSync());
+    expect(
+      ((readIndex()['files'] as Map).values.single as Map)['size'],
+      manifest.lengthSync(),
+    );
+    expect(logs, [
+      contains('v2/seforim-schema9.db.zst left out: no recorded size'),
+      contains('v2/bad.manifest.json left out: no recorded size'),
+    ]);
+  });
+
+  test('every dropped asset is logged with its reason', () async {
+    asset('assets/v2/short.bin', 2);
+    writeReleases([
+      release('v2', [entry('v2', 'short.bin', 9), entry('v2', 'gone.bin', 4)]),
+    ]);
+
+    await writeAll();
+
+    expect(logs, [
+      contains('v2/short.bin left out: 2 bytes, 9 recorded'),
+      contains('v2/gone.bin left out: not on the drive'),
+    ]);
+  });
+
+  test('drafts are left out, newest version first, latest is set', () async {
+    for (final tag in ['v2', 'v3', 'v10', 'v11']) {
+      asset('assets/$tag/a.bin', 1);
+    }
+    writeReleases([
+      release('v2', [entry('v2', 'a.bin', 1)]),
+      release('v11', [entry('v11', 'a.bin', 1)], prerelease: true),
+      release('v12', [], draft: true),
+      release('v10', [entry('v10', 'a.bin', 1)]),
+      release('v3', [entry('v3', 'a.bin', 1)]),
+    ]);
+
+    await writeAll();
+
+    expect(
+      [for (final r in readReleases()) (r as Map)['tag_name']],
+      ['v11', 'v10', 'v3', 'v2'],
+    );
+    expect((readIndex()['repositories'] as Map)['Otzaria/SeforimLibrary'], {
+      'releases': 'api/Otzaria/SeforimLibrary/releases.json',
+      'latest': 'v10',
+    });
+  });
+
+  test(
+    'a dropped manifest does not raise the version it is ranked by',
+    () async {
+      asset('assets/v6/a.bin', 1);
+      asset('assets/v5/b.bin', 1);
+      writeReleases([
+        release('v6', [entry('v6', 'a.bin', 1)]),
+        release('v5', [
+          entry('v5', 'b.bin', 1),
+          entry('v5', 'patch-v4-v7.db.zst.manifest.json', 9),
+        ]),
+      ]);
+
+      await writeAll();
+
+      expect(
+        [for (final r in readReleases()) (r as Map)['tag_name']],
+        ['v6', 'v5'],
+      );
+      expect(
+        ((readIndex()['repositories'] as Map).values.single as Map)['latest'],
+        'v6',
+      );
+    },
+  );
+
+  test('latest skips a release with nothing usable on the drive', () async {
     asset('assets/v2/a.bin', 1);
     writeReleases([
-      release('v3', [entry('v3', 'a.bin', 1)]),
-      release('v4', [], draft: true),
+      release('v3', [entry('v3', 'gone.bin', 1)]),
       release('v2', [entry('v2', 'a.bin', 1)]),
     ]);
 
@@ -265,6 +391,67 @@ void main() {
       [for (final r in readReleases()) (r as Map)['tag_name']],
       ['v3', 'v2'],
     );
+    expect(
+      ((readIndex()['repositories'] as Map).values.single as Map)['latest'],
+      'v2',
+    );
+  });
+
+  test('duplicate names and tags: the usable copy wins, once', () async {
+    asset('assets/v2/p.db.zst', 8);
+    final manifest = asset('assets/v2/patch-v1-v2.db.zst.manifest.json', 0)
+      ..writeAsStringSync(
+        jsonEncode({
+          'patchFiles': [
+            {'file': 'p.db.zst'},
+          ],
+        }),
+      );
+    final size = manifest.lengthSync();
+    writeReleases([
+      release('v2', [
+        entry('v2', 'p.db.zst', 3),
+        entry('v2', 'p.db.zst', 8),
+        entry('v2', 'p.db.zst', 8),
+        entry('v2', 'patch-v1-v2.db.zst.manifest.json', size),
+      ]),
+      release('v2', [entry('v2', 'p.db.zst', 8)]),
+    ]);
+
+    await writeAll();
+
+    final releases = readReleases();
+    expect(releases, hasLength(1));
+    expect(
+      [for (final a in (releases.single as Map)['assets'] as List) a['name']],
+      ['p.db.zst', 'patch-v1-v2.db.zst.manifest.json'],
+    );
+    expect(
+      logs,
+      contains(contains('v2/p.db.zst left out: the name is listed')),
+    );
+    expect(logs, contains(contains('v2/* left out: the tag is listed twice')));
+  });
+
+  test('only prereleases: no latest; no date: no date keys', () async {
+    asset('assets/v2/a.bin', 1);
+    writeReleases([
+      release(
+        'v2',
+        [entry('v2', 'a.bin', 1)],
+        prerelease: true,
+        publishedAt: null,
+      ),
+    ]);
+
+    await writeAll();
+
+    expect((readIndex()['repositories'] as Map)['Otzaria/SeforimLibrary'], {
+      'releases': 'api/Otzaria/SeforimLibrary/releases.json',
+    });
+    final json = readReleases().single as Map;
+    expect(json.containsKey('created_at'), isFalse);
+    expect(json.containsKey('published_at'), isFalse);
   });
 
   test('a tag with special characters is url-encoded', () async {
@@ -338,7 +525,7 @@ void main() {
     );
   });
 
-  test('a corrupt releases.json throws and leaves the old index', () async {
+  test('a corrupt releases.json throws and removes the old index', () async {
     asset('assets/v2/a.bin', 1);
     writeReleases([
       release('v2', [entry('v2', 'a.bin', 1)]),
@@ -346,11 +533,74 @@ void main() {
     await writeAll();
     File(p.join(mirror, 'library', 'releases.json')).writeAsStringSync('{');
 
-    await expectLater(
-      MirrorApiIndexWriter(mirrorRoot: mirror).libraryRepository(),
-      throwsA(isA<FormatException>()),
-    );
-    expect(readIndex()['formatVersion'], 1);
+    await expectLater(writeAll(), throwsA(isA<FormatException>()));
+    expect(indexFile().existsSync(), isFalse);
+  });
+
+  test('a failed write removes the old index', () async {
+    asset('assets/v2/a.bin', 1);
+    writeReleases([
+      release('v2', [entry('v2', 'a.bin', 1)]),
+    ]);
+    await writeAll();
+    final releasesFile = File(
+      p.join(mirror, 'api', 'Otzaria', 'SeforimLibrary', 'releases.json'),
+    )..deleteSync();
+    Directory(releasesFile.path).createSync();
+
+    await expectLater(writeAll(), throwsA(isA<FileSystemException>()));
+    expect(indexFile().existsSync(), isFalse);
+  });
+
+  group('isCurrent', () {
+    setUp(() {
+      asset('assets/v2/a.bin', 1);
+      writeReleases([
+        release('v2', [entry('v2', 'a.bin', 1)]),
+      ]);
+    });
+
+    test('records the fingerprint of library/releases.json', () async {
+      await writeAll();
+
+      final bytes = File(
+        p.join(mirror, 'library', 'releases.json'),
+      ).readAsBytesSync();
+      expect(readIndex()['source'], {
+        'libraryReleases': {
+          'size': bytes.length,
+          'sha256': sha256.convert(bytes).toString(),
+        },
+      });
+      expect(await MirrorApiIndexWriter.isCurrent(mirror), isTrue);
+    });
+
+    test('is false once releases.json changes, even at equal size', () async {
+      await writeAll();
+      final releasesFile = File(p.join(mirror, 'library', 'releases.json'));
+      final text = releasesFile.readAsStringSync();
+      releasesFile.writeAsStringSync(text.replaceFirst('v2', 'v3'));
+      expect(releasesFile.lengthSync(), text.length);
+
+      expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
+    });
+
+    test('is false with no index, a corrupt one, or no source', () async {
+      expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
+      await writeAll();
+      indexFile().writeAsStringSync('{');
+      expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
+      indexFile().writeAsStringSync(
+        jsonEncode({'formatVersion': 1, 'repositories': {}, 'files': {}}),
+      );
+      expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
+    });
+
+    test('is false once releases.json is gone', () async {
+      await writeAll();
+      File(p.join(mirror, 'library', 'releases.json')).deleteSync();
+      expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
+    });
   });
 
   test('a missing mirror root is not created', () async {
@@ -409,10 +659,8 @@ void main() {
       () async {
         asset('assets/v2/a.bin', 1);
         writeReleases([
-          release('v2', [entry('v2', 'a.bin', 1)]),
+          release('v2', [entry('v2', 'a.bin', 1), entry('v2', 'gone.bin', 1)]),
         ]);
-        final logs = <String>[];
-
         await LibraryManager(
           dataDir: root.path,
           mirrorReadOnly: true,
@@ -428,13 +676,19 @@ void main() {
           onLog: logs.add,
         ).writeMirrorApiIndex();
         expect(readIndex()['formatVersion'], 1);
+        expect(logs, [contains('v2/gone.bin left out: not on the drive')]);
 
         File(p.join(mirror, 'library', 'releases.json')).writeAsStringSync('{');
         await LibraryManager(
           dataDir: root.path,
           onLog: logs.add,
         ).writeMirrorApiIndex();
-        expect(logs.single, contains('mirror API index not written'));
+        expect(logs.last, contains('mirror API index not written'));
+        expect(logs, hasLength(2));
+        expect(
+          File(p.join(mirror, MirrorApiIndexWriter.indexFileName)).existsSync(),
+          isFalse,
+        );
       },
     );
   });

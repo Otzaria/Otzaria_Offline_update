@@ -3996,6 +3996,14 @@ class _LibraryDomain extends LibraryDomainStrings {
   @override
   String get applyInstallingCompanions => 'מתקין קבצים נלווים…';
   @override
+  String get handoffIndexStale =>
+      'תיאור הכונן לאוצריא אינו מעודכן ולא ניתן להתאימו, ולכן העדכון לא נמסר לה';
+
+  @override
+  String get semanticByOtzariaNote =>
+      'אוצריא תנסה לעדכן את החיפוש החכם בעצמה מהכונן; אם לא, הכלי יתקין אותו בהרצה הבאה';
+
+  @override
   String get handoffWaitingForUser => 'ממתין לאישור בחלון של אוצריא';
   @override
   String get handoffRunning =>

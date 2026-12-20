@@ -4237,6 +4237,14 @@ class _LibraryDomain extends LibraryDomainStrings {
   @override
   String get applyInstallingCompanions => 'Installing companion files…';
   @override
+  String get handoffIndexStale =>
+      'The drive description for Otzaria is out of date and could not be fixed, so the update was not handed over';
+
+  @override
+  String get semanticByOtzariaNote =>
+      'Otzaria will try to update smart search from the drive itself; if it does not, the tool installs it on its next run';
+
+  @override
   String get handoffWaitingForUser => 'Waiting for confirmation in Otzaria';
   @override
   String get handoffRunning =>
