@@ -451,10 +451,10 @@ packages:
     dependency: transitive
     description:
       name: otzaria_search_engine
-      sha256: b4896cc59b3cc8e75f31e66580ca8fa3a9f9820785b136994cd09a107841ceb6
+      sha256: fea604e6d0af84e0f134ef7f52c082869b7a4d3fb95ab2eac34d94a89672393d
       url: "https://pub.dev"
     source: hosted
-    version: "7.0.1"
+    version: "7.6.2"
   package_config:
     dependency: transitive
     description:
