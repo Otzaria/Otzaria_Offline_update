@@ -8,6 +8,8 @@ export 'src/services/external_update_notice.dart';
 export 'src/services/install_timing.dart';
 export 'src/services/library_changes_notes.dart';
 export 'src/services/library_db_locator.dart';
+export 'src/services/library_parts_scratch.dart'
+    show choosePartsScratchDir, sweepStalePartsScratch;
 export 'src/services/library_state_store.dart';
 export 'src/services/library_updater_l10n.dart';
 export 'src/services/mirror_api_index.dart';

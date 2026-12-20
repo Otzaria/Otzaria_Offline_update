@@ -57,7 +57,10 @@ import 'session_prompts.dart';
 import 'shell_tasks.dart';
 
 /// קבצים זמניים שהורדה שנקטעה (קריסה, סגירה) השאירה במחשב הזה.
-void _sweepDriveWriteSpill() => WriteBehindPool.sweepStaleSpill();
+void _sweepDriveWriteSpill() {
+  WriteBehindPool.sweepStaleSpill();
+  sweepStalePartsScratch();
+}
 
 /// המצב והזרימות של הרצה אחת: המודולים, הבדיקות, ההורדה והדגלים שחוסמים
 /// יציאה. כל מה שדורש `BuildContext` עובר דרך [prompts].
@@ -128,6 +131,7 @@ class AppSession extends ChangeNotifier {
       instanceLock: const OtzariaInstanceLock(),
       mirrorReadOnly: readOnly,
       otzariaHandoff: _otzaria,
+      partsScratchReserveBytes: () => _driveWrites?.maxPendingBytes ?? 0,
       manager: libraryManager,
     )..addListener(_onChange);
     _plugins = PluginsModuleController(

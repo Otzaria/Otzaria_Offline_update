@@ -1097,6 +1097,15 @@ the engine deletes a file whose close failed, losing the on-drive prefix.
 `confirmClose` shows a closing layer and logs dropped bytes and stage times.
 Details: `otzaria_downloads/README.md`.
 
+**A split full DB downloads its parts to local scratch, and what a cancel
+leaves there is its resume point.** The join used to read ~2GB back off the
+stick and rewrite it (512MB DB: 605.8s → 305.7s, 1024 → 512MB written).
+`choosePartsScratchDir` picks `<temp>/OtzariaOfflineUpdate/library-parts` only
+for a removable mirror with 3GiB free *after* `WriteBehindPool.maxPendingBytes`
+(its spill shares that disk). Scratch is outside `MirrorDownloadUndo`'s roots,
+so a cancel keeps the parts; `sweepStalePartsScratch` (start) deletes entries
+idle for a week.
+
 **Heavy work runs at below-normal CPU priority, never in background mode.**
 Downloads, hashing and zstd made the whole computer sluggish (#281).
 `PROCESS_MODE_BACKGROUND_BEGIN` trims the working set to ~32MB, which a

@@ -104,6 +104,7 @@ class LibraryModuleController extends ChangeNotifier
     OtzariaInstanceLock? instanceLock,
     bool mirrorReadOnly = false,
     OtzariaLibraryHandoffPort? otzariaHandoff,
+    int Function()? partsScratchReserveBytes,
     LibraryManager? manager,
   })  : _otzariaHandoff = otzariaHandoff,
         _handoffStore = LibraryHandoffStore(stateDir ?? dataDir),
@@ -119,6 +120,7 @@ class LibraryModuleController extends ChangeNotifier
               mirroredReadableDbSchema: mirroredReadableDbSchema,
               instanceLock: instanceLock,
               mirrorReadOnly: mirrorReadOnly,
+              partsScratchReserveBytes: partsScratchReserveBytes,
               onLog: (message) => AppLogger.maybeInstance?.info(message),
             ) {
     _manager.onPostCrashVerify = _setVerifyingAfterInterruption;

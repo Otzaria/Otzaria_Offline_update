@@ -16,7 +16,7 @@ dependencies:
   seforim_library_updater:
     git:
       url: https://github.com/Otzaria/otzaria_library_updater.git
-      ref: 3038d567d9e7f22b111e1a1586edb7ca59330bab
+      ref: e930bddcf71a4b25af27cef96642875f8347cde6
   sqlite3: ^3.3.3
 
 dev_dependencies:

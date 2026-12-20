@@ -179,6 +179,13 @@ void main() {
   }
 
   for (final mirrorLocked in [false, true]) {
+    test('split parts scratch reserves the session write-behind budget', () {
+      const reserve = 2 * 1024 * 1024 * 1024;
+      final s = session(driveWrites: WriteBehindPool(maxPendingBytes: reserve));
+      expect(
+          s.library.managerForTest.partsScratchReserveBytes?.call(), reserve);
+    });
+
     test(
         'locked drive keeps its plugin groups visible: mirrorLocked=$mirrorLocked',
         () async {

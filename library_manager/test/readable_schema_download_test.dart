@@ -86,6 +86,8 @@ class _FakeGithub {
   /// Sees each request for a vectors release.
   void Function()? onVectors;
 
+  void Function(Uri url)? onRequest;
+
   Future<void> Function()? beforeLibraryReleases;
   Future<void> Function()? beforeDictionary;
 
@@ -213,6 +215,7 @@ class _FakeGithub {
       return http.StreamedResponse(const Stream<List<int>>.empty(), 503);
     }
     requests.add(request.url);
+    onRequest?.call(request.url);
     if (request.url.host == 'dl' &&
         request.url.pathSegments.last == 'lexical.db') {
       await beforeDictionary?.call();
@@ -349,6 +352,144 @@ void main() {
       for (final asset in release.assets)
         if (asset.size > 0) '${release.tag}/${asset.name}',
   };
+
+  group('split parts scratch', () {
+    late Directory scratch;
+    late Set<String> partsSeen;
+    var cancelOnParts = false;
+
+    setUp(() {
+      scratch = Directory(
+        p.join(tempDir.path, 'תיקייה מקומית', 'library-parts'),
+      );
+      partsSeen = {};
+      cancelOnParts = false;
+      github.releases = [
+        const _Release(30, fullSchemas: [5]),
+      ];
+      github.splitTags.add('v30-20261011');
+    });
+
+    void snapshot() {
+      for (final dir in [Directory(dataDir), scratch]) {
+        if (!dir.existsSync()) continue;
+        for (final entity in dir.listSync(recursive: true)) {
+          if (entity is File && RegExp(r'part-00\d$').hasMatch(entity.path)) {
+            partsSeen.add(entity.path);
+          }
+        }
+      }
+    }
+
+    Future<void> splitDownload({
+      required bool removable,
+      int free = 100 * 1024 * 1024 * 1024,
+      int reserve = 0,
+      int? Function(String path)? freeBytesFor,
+    }) => online(() async {
+      github.onRequest = (_) => snapshot();
+      final manager = LibraryManager(
+        dataDir: dataDir,
+        removableProbe: (path) => removable && p.isWithin(dataDir, path),
+        freeBytesFor: freeBytesFor ?? (_) => free,
+        partsScratchReserveBytes: () => reserve,
+        partsScratchRoot: scratch,
+      );
+      addTearDown(manager.dispose);
+      await manager.downloadToMirror(
+        readableDbSchema: 5,
+        onStage: (_) => snapshot(),
+        // Both parts on disk means the join is next: the cancel lands in it.
+        isCancelled: () => cancelOnParts && partsSeen.length >= 2,
+      );
+    });
+
+    bool inScratch(String path) => p.isWithin(scratch.path, path);
+
+    test('on a removable drive the parts stay off the drive', () async {
+      await splitDownload(removable: true);
+
+      expect(partsSeen, isNotEmpty);
+      expect(partsSeen.every(inScratch), isTrue, reason: '$partsSeen');
+      expect(await mirroredAssets(), contains('v30-20261011/seforim.db.zst'));
+      // Only the downloader's empty `.lock` files stay (§5.2); the sweep
+      // removes them.
+      expect(
+        scratch
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((file) => !file.path.endsWith('.lock')),
+        isEmpty,
+        reason: 'a finished download leaves no parts behind',
+      );
+    });
+
+    test('on a fixed disk the parts are beside the output as before', () async {
+      await splitDownload(removable: false);
+
+      expect(partsSeen, isNotEmpty);
+      expect(partsSeen.any(inScratch), isFalse, reason: '$partsSeen');
+      expect(await mirroredAssets(), contains('v30-20261011/seforim.db.zst'));
+    });
+
+    test('without room locally the parts go to the drive', () async {
+      await splitDownload(removable: true, free: 1024 * 1024);
+
+      expect(partsSeen, isNotEmpty);
+      expect(partsSeen.any(inScratch), isFalse, reason: '$partsSeen');
+      expect(await mirroredAssets(), contains('v30-20261011/seforim.db.zst'));
+    });
+
+    test(
+      'the exporter keeps the write-behind reserve in its exact budget',
+      () async {
+        var scratchProbes = 0;
+        const reserve = 4 * 1024 * 1024 * 1024;
+        await splitDownload(
+          removable: true,
+          reserve: reserve,
+          freeBytesFor: (path) {
+            if (path == scratch.path) {
+              scratchProbes++;
+              return scratchProbes == 1 ? reserve * 2 : reserve + 1;
+            }
+            return reserve * 10;
+          },
+        );
+
+        expect(scratchProbes, greaterThan(1));
+        expect(partsSeen, isNotEmpty);
+        expect(partsSeen.any(inScratch), isFalse);
+        expect(await mirroredAssets(), contains('v30-20261011/seforim.db.zst'));
+      },
+    );
+
+    test('a cancel keeps the downloaded parts for the next run', () async {
+      cancelOnParts = true;
+      await expectLater(splitDownload(removable: true), throwsA(anything));
+
+      expect(partsSeen, isNotEmpty);
+      expect(
+        scratch
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((file) => !file.path.endsWith('.lock')),
+        isNotEmpty,
+      );
+
+      final partsRequests = github.requests
+          .where((u) => u.path.contains('.part-'))
+          .length;
+      cancelOnParts = false;
+      await splitDownload(removable: true);
+      expect(
+        github.requests.where((u) => u.path.contains('.part-')).length,
+        partsRequests,
+        reason: 'the next run must reuse the downloaded parts',
+      );
+      expect(await mirroredAssets(), contains('v30-20261011/seforim.db.zst'));
+    });
+  });
 
   test(
     'a settled limited download expires with installer, online or mirror changes',

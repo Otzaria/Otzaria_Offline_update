@@ -20,6 +20,7 @@ import 'services/download_connections.dart';
 import 'services/external_update_notice.dart';
 import 'services/library_changes_notes.dart';
 import 'services/library_db_locator.dart';
+import 'services/library_parts_scratch.dart';
 import 'services/library_state_store.dart';
 import 'services/library_update_applier.dart';
 import 'services/library_updater_l10n.dart';
@@ -159,6 +160,8 @@ class LibraryManager {
     @visibleForTesting bool Function(String)? removableProbe,
     @visibleForTesting WriteSpeedProbe? writeProbe,
     @visibleForTesting int? Function(String path)? freeBytesFor,
+    this.partsScratchReserveBytes,
+    @visibleForTesting this.partsScratchRoot,
     @visibleForTesting
     int segmentThresholdBytes = PatchDownloader.defaultSegmentThresholdBytes,
   }) : _stateStore = LibraryStateStore(
@@ -225,6 +228,11 @@ class LibraryManager {
     _cloudClient.timeout = value;
     _applier.connectTimeout = value;
   }
+
+  /// כמה מהדיסק המקומי תור הכתיבה לכונן שומר לעצמו; חלקי המסד לא נוגסים בו.
+  final int Function()? partsScratchReserveBytes;
+
+  final Directory? partsScratchRoot;
 
   final LibraryStateStore _stateStore;
   late final LibraryDbLocator _locator;
@@ -601,6 +609,17 @@ class LibraryManager {
 
     Future<bool> runExport(int? from) async {
       await _invalidateMirrorApiIndex();
+      final reserve = partsScratchReserveBytes?.call() ?? 0;
+      final scratch = choosePartsScratchDir(
+        mirrorDir: mirrorDir,
+        isRemovable: _removableProbe ?? isRemovableDrive,
+        freeBytesFor: _freeBytesFor,
+        root: partsScratchRoot,
+        reserveBytes: reserve,
+      );
+      if (scratch != null) {
+        _log?.call('Local split-parts scratch available: $scratch');
+      }
       final exporter = LibraryMirrorExporter(
         supportedDbSchemaVersion: kSupportedDbSchemaVersion,
         client: _exportClient(
@@ -610,6 +629,13 @@ class LibraryManager {
           isCancelled: stopRequested,
         ),
         scheduler: _scheduler,
+        freeBytesFor: scratch == null
+            ? null
+            : (path) {
+                final free = _freeBytesFor(path);
+                if (free == null || !p.equals(path, scratch)) return free;
+                return free > reserve ? free - reserve : 0;
+              },
         segmentThresholdBytes: _segmentThresholdBytes,
         connectionsForAsset: (destPath, size, sha256, resumeToken) =>
             exportConnectionsFor(
@@ -631,6 +657,7 @@ class LibraryManager {
             onBytesProgress: exportBytes.report,
             onWarning: onWarning,
             isCancelled: stopRequested,
+            partsScratchDir: scratch,
           ),
         );
       } finally {
