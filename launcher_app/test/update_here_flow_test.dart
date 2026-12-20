@@ -1165,7 +1165,8 @@ void main() {
         expect(log, ['app', 'recheck', 'library']);
       });
 
-      test('התקנה ראשונה — ההסכמה נשאלת אחרי האשף', () async {
+      test('התקנה ראשונה — הספרייה לא מחכה להסכמה, והיא נשאלת אחריה (#412)',
+          () async {
         app
           ..isInstalled = false
           ..hasUpdateAvailable = true;
@@ -1177,7 +1178,54 @@ void main() {
         host.consentAnswer = true;
         await flow.run(both);
         expect(host.asks, 1);
-        expect(log, ['app', 'recheck', 'grant', 'library']);
+        expect(
+          log,
+          ['app', 'recheck', 'library', 'grant', 'recheck', 'library'],
+        );
+      });
+
+      test('התקנה ראשונה — סירוב: הספרייה הותקנה פעם אחת וההסכמה לא נכתבה',
+          () async {
+        app
+          ..isInstalled = false
+          ..hasUpdateAvailable = true;
+        library
+          ..isFreshInstall = true
+          ..hasUpdateAvailable = true
+          ..awaitsAppUpdate = false
+          ..availableAfterRecheck = true;
+        host.consentAnswer = false;
+        await flow.run(both);
+        expect(host.asks, 1);
+        expect(host.declines, 1);
+        expect(host.grants, 0);
+        expect(log.where((e) => e == 'library'), hasLength(1));
+        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
+      });
+
+      test('אישור, אוצריא נפתחה והמשתמש מסרב לסגור — הספרייה נשארת, עם הערה',
+          () async {
+        app
+          ..isInstalled = false
+          ..hasUpdateAvailable = true;
+        library
+          ..isFreshInstall = true
+          ..hasUpdateAvailable = true
+          ..awaitsAppUpdate = false
+          ..availableAfterRecheck = true
+          ..onApply = () => host.running = true;
+        host
+          ..consentAnswer = true
+          ..closeSucceeds = false;
+        final run = flow.run(both);
+        await settle();
+        expect(task()!.phase, UpdateHereTaskPhase.closeOtzaria);
+        host.tasks.respond(false);
+        await run;
+        expect(host.grants, 0);
+        expect(library.applies, 1);
+        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
+        expect(task()!.phase, UpdateHereTaskPhase.done);
       });
     });
 

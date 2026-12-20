@@ -520,8 +520,11 @@ class UpdateHereFlow {
     bool appFollows = false,
   }) async {
     String? consentNote;
+    var askAfter = false;
     // Otzaria must not be closed while it re-indexes after its update: no
-    // handoff when an install or the consent write would close it.
+    // handoff when an install or the consent write would close it. With the
+    // question deferred (askAfter) a handoff still wins: smart search then
+    // waits for the next run, as in every other handoff.
     Future<bool> handsOff() async =>
         !full &&
         !grantConsent &&
@@ -549,9 +552,14 @@ class UpdateHereFlow {
       if (!grantConsent &&
           library.semanticAwaitsConsent &&
           await host.semanticConsentUnanswered()) {
-        final approve = await _askConsent(() => false);
-        if (!host.isActive) return false;
-        grantConsent = approve ?? false;
+        if (full || library.hasUpdateAvailable) {
+          // #412: התקנת הספרייה אינה מחכה לתשובה; השאלה אחריה.
+          askAfter = true;
+        } else {
+          final approve = await _askConsent(() => false);
+          if (!host.isActive) return false;
+          grantConsent = approve ?? false;
+        }
       }
       final updates = library.hasUpdateAvailable;
       if (!updates && !grantConsent && !full) {
@@ -626,11 +634,53 @@ class UpdateHereFlow {
       ));
       return false;
     }
+    var applyNote =
+        result == LibraryApplyResult.appliedWithNote ? library.applyNote : null;
+    if (askAfter) {
+      final approve = await _askConsent(() => false);
+      if (!host.isActive) return false;
+      if (approve ?? false) {
+        // הספרייה כבר הותקנה: סירוב לסגור את אוצריא אינו מבטל את העדכון.
+        var closed = true;
+        while (await host.isOtzariaRunning()) {
+          if (!host.isActive) return false;
+          final close = await _tasks.askToCloseOtzaria();
+          if (!host.isActive) return false;
+          if (!close) {
+            closed = false;
+            break;
+          }
+          if (await host.closeOtzaria()) break;
+          host.closeFailed();
+        }
+        if (!closed) {
+          consentNote = AppL10n.strings.task.semanticAwaitsClose;
+        } else {
+          consentNote = await host.grantSemanticConsent();
+          if (!host.isActive) return false;
+          if (consentNote == null) {
+            final checked = await library.recheck();
+            if (!host.isActive) return false;
+            if (!checked) {
+              consentNote = library.errorMessage ?? library.semanticOpenNote;
+            } else if (library.hasUpdateAvailable) {
+              final second = await library.apply();
+              if (!host.isActive) return false;
+              // הספרייה כבר הותקנה: כשל בחיפוש החכם הוא הערה, לא כשל העדכון.
+              if (second == LibraryApplyResult.failed) {
+                consentNote = library.errorMessage ?? library.semanticOpenNote;
+              } else if (second == LibraryApplyResult.appliedWithNote) {
+                applyNote = library.applyNote ?? applyNote;
+              }
+            } else {
+              consentNote = library.semanticOpenNote;
+            }
+          }
+        }
+      }
+    }
     // שתי ההערות: הסיבה שהחיפוש החכם לא הותקן אינה נבלעת בהערת ההחלה.
-    final notes = [
-      if (result == LibraryApplyResult.appliedWithNote) library.applyNote,
-      consentNote,
-    ].nonNulls;
+    final notes = [applyNote, consentNote].nonNulls;
     _tasks.stageFinished(
       GuidanceItem.library,
       StageOutcome.done,

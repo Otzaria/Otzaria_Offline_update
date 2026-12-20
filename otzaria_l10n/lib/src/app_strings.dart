@@ -330,6 +330,7 @@ abstract class TaskStrings {
   String get libraryWaitingClose;
   String get librarySkipped;
   String get libraryAwaitsApp;
+  String get semanticAwaitsClose;
 
   /// עדכון הספרייה שאוצריא מבצעת בעצמה מהכונן, בחלון שלה.
   String get libraryByOtzariaBody;
