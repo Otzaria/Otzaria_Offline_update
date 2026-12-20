@@ -618,6 +618,10 @@ class OtzariaManager {
         customDir: candidate.dir,
         isSharedDir: candidate.sharedDir,
         verifyIdentity: candidate.verifyIdentity,
+        fallbackNeedsFlutterRuntime:
+            _platform == OtzariaTargetPlatform.windows &&
+                !candidate.verifyIdentity &&
+                !candidate.sharedDir,
       );
       if (detected != null && (accept == null || accept(detected))) {
         return detected;
@@ -630,10 +634,15 @@ class OtzariaManager {
     required String customDir,
     bool isSharedDir = false,
     bool verifyIdentity = false,
+    bool fallbackNeedsFlutterRuntime = false,
   }) async {
     final launchPath = await _appLocator.findIn(
       customDir,
-      accept: isSharedDir || verifyIdentity ? _verifyIsOtzaria : null,
+      accept: isSharedDir || verifyIdentity
+          ? _verifyIsOtzaria
+          : fallbackNeedsFlutterRuntime
+              ? _isOtzariaOrFlutterApp
+              : null,
       macMaxDepth: isSharedDir ? 1 : OtzariaAppLocator.defaultMacMaxDepth,
     );
     if (launchPath == null) return null;
@@ -700,6 +709,12 @@ class OtzariaManager {
     }
     return OtzariaUpdateCheckResult.versionFromDisk(diskVersion);
   }
+
+  // שם אחר מתקבל רק לצד זמן הריצה של Flutter: אחרי הסרה נשארים exe-ים זרים.
+  bool _isOtzariaOrFlutterApp(String candidatePath) =>
+      OtzariaAppLocator.nameLooksLikeOtzaria(candidatePath) ||
+      File(p.join(p.dirname(candidatePath), 'flutter_windows.dll'))
+          .existsSync();
 
   bool _verifyIsOtzaria(String candidatePath) {
     if (OtzariaAppLocator.isOurOwnExe(candidatePath)) return false;

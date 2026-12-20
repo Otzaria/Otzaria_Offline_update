@@ -1085,9 +1085,10 @@ ${build == null ? '' : '<key>CFBundleVersion</key><string>$build</string>'}
     );
 
     // הצד השני של אותו כלל: בתיקייה ייעודית שהשם שבתוכה השתנה, ה-fallback
-    // עדיין תופס — אחרת שינוי שם ה-exe באוצריא היה מנתק את הזיהוי.
+    // עדיין תופס — אחרת שינוי שם ה-exe באוצריא היה מנתק את הזיהוי. אפליקציית
+    // Flutter נושאת איתה את `flutter_windows.dll`, וזה מה שמזהה אותה.
     test(
-      'תיקיית ברירת מחדל עם exe בשם אחר עדיין מזוהה',
+      'תיקיית ברירת מחדל עם exe בשם אחר של אפליקציית Flutter עדיין מזוהה',
       () async {
         if (!File(_systemExe).existsSync()) {
           markTestSkipped('אין $_systemExe במכונה הזאת');
@@ -1096,6 +1097,7 @@ ${build == null ? '' : '<key>CFBundleVersion</key><string>$build</string>'}
         final defaultDir = p.join(localAppData, 'Programs', 'Otzaria');
         await Directory(defaultDir).create(recursive: true);
         await File(_systemExe).copy(p.join(defaultDir, 'sefaria-reader.exe'));
+        await File(p.join(defaultDir, 'flutter_windows.dll')).writeAsString('');
 
         final check = await managerFor(
           environment: {'LOCALAPPDATA': localAppData},
@@ -1105,6 +1107,74 @@ ${build == null ? '' : '<key>CFBundleVersion</key><string>$build</string>'}
       },
       testOn: 'windows',
     );
+
+    test(
+      'exe זר בשורש התיקייה, או DLL של Flutter בתיקייה אחרת, אינם התקנה; '
+      'ואפליקציית Flutter אמיתית מנצחת exe זר',
+      () async {
+        if (!File(_systemExe).existsSync()) {
+          markTestSkipped('אין $_systemExe במכונה הזאת');
+          return;
+        }
+        final defaultDir = p.join(localAppData, 'Programs', 'Otzaria');
+        final environment = {'LOCALAPPDATA': localAppData};
+        await Directory(p.join(defaultDir, 'tools')).create(recursive: true);
+        await File(_systemExe).copy(p.join(defaultDir, 'tool.exe'));
+        await File(p.join(defaultDir, 'tools', 'flutter_windows.dll'))
+            .writeAsString('');
+
+        expect(
+          (await managerFor(environment: environment).checkForUpdate())
+              .currentState,
+          isNull,
+        );
+
+        final app = p.join(defaultDir, 'app');
+        await Directory(app).create();
+        await File(_systemExe).copy(p.join(app, 'renamed.exe'));
+        await File(p.join(app, 'flutter_windows.dll')).writeAsString('');
+
+        final check =
+            await managerFor(environment: environment).checkForUpdate();
+        expect(check.currentState!.launchPath, p.join(app, 'renamed.exe'));
+      },
+      testOn: 'windows',
+    );
+
+    // #446: אחרי הסרת אוצריא נשארים בתיקייה קבצי משתמש (תוספים וכדומה), ו-exe
+    // זר מהם נקרא כגרסת אוצריא המותקנת ("1.0.0") במקום "לא מותקנת".
+    for (final scenario in [
+      (
+        name: 'תיקיית ברירת מחדל',
+        root: (String data, String local) =>
+            p.join(local, 'Programs', 'Otzaria'),
+      ),
+      (
+        name: 'התיקייה המנוהלת',
+        root: (String data, String local) => p.join(data, 'otzaria-app'),
+      ),
+    ]) {
+      test(
+        'exe זר שנשאר אחרי הסרת אוצריא אינו נחשב התקנה — ${scenario.name}',
+        () async {
+          if (!File(_systemExe).existsSync()) {
+            markTestSkipped('אין $_systemExe במכונה הזאת');
+            return;
+          }
+          final dir = scenario.root(dataDir.path, localAppData);
+          final leftover = p.join(dir, 'plugins', 'ocr-library');
+          await Directory(leftover).create(recursive: true);
+          await File(_systemExe).copy(p.join(leftover, 'ocr-helper.exe'));
+
+          final check = await managerFor(
+            environment: {'LOCALAPPDATA': localAppData},
+          ).checkForUpdate();
+
+          expect(check.currentState, isNull);
+        },
+        testOn: 'windows',
+      );
+    }
 
     test(
       'הרג׳יסטרי קודם למיקומי ברירת המחדל, והתיקייה המנוהלת קודמת לשניהם',
