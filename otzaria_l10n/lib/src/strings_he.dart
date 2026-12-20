@@ -2478,7 +2478,8 @@ class _Plugins extends PluginsStrings {
   @override
   String get sectionVerifiedTitle => 'תוספים';
   @override
-  String get sectionVerifiedSubtitle => 'תוספים שצוות אוצריא בדק ואישר.';
+  String get sectionVerifiedSubtitle =>
+      'תוספים אלה פותחו על ידי מפתחים עצמאיים ללא קשר לאוצריא, אבל עברו בדיקה ואישור על ידי צוות אוצריא.';
   @override
   String get sectionIndependentTitle => 'הרחבות';
   // נוסח קבוע שהוחלט בפורום, זהה באתר ובאוצריא — גם בפנייה ברבים.

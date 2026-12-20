@@ -2589,7 +2589,8 @@ class _Plugins extends PluginsStrings {
   String get sectionVerifiedTitle => 'Plugins';
   @override
   String get sectionVerifiedSubtitle =>
-      'Plugins the Otzaria team has checked and approved.';
+      'These plugins were developed by independent developers with no affiliation '
+      'to Otzaria, but were reviewed and approved by the Otzaria team.';
   @override
   String get sectionIndependentTitle => 'Extensions';
   @override
