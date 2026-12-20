@@ -973,6 +973,7 @@ class AppSession extends ChangeNotifier {
       _otzaria.refreshRunningState(force: true);
 
   Future<bool> closeOtzaria() => _offers.holdFor(() async {
+        if (_library.isOtzariaUpdating) return false;
         final closed = await _otzaria.closeRunning();
         if (isActive) _syncRunningPoll();
         return closed;

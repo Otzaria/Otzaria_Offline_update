@@ -1181,6 +1181,7 @@ void main() {
       expect(s.downloadBlocked, isTrue);
       expect(s.pluginActionsBlockedElsewhere, isTrue);
       expect(s.longTaskRunning, isFalse);
+      expect(await s.closeOtzaria(), isFalse);
 
       s.tasks.startUpdateHere(const [GuidanceItem.library]);
       s.tasks.libraryByOtzaria(true);

@@ -749,6 +749,7 @@ class LibraryManager {
       storageFailure = (error, stack);
     }
     if (!exported) exportBytes.report(0, 0);
+    await writeMirrorApiIndex();
     if (storageFailure == null && !(isCancelled?.call() ?? false)) {
       await _syncChangesNotes(
         onWarning: onCompanionWarning,

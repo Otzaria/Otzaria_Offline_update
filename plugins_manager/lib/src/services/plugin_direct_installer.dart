@@ -5,6 +5,8 @@ import 'package:otzaria_downloads/otzaria_downloads.dart'
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 
+import 'plugin_trust_sidecar.dart';
+
 typedef ProcessStarter = Future<Object?> Function(
   String executable,
   List<String> arguments, {
@@ -44,9 +46,14 @@ class PluginInstallResult {
 /// כשידוע נתיב ההתקנה שהלאנצ'ר זיהה, ה-URL נמסר **לקובץ ההרצה עצמו**
 /// ולא למערכת ההפעלה — ראו [openProtocolUrl].
 abstract final class PluginDirectInstaller {
+  /// [trustToken] נכתב ליד העותק שנמסר. בלי [trustFromCatalog] ובלי אסימון
+  /// מועתק ה-`.otztrust` שליד [pluginFilePath], אם יש.
   static Future<PluginInstallResult> install(
     String pluginFilePath, {
     String? otzariaLaunchPath,
+    String? trustToken,
+    String? trustVersion,
+    bool trustFromCatalog = false,
   }) async {
     final strings = AppL10n.strings.pluginsDomain;
     if (!File(pluginFilePath).existsSync()) {
@@ -58,7 +65,12 @@ abstract final class PluginDirectInstaller {
 
     final String deliverable;
     try {
-      deliverable = await deliverablePath(pluginFilePath);
+      deliverable = await deliverablePath(
+        pluginFilePath,
+        trustToken: trustToken,
+        trustVersion: trustVersion,
+        trustFromCatalog: trustFromCatalog,
+      );
     } catch (e) {
       return PluginInstallResult.failure(strings.saveFailed('$e'));
     }
@@ -103,6 +115,9 @@ abstract final class PluginDirectInstaller {
 
   static Future<String> deliverablePath(
     String pluginFilePath, {
+    String? trustToken,
+    String? trustVersion,
+    bool trustFromCatalog = false,
     bool Function(String path) accepts = acceptedByOtzaria,
     Directory? handoffRoot,
     DateTime Function() now = DateTime.now,
@@ -125,6 +140,22 @@ abstract final class PluginDirectInstaller {
     if (!accepts(copied)) {
       await _deleteQuietly(dir);
       throw FileSystemException('not a local drive path', copied);
+    }
+    try {
+      final token = PluginTrustSidecar.normalize(trustToken);
+      if (token != null || trustFromCatalog) {
+        if (trustVersion != null) {
+          await PluginTrustSidecar.sync(copied, token, version: trustVersion);
+        }
+      } else {
+        await PluginTrustSidecar.copy(
+          pluginFilePath,
+          copied,
+          version: trustVersion,
+        );
+      }
+    } on FileSystemException {
+      // אוצריא אינה תלויה באסימון: בלעדיו התוסף רק ייראה לא מאומת.
     }
     return copied;
   }

@@ -152,6 +152,38 @@ void main() {
   });
 
   group('a link at any level of the path', () {
+    for (final relative in [
+      'api',
+      'api/Otzaria',
+      'api/Otzaria/SeforimLibrary',
+    ]) {
+      test(
+        'a linked API directory is neither written nor swept: $relative',
+        () async {
+          put('library/assets/$tag/a.bin', [1]);
+          writeLibrary([asset('a.bin', 1)]);
+          final outside = Directory(p.join(root.path, 'api-outside'))
+            ..createSync();
+          final keep = File(p.join(outside.path, 'releases.json.crash.tmp'))
+            ..writeAsStringSync('keep');
+          final link = p.joinAll([mirror, ...relative.split('/')]);
+          Directory(p.dirname(link)).createSync(recursive: true);
+          Link(link).createSync(outside.path);
+
+          await expectLater(writeAll(), throwsA(isA<FileSystemException>()));
+          expect(keep.readAsStringSync(), 'keep');
+          expect(outside.listSync().map((e) => p.basename(e.path)), [
+            'releases.json.crash.tmp',
+          ]);
+          expect(
+            drive(MirrorApiIndexWriter.indexFileName).existsSync(),
+            isFalse,
+          );
+        },
+        skip: Platform.isWindows ? 'needs symlink rights' : null,
+      );
+    }
+
     test('a linked assets directory offers nothing under it', () async {
       final outside = Directory(p.join(root.path, 'outside', tag))
         ..createSync(recursive: true);
@@ -219,6 +251,16 @@ void main() {
       drive('library/assets/$tag/a.bin').writeAsBytesSync([1]);
       expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
     });
+
+    test('a linked index is stale even if its target is current', () async {
+      await current();
+      final file = drive(MirrorApiIndexWriter.indexFileName);
+      final outside = file.renameSync(p.join(root.path, 'index-outside.json'));
+      Link(file.path).createSync(outside.path);
+      expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
+      await writeAll();
+      expect(await MirrorApiIndexWriter.isCurrent(mirror), isTrue);
+    }, skip: Platform.isWindows ? 'needs symlink rights' : null);
 
     test('an asset replaced by a link', () async {
       await current();

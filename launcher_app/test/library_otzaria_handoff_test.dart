@@ -6,8 +6,10 @@ import 'package:launcher_app/src/controllers/drive_notice.dart';
 import 'package:launcher_app/src/controllers/library_module_controller.dart';
 import 'package:launcher_app/src/controllers/otzaria_library_handoff.dart';
 import 'package:launcher_app/src/controllers/shell_module_ports.dart';
+import 'package:launcher_app/src/screens/library_screen.dart';
 import 'package:launcher_app/src/services/app_logger.dart';
 import 'package:launcher_app/src/services/library_handoff_store.dart';
+import 'package:launcher_app/src/widgets/close_otzaria_button.dart';
 import 'package:library_manager/library_manager.dart';
 import 'package:otzaria_downloads/atomic_write_testing.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
@@ -21,6 +23,7 @@ import 'package:otzaria_manager/otzaria_manager.dart'
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
+import 'test_harness.dart';
 import 'test_support.dart';
 
 LibraryMirrorUpdateReport _report(String outcome, {bool final_ = false}) =>
@@ -358,6 +361,35 @@ void main() {
       await controller.update();
       expect(controller.semanticOpenNote, isNot(note()));
     });
+  });
+
+  testWidgets('אין כפתור סגירה כשאוצריא מעדכנת את הספרייה', (tester) async {
+    late Future<LibraryHandoffEnd> run;
+    await tester.runAsync(() async {
+      otzaria.gate = Completer<void>();
+      run = controller.updateViaOtzaria();
+      await until(() => otzaria.cancelProbe != null);
+    });
+    try {
+      await pumpScreen(
+        tester,
+        LibraryScreen(
+          library: controller,
+          otzariaIsRunning: true,
+          isDownloading: false,
+          onProcessStateChanged: () async => true,
+          onCloseOtzaria: () async => true,
+          onRequestReindex: () async {},
+          onGoToSettings: () {},
+        ),
+      );
+      expect(find.byType(CloseOtzariaButton), findsNothing);
+    } finally {
+      await tester.runAsync(() async {
+        otzaria.gate!.complete();
+        await run;
+      });
+    }
   });
 
   group('מתי המסלול זמין', () {

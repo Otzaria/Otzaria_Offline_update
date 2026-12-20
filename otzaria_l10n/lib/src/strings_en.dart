@@ -2586,6 +2586,31 @@ class _Plugins extends PluginsStrings {
   @override
   String get networkChip => 'Needs internet';
   @override
+  String get sectionVerifiedTitle => 'Plugins';
+  @override
+  String get sectionVerifiedSubtitle =>
+      'Plugins the Otzaria team has checked and approved.';
+  @override
+  String get sectionIndependentTitle => 'Extensions';
+  @override
+  String get independentPluginsNotice =>
+      'These extensions are not part of Otzaria: independent developers made '
+      'them and are responsible for them. Installing many extensions can make '
+      'Otzaria harder to use — install only what you need.';
+  @override
+  String get trustVerifiedLabel => 'Verified and approved by Otzaria';
+  @override
+  String get trustAiTorahLabel =>
+      'Torah content written with AI and not verified';
+  @override
+  String get sectionEmptyTitle => 'There are no plugins in this tab yet';
+  @override
+  String get showInOtherSectionButton => 'Go to the other tab';
+  @override
+  String otherSectionUpdates(int count) => plural(count,
+      one: 'There is one more update in the other tab',
+      many: 'There are $count more updates in the other tab');
+  @override
   String get serviceChip => 'Needs an external service';
   @override
   String get serviceSectionTitle => 'External service';
@@ -5273,6 +5298,9 @@ class _ErrorReportsDomain extends ErrorReportsDomainStrings {
   @override
   String uploadReportKept(String reason) =>
       '$reason. The report and all its attachments remain on the drive for review.';
+  @override
+  String get uploadLinkTargetUnsupported =>
+      'The Otzaria site does not support link proposals yet';
   @override
   String get uploadShabbat =>
       'The Otzaria site is closed on Shabbat and Yom Tov. The reports stay on the drive and will be sent next time, after Shabbat ends.';

@@ -2476,6 +2476,31 @@ class _Plugins extends PluginsStrings {
   @override
   String get networkChip => 'דורש אינטרנט';
   @override
+  String get sectionVerifiedTitle => 'תוספים';
+  @override
+  String get sectionVerifiedSubtitle => 'תוספים שצוות אוצריא בדק ואישר.';
+  @override
+  String get sectionIndependentTitle => 'הרחבות';
+  // נוסח קבוע שהוחלט בפורום, זהה באתר ובאוצריא — גם בפנייה ברבים.
+  @override
+  String get independentPluginsNotice =>
+      'הרחבות אלה אינן חלק מאוצריא: הן פותחו בידי מפתחים עצמאיים, והאחריות '
+      'עליהן מוטלת על מפתחיהן. התקנת הרחבות רבות עלולה לפגוע בנוחות השימוש — '
+      'התקינו רק את מה שאתם צריכים.';
+  @override
+  String get trustVerifiedLabel => 'אומת ואושר על ידי אוצריא';
+  @override
+  String get trustAiTorahLabel => 'תוכן תורני שנכתב בבינה מלאכותית ולא אומת';
+  @override
+  String get sectionEmptyTitle => 'אין כרגע תוספים בלשונית הזו';
+  @override
+  String get showInOtherSectionButton => 'מעבר ללשונית השנייה';
+  @override
+  String otherSectionUpdates(int count) => plural(count,
+      one: 'יש עוד עדכון אחד בלשונית השנייה',
+      two: 'יש עוד שני עדכונים בלשונית השנייה',
+      many: 'יש עוד $count עדכונים בלשונית השנייה');
+  @override
   String get serviceChip => 'דורש שירות חיצוני';
   @override
   String get serviceSectionTitle => 'שירות חיצוני';
@@ -4972,6 +4997,9 @@ class _ErrorReportsDomain extends ErrorReportsDomainStrings {
   @override
   String uploadReportKept(String reason) =>
       '$reason. הדיווח וכל צרופותיו נשמרו בכונן להמשך טיפול.';
+  @override
+  String get uploadLinkTargetUnsupported =>
+      'אתר אוצריא עדיין לא מכיר הצעות לתיקון קישורים';
   @override
   String get uploadShabbat =>
       'אתר אוצריא סגור בשבת ובימים טובים. הדיווחים נשמרו בכונן ויישלחו בפעם הבאה, אחרי צאת השבת.';

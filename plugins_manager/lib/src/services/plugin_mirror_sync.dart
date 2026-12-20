@@ -230,7 +230,7 @@ class PluginMirrorSync {
       for (final plan in plans)
         fetched[plan.plugin.id] ??
             (partial && plan.hasWork
-                ? (plan.previous ?? plan.plugin)
+                ? (plan.previous?.withTrustFrom(plan.plugin) ?? plan.plugin)
                 : plan.plugin),
       ...keptInvalid,
     ];
@@ -284,6 +284,9 @@ class PluginMirrorSync {
         }
       }
       await store.save(merged);
+      for (final plugin in merged.plugins) {
+        if (plugin.hasValidId) await store.syncTrustSidecars(plugin);
+      }
       return merged;
     }
 

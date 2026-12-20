@@ -160,6 +160,7 @@ const _noHebrewLettersInHebrew = {
 /// להיות שונה מהפלט ב-2 ובלי אף מונה כמספר; ב-0, 2 ו-1000 הספרה עדיין חובה.
 /// חריג שאינו רשום כאן נופל — כך מונה שנבלע עדיין נתפס.
 const _spelledOne = {
+  'plugins.otherSectionUpdates#0',
   'pluginFilter.settingsRowOn#0',
   'pluginFilter.settingsRowPending#0',
   'pluginFilter.confirmDeleteTitle#0',
@@ -190,6 +191,7 @@ const _spelledOne = {
 
 /// הזוגי העברי ("שתי דקות") — אותו כלל ב-2, בעברית בלבד.
 const _spelledTwoInHebrew = {
+  'plugins.otherSectionUpdates#0',
   'pluginFilter.settingsRowOn#0',
   'pluginFilter.settingsRowPending#0',
   'pluginFilter.confirmDeleteTitle#0',

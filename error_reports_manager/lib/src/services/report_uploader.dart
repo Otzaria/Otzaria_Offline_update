@@ -78,6 +78,7 @@ class ErrorReportUploader {
     var rejected = 0;
     final rejections = <ReportRejection>[];
     int? stuckStatus;
+    String? keptError;
 
     ReportUploadResult finish({String? error, bool cancelled = false}) =>
         ReportUploadResult(
@@ -87,6 +88,7 @@ class ErrorReportUploader {
           remaining: total - sent - rejected,
           rejections: rejections,
           error: error ??
+              keptError ??
               (stuckStatus == null
                   ? null
                   : AppL10n.strings.errorReportsDomain
@@ -140,6 +142,9 @@ class ErrorReportUploader {
         );
       }
 
+      final linkTarget =
+          item.endpoint.toString() == OutboxReport.reportingEndpoint &&
+              item.isLinkTarget;
       Map<String, dynamic>? strippedBody;
       Future<ReportUploadResult> stop({
         String? error,
@@ -164,7 +169,7 @@ class ErrorReportUploader {
         final abort = Completer<void>();
         try {
           attempt = await raceCancellation(
-            _post(item, body, abort),
+            _post(item, body, abort, linkTarget: linkTarget),
             cancellation,
             abort: abort,
           );
@@ -225,6 +230,28 @@ class ErrorReportUploader {
             body = renewed.bodyBytes;
             continue;
           }
+        }
+        final okStatus = status >= 200 && status < 300;
+        if (linkTarget &&
+            !(okStatus && attempt.accepted) &&
+            (okStatus ||
+                attempt.kindRejected ||
+                _rejectStatuses.contains(status))) {
+          // A link proposal cannot be fixed on the drive; never drop it.
+          if (okStatus) {
+            final strikes = (_unconfirmed[item.reportId] ?? 0) + 1;
+            _unconfirmed[item.reportId] = strikes;
+            _unconfirmedStatus[item.reportId] = status;
+            if (strikes >= maxUnconfirmedAnswers) {
+              _unconfirmedUntil[item.reportId] = _clock().add(batchInterval);
+            }
+          }
+          keptError = AppL10n.strings.errorReportsDomain.uploadReportKept(
+            okStatus || attempt.kindRejected
+                ? AppL10n.strings.errorReportsDomain.uploadLinkTargetUnsupported
+                : AppL10n.strings.errorReportsDomain.uploadHttpStatus(status),
+          );
+          break;
         }
         if (status >= 200 && status < 300 && attempt.accepted) {
           _unconfirmed.remove(item.reportId);
@@ -307,8 +334,9 @@ class ErrorReportUploader {
   Future<_Attempt> _post(
     OutboxReport report,
     Uint8List body,
-    Completer<void> abort,
-  ) async {
+    Completer<void> abort, {
+    required bool linkTarget,
+  }) async {
     final timeout = report.endpoint.path == '/api/app-reports' &&
             (report.hasImages ||
                 report.hasMinidump ||
@@ -337,7 +365,9 @@ class ErrorReportUploader {
     return _Attempt(
       status,
       responseBody.length > 200 ? responseBody.substring(0, 200) : responseBody,
-      accepted: _isProtocolSuccess(responseBody),
+      accepted: _isProtocolSuccess(responseBody) &&
+          (!linkTarget || _hasField(responseBody, 'link_target_supported')),
+      kindRejected: _rejectsReportKind(status, responseBody),
       rejectedField: status == 422 ? _rejectedField(responseBody) : null,
       shabbat: status == 503 && _isShabbat(responseBody),
     );
@@ -347,6 +377,29 @@ class ErrorReportUploader {
     try {
       final json = jsonDecode(body);
       return json is Map && json['success'] == true;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  /// אתר שלא מכיר הצעת קישור עלול לקלוט אותה כטקסט חופשי ולאבד אותה.
+  static bool _hasField(String body, String field) {
+    try {
+      final json = jsonDecode(body);
+      return json is Map && json[field] == true;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  static bool _rejectsReportKind(int status, String body) {
+    if (status != 400 && status != 422) return false;
+    try {
+      final json = jsonDecode(body);
+      return json is Map &&
+          (json['field'] == 'report_kind' ||
+              json['error'] == 'invalid_report_kind' ||
+              json['error'] == 'invalid_kind');
     } on FormatException {
       return false;
     }
@@ -467,6 +520,7 @@ class ErrorReportUploader {
         ),
         hasImages: item.hasImages,
         hasMinidump: item.hasMinidump,
+        isLinkTarget: item.isLinkTarget,
         autoUpload: item.autoUpload,
       ),
       fileBytes: OutboxReport.encodeFile(OutboxReport.fileJson(
@@ -502,11 +556,15 @@ class ErrorReportUploader {
 
 class _Attempt {
   const _Attempt(this.statusCode, this.excerpt,
-      {required this.accepted, this.rejectedField, this.shabbat = false});
+      {required this.accepted,
+      this.kindRejected = false,
+      this.rejectedField,
+      this.shabbat = false});
 
   final int statusCode;
   final String excerpt;
   final bool accepted;
+  final bool kindRejected;
   final String? rejectedField;
   final bool shabbat;
 }

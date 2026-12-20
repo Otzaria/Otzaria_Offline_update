@@ -498,7 +498,7 @@ surfaces as `LocalDbUnreadableException` and the check fails instead of planning
 
 **Two version axes, never one constant.** `patch_meta.schema_version` is the
 **patch.db format** version, not the logical DB schema. They travelled together
-until DB schema 5 shipped in patch format 4, so `kSupportedDbSchemaVersion` (7) and
+until DB schema 5 shipped in patch format 4, so `kSupportedDbSchemaVersion` (8) and
 `kSupportedPatchFormatVersion` (4) are separate constants with separate predicates
 (`isSupportedSchemaVersion` / `isSupportedPatchFormatVersion`) and separate filters. Collapsing them makes `PatchApplier` silently accept a format
 it cannot apply. `patchFormatVersion` stays **optional** in the manifest even where
@@ -1855,6 +1855,14 @@ is deliberately unused. Otzaria always gets a copy in the handoff folder
 `deliver` returns, and a sync could replace or prune that file by then. The folder
 is under the long TEMP path, since the results file is matched by exact path.
 
+**A plugin archive's `.otztrust` sidecar travels with it everywhere.** An
+offline Otzaria learns which plugins are verified only from the site's signed
+`trustToken`, written as `<archive>.otztrust` by `syncTrustSidecars` (also on a
+token-only change), kept by `pruneUnusedFiles`, and copied by
+`deliverablePath`, `saveCopy` and `StoreAppExporter`. A trust change alone is
+an online update (`PluginOnlinePeek.trustChanged`), or the drive never gets it.
+No boolean `isVerified` in the catalog (old site) = no tabs and no dots.
+
 **Install completion comes from Otzaria's result file when it writes one, else
 from polling.** With `pluginInstallResults >= 1` in
 `otzaria_capabilities.json`, `plugin_install_results.jsonl` is matched by the
@@ -2599,6 +2607,16 @@ and `lib/utils/canonical_json.dart`, plus `AppReport` and `PluginReportRecord`.
 `port_test.dart` compares against vectors produced
 by Otzaria's own code (commit named in the fixture); a change there must be re-ported
 and the vectors regenerated, or the server receives a body Otzaria would never send.
+
+**Link proposals travel in their own queue kind and need the server's
+acknowledgement.** Otzaria dev keeps `link_target` reports in
+`error_reports_queue/pending_link_targets`, away from old collectors that
+would read them as free text. `UserStateReportQueue` reads that kind too, and
+`ErrorReportUploader` removes such a file only on a 2xx carrying
+`link_target_supported: true`; any other answer (an old site that filed it as
+free text, a rejection) keeps it on the drive and the batch moves on — it was
+already posted once, and a 2xx is retried at most `maxUnconfirmedAnswers` times.
+Port: `port/link_target_report.dart`.
 
 **Never write to a DB we do not understand.** A `reportsQueueFormat` other than 1 or 2 in
 `otzaria_capabilities.json` (or, without that file, `PRAGMA user_version` above

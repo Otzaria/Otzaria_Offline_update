@@ -168,6 +168,8 @@ void main() {
         'ornament': (p.ornament, 0xFFB2883E),
         'glow': (p.glow, 0xFFE9B96A),
         'rating': (p.rating, 0xFF9C6E28),
+        'trustVerified': (p.trustVerified, 0xFF2E7D32),
+        'trustAiTorah': (p.trustAiTorah, 0xFFC62828),
       };
       expected.forEach((name, entry) {
         final (actual, hex) = entry;

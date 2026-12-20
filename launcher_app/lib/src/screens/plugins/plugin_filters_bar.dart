@@ -192,7 +192,7 @@ class _PluginFiltersBarState extends State<PluginFiltersBar> {
       children: [
         StoreCategoryChip(
           label: t.filterAll,
-          count: _c.plugins.length,
+          count: _c.plugins.where(_c.inActiveSection).length,
           selected: _c.categoryFilter == null,
           onTap: () => _c.setCategory(null),
         ),
@@ -201,7 +201,7 @@ class _PluginFiltersBarState extends State<PluginFiltersBar> {
             message: category.description,
             child: StoreCategoryChip(
               label: category.name,
-              count: _c.pluginsIn(category).length,
+              count: _c.pluginsIn(category).where(_c.inActiveSection).length,
               selected: _c.categoryFilter == category.slug,
               onTap: () => _c.setCategory(category.slug),
             ),

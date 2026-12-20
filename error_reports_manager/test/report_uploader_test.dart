@@ -349,6 +349,69 @@ void main() {
     expect(outbox.reports.map((r) => r.reportId), ['a']);
   });
 
+  group('הצעת קישור', () {
+    MemoryOutbox linkOutbox() {
+      final outbox = MemoryOutbox(const []);
+      final json = reportJson('l1');
+      (json['body'] as Map<String, dynamic>)['report_kind'] = 'link_target';
+      outbox.add(json, filePath: 'l1.json');
+      return outbox;
+    }
+
+    test('נקלטה רק עם link_target_supported — ואז נמחקת מהתיבה', () async {
+      final outbox = linkOutbox();
+      final result = await uploader((_) async => http.Response(
+          jsonEncode({'success': true, 'link_target_supported': true}),
+          200)).upload(outbox);
+      expect(result.sent, 1);
+      expect(outbox.reports, isEmpty);
+    });
+
+    test('200 בלי link_target_supported — נשארת בכונן, ולא נספרת כנשלחה',
+        () async {
+      final outbox = linkOutbox();
+      final result =
+          await uploader((_) async => http.Response(_ok, 200)).upload(outbox);
+      expect(result.sent, 0);
+      expect(outbox.reports.map((r) => r.reportId), ['l1']);
+      expect(
+          result.error,
+          AppL10n.strings.errorReportsDomain.uploadReportKept(
+              AppL10n.strings.errorReportsDomain.uploadLinkTargetUnsupported));
+    });
+
+    test('דחיית report_kind — נשארת בכונן, ולא נמחקת כדחויה', () async {
+      final outbox = linkOutbox();
+      final result = await uploader((_) async =>
+              http.Response(jsonEncode({'error': 'invalid_report_kind'}), 400))
+          .upload(outbox);
+      expect(result.rejected, 0);
+      expect(outbox.reports.map((r) => r.reportId), ['l1']);
+      expect(result.error, isNotNull);
+    });
+
+    test('דחיית תוכן (422) — נשארת בכונן, ושאר התיבה נשלחת', () async {
+      final outbox = linkOutbox()..add(reportJson('b'), filePath: 'b.json');
+      final result = await uploader((req) async {
+        final id = (jsonDecode(req.body) as Map)['id'];
+        return id == 'b'
+            ? http.Response(_ok, 200)
+            : http.Response(jsonEncode({'field': 'link_context'}), 422);
+      }).upload(outbox);
+      expect(result.rejected, 0);
+      expect(result.sent, 1);
+      expect(outbox.reports.map((r) => r.reportId), ['l1']);
+      expect(result.error, isNotNull);
+    });
+
+    test('דיווח רגיל ללא link_target_supported נקלט כרגיל', () async {
+      final outbox = MemoryOutbox(['a']);
+      final result =
+          await uploader((_) async => http.Response(_ok, 200)).upload(outbox);
+      expect(result.sent, 1);
+    });
+  });
+
   test('דיווח שדולג אינו נשלח שוב לפני חלון ההמתנה', () async {
     final outbox = MemoryOutbox(['a']);
     var posts = 0;

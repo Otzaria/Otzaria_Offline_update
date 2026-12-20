@@ -6,6 +6,7 @@ class PluginsOnlineStatus {
     this.updatedPlugins = const [],
     this.missingPlugins = const [],
     this.removedPlugins = const [],
+    this.trustChangedPlugins = const [],
     this.totalOnline = 0,
     this.pendingBytes,
   });
@@ -25,6 +26,10 @@ class PluginsOnlineStatus {
 
   final List<String> removedPlugins;
 
+  /// רק סימוני האמון השתנו באתר. אין מה להוריד, אבל מחשב מנותק לומד עליהם
+  /// רק מהכונן — ולכן גם זה מצדיק סנכרון.
+  final List<String> trustChangedPlugins;
+
   final int totalOnline;
 
   /// גודל הבילדים שסנכרון יוריד; `null` כשלאחד מהם אין גודל בקטלוג.
@@ -38,5 +43,6 @@ class PluginsOnlineStatus {
       newPlugins.isNotEmpty ||
       updatedPlugins.isNotEmpty ||
       missingPlugins.isNotEmpty ||
-      removedPlugins.isNotEmpty;
+      removedPlugins.isNotEmpty ||
+      trustChangedPlugins.isNotEmpty;
 }

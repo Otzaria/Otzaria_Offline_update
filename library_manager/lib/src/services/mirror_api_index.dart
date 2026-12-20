@@ -177,7 +177,9 @@ class MirrorApiIndexWriter {
   static Future<bool> isCurrent(String mirrorRoot) async {
     try {
       final index = jsonDecode(
-        await File(p.join(mirrorRoot, indexFileName)).readAsString(),
+        utf8.decode(
+          await _readJson(mirrorRoot, File(p.join(mirrorRoot, indexFileName))),
+        ),
       );
       if (index case {
         'formatVersion': MirrorApiIndexWriter.formatVersion,
@@ -311,6 +313,9 @@ class MirrorApiIndexWriter {
     final dirs = [Directory(mirrorRoot), Directory(p.join(mirrorRoot, 'api'))];
     for (final dir in dirs) {
       try {
+        if (await FileSystemEntity.type(dir.path, followLinks: false) !=
+            FileSystemEntityType.directory)
+          continue;
         await for (final e in dir.list(
           recursive: dir.path != mirrorRoot,
           followLinks: false,
@@ -370,7 +375,9 @@ class MirrorApiIndexWriter {
       for (final s in sources) s.key: {'size': s.size, 'sha256': s.sha256},
     };
     for (final repo in repositories) {
-      if (!_slug.hasMatch(repo.slug) || repoEntries.containsKey(repo.slug)) {
+      if (!_slug.hasMatch(repo.slug) ||
+          !repo.slug.split('/').every(_isSafeSegment) ||
+          repoEntries.containsKey(repo.slug)) {
         throw ArgumentError.value(repo.slug, 'slug');
       }
       final releasesFile = File(
@@ -387,7 +394,7 @@ class MirrorApiIndexWriter {
         for (final release in releases)
           _releaseJson(repo.slug, release, fileEntries),
       ];
-      await releasesFile.parent.create(recursive: true);
+      await _prepareOutput(releasesFile, create: true);
       await writeStringAtomically(
         releasesFile.path,
         const JsonEncoder.withIndent('  ').convert(json),
@@ -737,7 +744,7 @@ class MirrorApiIndexWriter {
     final bytes = utf8.encode('$version\n');
     try {
       final file = _catalogVersionFile;
-      await file.parent.create(recursive: true);
+      await _prepareOutput(file, create: true);
       await writeBytesAtomically(file.path, bytes);
     } on FileSystemException catch (e) {
       return _drop(
@@ -1271,8 +1278,28 @@ class MirrorApiIndexWriter {
     return ['library', ...segments].join('/');
   }
 
-  static Future<void> _deleteQuietly(File file) async {
+  Future<void> _prepareOutput(File file, {bool create = false}) async {
+    if (!p.isWithin(mirrorRoot, file.path)) {
+      throw FileSystemException('output is outside the mirror', file.path);
+    }
+    var path = mirrorRoot;
+    for (final part in p.split(
+      p.relative(file.parent.path, from: mirrorRoot),
+    )) {
+      if (part == '.') continue;
+      path = p.join(path, part);
+      final type = await FileSystemEntity.type(path, followLinks: false);
+      if (type == FileSystemEntityType.notFound && create) {
+        await Directory(path).create();
+      } else if (type != FileSystemEntityType.directory) {
+        throw FileSystemException('not a regular directory', path);
+      }
+    }
+  }
+
+  Future<void> _deleteQuietly(File file) async {
     try {
+      await _prepareOutput(file);
       if (await file.exists()) await file.delete();
     } on FileSystemException {
       // נעול כרגע — ייכתב או יימחק בריצה הבאה.
