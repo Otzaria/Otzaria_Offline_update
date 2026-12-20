@@ -74,6 +74,7 @@ class SmartSearchStatus {
     this.incompatibility,
     this.error,
     this.proofKey = '',
+    this.otzariaCanUpdate = false,
   });
 
   final SmartSearchState state;
@@ -90,6 +91,10 @@ class SmartSearchStatus {
   /// Changes when the app, generation, vector identity or the drive's data
   /// change; a cached "all clear" is only valid for the same key.
   final String proofKey;
+
+  /// Only the vectors are behind, an installed set of the drive's family is
+  /// older than its base: what Otzaria's own update accepts.
+  final bool otzariaCanUpdate;
 
   /// The only state in which nothing remains to do.
   bool get allClear =>
@@ -119,6 +124,7 @@ class SmartSearchStatus {
     incompatibility: incompatibility ?? this.incompatibility,
     error: error ?? this.error,
     proofKey: proofKey,
+    otzariaCanUpdate: otzariaCanUpdate,
   );
 
   /// A user-facing sentence for the states that need one; `null` when

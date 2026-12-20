@@ -1,0 +1,18 @@
+[
+  {
+    "tag_name": "lib-v9",
+    "name": "lib-v9",
+    "draft": false,
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "talmud_bavli_latest.tar.zst",
+        "state": "uploaded",
+        "content_type": "application/zstd",
+        "size": 6,
+        "digest": "sha256:979fc22184a2a463dc0428de8104131ef09a9fe4e010e714d287744e9c41e05d",
+        "browser_download_url": "https://github.com/Otzaria/otzaria-library/releases/download/lib-v9/talmud_bavli_latest.tar.zst"
+      }
+    ]
+  }
+]

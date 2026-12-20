@@ -1982,6 +1982,136 @@ void main() {
     }
   });
 
+  group('an Otzaria that updates smart search from the drive itself', () {
+    // $HOME/.local/share/otzaria is the data root of catalogExecutable().
+    const declaring = {'appVersion': '0.9.98.2', 'semanticFromMirror': 1};
+
+    Future<LibraryUpdateCheckResult> checkAs({
+      Map<String, Object?>? capabilities = declaring,
+      String installed = '0.9.98.2',
+      int? setVersion = 29,
+      bool consent = true,
+      String? exePath,
+    }) async {
+      await writeCatalogBundle();
+      final db = await installExistingDb(30, appliedTag: 'v30');
+      await writeMirror(tag: 'v30', compressedDb: Uint8List.fromList([1]));
+      final github = FakeVectorsGithub()..base(30);
+      addTearDown(github.client.close);
+      final online = SemanticSearchAssets(httpClient: github.client);
+      addTearDown(online.dispose);
+      await online.sync(
+        mirrorDir: p.join(dataDir, 'mirror', 'semantic'),
+        libraryTag: libraryTagOf(30),
+      );
+      await installModels(p.dirname(db));
+      if (setVersion != null) {
+        await writeInstalledSet(
+          p.join(tempDir.path, 'vectors'),
+          version: setVersion,
+        );
+      }
+      if (capabilities != null) {
+        final file = File(
+          p.join(
+            hermeticEnvironment()['HOME']!,
+            '.local',
+            'share',
+            'otzaria',
+            OtzariaCapabilities.fileName,
+          ),
+        );
+        await file.parent.create(recursive: true);
+        await file.writeAsString(
+          jsonEncode({
+            'exePath': exePath ?? catalogExecutable(),
+            ...capabilities,
+          }),
+        );
+      }
+      late LibraryUpdateCheckResult result;
+      await _withoutNetwork((_) async {
+        final manager = LibraryManager(
+          dataDir: dataDir,
+          operatingSystem: 'linux',
+          processGuard: const _NeverRunningGuard(),
+          environment: hermeticEnvironment(),
+          settingsReader: _CountingSettingsReader(
+            settings: OtzariaSettings(
+              searchFeedbackConsent: consent ? 'granted' : null,
+              searchFeedbackConsentVersion: consent ? 1 : null,
+              semanticDataEnabled: true,
+            ),
+          ),
+          otzariaAppVersion: () async => installed,
+          otzariaLaunchPath: () async => catalogExecutable(),
+          semanticAssetsFactory: (_) => SemanticSearchAssets(),
+        );
+        addTearDown(manager.dispose);
+        result = await manager.checkForUpdate();
+      });
+      return result;
+    }
+
+    test('an older installed set is left to it', () async {
+      final result = await checkAs();
+      expect(result.semanticState, SmartSearchState.readyOnDrive);
+      expect(result.semanticPending, isTrue);
+      expect(result.semanticStatus?.otzariaCanUpdate, isTrue);
+      expect(result.semanticByOtzaria, isTrue);
+    });
+
+    test('without the capability the launcher installs, as before', () async {
+      final result = await checkAs(capabilities: {'appVersion': '0.9.98.2'});
+      expect(result.semanticPending, isTrue);
+      expect(result.semanticStatus?.otzariaCanUpdate, isTrue);
+      expect(result.semanticByOtzaria, isFalse);
+    });
+
+    test('no capabilities file at all: the launcher installs', () async {
+      final result = await checkAs(capabilities: null);
+      expect(result.semanticPending, isTrue);
+      expect(result.semanticByOtzaria, isFalse);
+    });
+
+    test('a first install stays the launcher\'s', () async {
+      final result = await checkAs(setVersion: null);
+      expect(result.semanticPending, isTrue);
+      expect(result.semanticStatus?.otzariaCanUpdate, isFalse);
+      expect(result.semanticByOtzaria, isFalse);
+    });
+
+    test('an older app\'s file does not speak for the installed one', () async {
+      final result = await checkAs(
+        installed: '0.9.99',
+        capabilities: {...declaring, 'appVersion': '0.9.98.2'},
+      );
+      expect(result.semanticByOtzaria, isFalse);
+    });
+
+    test(
+      'a file written for another exe does not speak for this one',
+      () async {
+        final result = await checkAs(exePath: '/elsewhere/otzaria');
+        expect(result.semanticByOtzaria, isFalse);
+      },
+    );
+
+    test(
+      'without consent Otzaria does not update, so neither is it left to it',
+      () async {
+        final result = await checkAs(consent: false);
+        expect(result.semanticByOtzaria, isFalse);
+      },
+    );
+
+    test('nothing pending: nothing to leave to it', () async {
+      final result = await checkAs(setVersion: 30);
+      expect(result.semanticState, SmartSearchState.installedVerified);
+      expect(result.semanticByOtzaria, isFalse);
+    });
+  });
+
   group('old smart-search leftovers', () {
     late String semanticDir;
     late File leftover;
