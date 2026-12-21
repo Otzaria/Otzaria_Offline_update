@@ -10,6 +10,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../models/outbox_report.dart';
 import '../port/app_report.dart';
+import '../port/app_report_image.dart';
 import '../port/direct_error_report.dart';
 import '../port/plugin_report_record.dart';
 import '../report_json.dart';
@@ -198,12 +199,15 @@ class UserStateReportQueue implements OtzariaReportQueue {
   static const String appPendingKindV2 = 'app_reports_queue/pending_reports_v2';
   static const String pluginPendingKind =
       'plugin_reports_queue/pending_reports';
+  static const String pluginPendingKindV2 =
+      'plugin_reports_queue/pending_reports_v2';
   static const _pendingKinds = [
     pendingKind,
     linkPendingKind,
     appPendingKind,
     appPendingKindV2,
     pluginPendingKind,
+    pluginPendingKindV2,
   ];
   static const String counterBox = 'error_reports_queue';
   static const String counterKey = 'sent_reports_total';
@@ -354,7 +358,7 @@ class UserStateReportQueue implements OtzariaReportQueue {
       if (lastId == null) return 0;
       final statement = db.prepare(
         'SELECT id, kind, payload_json FROM pending_reports NOT INDEXED '
-        'WHERE id > ? AND id <= ? AND kind IN (?, ?, ?, ?, ?) ORDER BY id LIMIT 1',
+        'WHERE id > ? AND id <= ? AND kind IN (?, ?, ?, ?, ?, ?) ORDER BY id LIMIT 1',
       );
       try {
         final seen = <String>{};
@@ -387,7 +391,7 @@ class UserStateReportQueue implements OtzariaReportQueue {
       final seen = <String>{};
       final statement = db.prepare(
         'SELECT id, kind, payload_json FROM pending_reports '
-        'WHERE kind IN (?, ?, ?, ?, ?) ORDER BY id',
+        'WHERE kind IN (?, ?, ?, ?, ?, ?) ORDER BY id',
       );
       try {
         final cursor = statement.selectCursor(_pendingKinds);
@@ -454,10 +458,12 @@ class UserStateReportQueue implements OtzariaReportQueue {
       final pendingKind = row['kind'] as String;
       final kind = pendingKind == appPendingKindV2
           ? _ReportKind.app
-          : pendingKind == linkPendingKind
-              ? _ReportKind.book
-              : _ReportKind.values
-                  .firstWhere((kind) => kind.pendingKind == pendingKind);
+          : pendingKind == pluginPendingKindV2
+              ? _ReportKind.plugin
+              : pendingKind == linkPendingKind
+                  ? _ReportKind.book
+                  : _ReportKind.values
+                      .firstWhere((kind) => kind.pendingKind == pendingKind);
       final String id;
       final String title;
       final String createdAt;
@@ -486,6 +492,14 @@ class UserStateReportQueue implements OtzariaReportQueue {
           if (report.reportId.isEmpty ||
               report.pluginUid.isEmpty ||
               report.details.trim().isEmpty) {
+            return null;
+          }
+          final imageBytes = report.images
+              .fold<int>(0, (sum, image) => sum + image.bytes.length);
+          if (report.images.length > AppReportImage.maxCount ||
+              report.images.any(
+                  (image) => image.bytes.length > AppReportImage.maxBytes) ||
+              imageBytes > AppReportImage.maxTotalBytes) {
             return null;
           }
           id = report.reportId;
@@ -606,8 +620,12 @@ class UserStateReportQueue implements OtzariaReportQueue {
         );
       } else {
         db.execute(
-          'DELETE FROM pending_reports WHERE kind = ? AND $idOf = ?',
-          [pendingKind, reportId],
+          'DELETE FROM pending_reports WHERE kind IN (?, ?) AND $idOf = ?',
+          [
+            UserStateReportQueue.pluginPendingKind,
+            UserStateReportQueue.pluginPendingKindV2,
+            reportId,
+          ],
         );
       }
       db.execute('COMMIT');
@@ -688,6 +706,8 @@ class _MarkRow {
       json.remove('images');
       json.remove('minidump');
       json['sentAt'] = at;
+    } else if (kind == _ReportKind.plugin) {
+      json.remove('images');
     }
     json['carriedBy'] = UserStateReportQueue.carriedBy;
     json['carriedAt'] = at;

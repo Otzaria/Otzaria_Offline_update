@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:error_reports_manager/error_reports_manager.dart';
 import 'package:flutter/material.dart';
@@ -81,6 +82,76 @@ void main() {
       await Future<void>.delayed(Duration.zero);
     }
     expect((await outbox.list()).map((r) => r.reportId), ['collected']);
+  });
+
+  test('report images are sent under attachments.images', () async {
+    final image = AppReportImage(
+      bytes: Uint8List.fromList([1, 2, 3]),
+      fileName: 'shot.png',
+      mimeType: 'image/png',
+    );
+    Map<String, dynamic>? body;
+    final reports = controller((request) async {
+      body = jsonDecode(request.body) as Map<String, dynamic>;
+      return http.Response('{"success":true}', 200);
+    });
+    addTearDown(reports.dispose);
+    final id = await reports.queuePluginReport(
+        pluginUid: 'manifest-id',
+        pluginName: plugin.name,
+        pluginVersion: plugin.version,
+        reportType: 'bug',
+        details: 'תקלה',
+        images: [image]);
+    expect((await reports.uploadAutomaticPluginReports(reportId: id))!.sent, 1);
+    expect(body!['attachments'], {
+      'images': [image.toJson()]
+    });
+  });
+
+  test('report without images has no attachments key', () async {
+    Map<String, dynamic>? body;
+    final reports = controller((request) async {
+      body = jsonDecode(request.body) as Map<String, dynamic>;
+      return http.Response('{"success":true}', 200);
+    });
+    addTearDown(reports.dispose);
+    final id = await reports.queuePluginReport(
+        pluginUid: 'manifest-id',
+        pluginName: plugin.name,
+        pluginVersion: plugin.version,
+        reportType: 'bug',
+        details: 'תקלה');
+    await reports.uploadAutomaticPluginReports(reportId: id);
+    expect(body!.containsKey('attachments'), isFalse);
+  });
+
+  test('images over the limits are refused before writing to the outbox',
+      () async {
+    final reports = controller((_) async => http.Response('', 200));
+    addTearDown(reports.dispose);
+    AppReportImage image(int size) => AppReportImage(
+        bytes: Uint8List(size), fileName: 'a.png', mimeType: 'image/png');
+    for (final images in [
+      List.generate(AppReportImage.maxCount + 1, (_) => image(1)),
+      [image(AppReportImage.maxBytes + 1)],
+      [
+        image(AppReportImage.maxBytes),
+        image(AppReportImage.maxBytes),
+        image(1)
+      ],
+    ]) {
+      await expectLater(
+          reports.queuePluginReport(
+              pluginUid: 'manifest-id',
+              pluginName: plugin.name,
+              pluginVersion: plugin.version,
+              reportType: 'bug',
+              details: 'תקלה',
+              images: images),
+          throwsArgumentError);
+    }
+    expect(await outbox.count(), 0);
   });
 
   test('409 renewal preserves automatic retry across restart', () async {

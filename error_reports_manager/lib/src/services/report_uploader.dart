@@ -337,12 +337,14 @@ class ErrorReportUploader {
     Completer<void> abort, {
     required bool linkTarget,
   }) async {
-    final timeout = report.endpoint.path == '/api/app-reports' &&
-            (report.hasImages ||
-                report.hasMinidump ||
-                body.length > AppReport.maxBodyBytes)
-        ? requestTimeoutWithImages
-        : requestTimeout;
+    final path = report.endpoint.path;
+    final timeout =
+        (path == '/api/app-reports' || path == '/api/plugin-reports') &&
+                (report.hasImages ||
+                    report.hasMinidump ||
+                    body.length > AppReport.maxBodyBytes)
+            ? requestTimeoutWithImages
+            : requestTimeout;
     final request = http.AbortableRequest(
       'POST',
       report.endpoint,
