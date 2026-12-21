@@ -207,7 +207,7 @@ class _RtlTextFieldState extends State<RtlTextField> {
           FlutterErrorDetails(
             exception: error,
             stack: stackTrace,
-            context: ErrorDescription('בעת העתקת טקסט'),
+            context: ErrorDescription('while copying text'),
           ),
         );
       }),
