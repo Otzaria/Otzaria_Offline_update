@@ -1184,6 +1184,37 @@ void main() {
         );
       });
 
+      for (final scenario in ['back', 'write', 'recheck', 'apply', 'note']) {
+        test('deferred consent preserves installed library: $scenario',
+            () async {
+          app.isInstalled = false;
+          library
+            ..isFreshInstall = true
+            ..hasUpdateAvailable = true
+            ..awaitsAppUpdate = false
+            ..availableAfterRecheck = true;
+          host
+            ..consentAnswer = scenario == 'back' ? null : true
+            ..grantSucceeds = scenario != 'write';
+          library.onApply = () {
+            if (library.applies == 1) {
+              library.recheckSucceeds = scenario != 'recheck';
+            } else {
+              library.succeeds = scenario != 'apply';
+              library.errorMessage = 'semantic failed';
+              if (scenario == 'note') library.noteAfterApply = 'semantic note';
+            }
+          };
+          await flow.run(both);
+          expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
+          expect(task()!.phase, UpdateHereTaskPhase.done);
+          expect(host.declines, 0);
+          expect(library.applies,
+              scenario == 'apply' || scenario == 'note' ? 2 : 1);
+          if (scenario == 'back') expect(host.consentUnanswered, isTrue);
+        });
+      }
+
       test('התקנה ראשונה — סירוב: הספרייה הותקנה פעם אחת וההסכמה לא נכתבה',
           () async {
         app
