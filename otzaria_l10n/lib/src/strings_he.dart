@@ -572,6 +572,9 @@ class _Task extends TaskStrings {
   String get libraryAwaitsApp =>
       'הספרייה ממתינה לעדכון התוכנה, שעוד לא אפשר להתקין — אפשר לנסות שוב אחר כך';
   @override
+  String get semanticAwaitsClose =>
+      'החיפוש החכם לא הופעל כי אוצריא נשארה פתוחה — אפשר להפעיל אותו אחר כך מדף הבית';
+  @override
   String get libraryByOtzariaBody =>
       'אוצריא מעדכנת את הספרייה מהכונן, בחלון משלה: אשר את העדכון שם, וההתקדמות מוצגת בו. אפשר לסגור את הכלי — העדכון באוצריא ימשיך.';
   @override

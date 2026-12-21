@@ -589,6 +589,9 @@ class _Task extends TaskStrings {
   String get libraryAwaitsApp =>
       'The library is waiting for the app update, which cannot be installed yet — try again later';
   @override
+  String get semanticAwaitsClose =>
+      'Smart search was not enabled because Otzaria stayed open — you can enable it later from the home page';
+  @override
   String get libraryByOtzariaBody =>
       'Otzaria is updating the library from the drive, in its own window: confirm the update there, and its progress is shown there. You can close this tool — the update in Otzaria continues.';
   @override
