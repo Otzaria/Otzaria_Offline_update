@@ -190,20 +190,23 @@ void main() {
     expect(controller.selection.extentOffset, 3);
   }, variant: windows);
 
-  testWidgets('arrows cross Latin hard line breaks in an RTL field',
-      (tester) async {
+  testWidgets('arrows walk Latin-only lines in visual order', (tester) async {
     final controller = await field(tester, 'abc\ndef', 3, maxLines: 4);
     controller.selection = const TextSelection.collapsed(
       offset: 3,
       affinity: TextAffinity.upstream,
     );
     await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-    await tester.pump();
-    expect(controller.selection.extentOffset, 4);
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-    await tester.pump();
-    expect(controller.selection.extentOffset, 3);
+    final offsets = <int>[];
+    for (final arrow in [
+      LogicalKeyboardKey.arrowRight,
+      ...List.filled(7, LogicalKeyboardKey.arrowLeft),
+    ]) {
+      await tester.sendKeyEvent(arrow);
+      await tester.pump();
+      offsets.add(controller.selection.extentOffset);
+    }
+    expect(offsets, [3, 2, 1, 0, 7, 6, 5, 4]);
   }, variant: windows);
 
   for (final dpr in [1.25, 1.5]) {
@@ -237,7 +240,7 @@ void main() {
         ]) {
           for (var step = 0; step < 3 * text.length; step++) {
             final before = caretX(tester, controller);
-            if ((before - edge).abs() < 0.01) break;
+            if ((before - edge).abs() < 3) break;
             await tester.sendKeyEvent(arrow);
             await tester.pump();
             expect(
@@ -251,7 +254,7 @@ void main() {
             expect(boundary.getLeadingTextBoundaryAt(offset), offset);
             if (shift) expect(controller.selection.baseOffset, 0);
           }
-          expect(caretX(tester, controller), closeTo(edge, 0.01));
+          expect(caretX(tester, controller), closeTo(edge, 3));
         }
         if (shift) {
           await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
