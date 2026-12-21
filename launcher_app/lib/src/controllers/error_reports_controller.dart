@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:error_reports_manager/error_reports_manager.dart';
 import 'package:flutter/foundation.dart';
@@ -149,9 +150,8 @@ class ErrorReportsController extends ChangeNotifier
       createdAt: DateTime.now(),
       images: images,
     );
-    await outbox.write(
-      'plugin-${record.reportId}',
-      OutboxReport.encodeFile(OutboxReport.fileJson(
+    final bytes = await Isolate.run(
+      () => OutboxReport.encodeFile(OutboxReport.fileJson(
         reportId: 'plugin-${record.reportId}',
         bookTitle: pluginName,
         createdAt: record.createdAt.toUtc().toIso8601String(),
@@ -160,6 +160,7 @@ class ErrorReportsController extends ChangeNotifier
         autoUpload: true,
       )),
     );
+    await outbox.write('plugin-${record.reportId}', bytes);
     await refreshOutbox();
     return 'plugin-${record.reportId}';
   }

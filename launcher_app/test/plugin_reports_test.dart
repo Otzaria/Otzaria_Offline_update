@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:error_reports_manager/error_reports_manager.dart';
@@ -11,6 +12,7 @@ import 'package:http/testing.dart';
 import 'package:launcher_app/src/controllers/error_reports_controller.dart';
 import 'package:launcher_app/src/controllers/plugins_module_controller.dart';
 import 'package:launcher_app/src/screens/plugins/plugin_report_dialog.dart';
+import 'package:launcher_app/src/screens/app_report/app_report_images_section.dart';
 import 'package:launcher_app/src/screens/plugins/plugins_screen.dart';
 import 'package:launcher_app/src/widgets/widgets_exports.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
@@ -25,6 +27,39 @@ final plugin = StorePlugin.fromJson(const {
   'name': 'תוסף לבדיקה',
   'version': '1.2.3',
 });
+
+class _BackgroundImage extends AppReportImage {
+  _BackgroundImage()
+      : origin = Isolate.current.debugName,
+        super(
+            bytes: Uint8List.fromList([1, 2, 3]),
+            fileName: 'shot.png',
+            mimeType: 'image/png');
+
+  final String? origin;
+
+  @override
+  Map<String, dynamic> toJson() {
+    if (Isolate.current.debugName == origin) {
+      throw StateError('image encoding blocked the UI isolate');
+    }
+    return super.toJson();
+  }
+}
+
+class _PickedImage extends AppReportImageSource {
+  const _PickedImage();
+
+  @override
+  Future<PickedImages> pickFiles(
+          String title, List<AppReportImage> existing) async =>
+      PickedImages([
+        AppReportImage(
+            bytes: Uint8List.fromList([1, 2, 3]),
+            fileName: 'shot.gif',
+            mimeType: 'image/gif')
+      ]);
+}
 
 void main() {
   late Directory dir;
@@ -67,7 +102,7 @@ void main() {
     final online = controller((request) async {
       expect(request.url.toString(), OutboxReport.pluginReportingEndpoint);
       sent.complete(jsonDecode(request.body) as Map<String, dynamic>);
-      return http.Response('{"success":true}', 200);
+      return http.Response('{"success":true,"images":1}', 200);
     });
     addTearDown(online.dispose);
     online.startAutomaticPluginUpload();
@@ -93,7 +128,7 @@ void main() {
     Map<String, dynamic>? body;
     final reports = controller((request) async {
       body = jsonDecode(request.body) as Map<String, dynamic>;
-      return http.Response('{"success":true}', 200);
+      return http.Response('{"success":true,"images":1}', 200);
     });
     addTearDown(reports.dispose);
     final id = await reports.queuePluginReport(
@@ -109,11 +144,26 @@ void main() {
     });
   });
 
+  test('image serialization runs outside the UI isolate', () async {
+    final reports = controller(
+        (_) async => http.Response('{"success":true,"images":1}', 200));
+    addTearDown(reports.dispose);
+    await reports.queuePluginReport(
+      pluginUid: 'manifest-id',
+      pluginName: plugin.name,
+      pluginVersion: plugin.version,
+      reportType: 'bug',
+      details: 'details',
+      images: [_BackgroundImage()],
+    );
+    expect(await outbox.count(), 1);
+  });
+
   test('report without images has no attachments key', () async {
     Map<String, dynamic>? body;
     final reports = controller((request) async {
       body = jsonDecode(request.body) as Map<String, dynamic>;
-      return http.Response('{"success":true}', 200);
+      return http.Response('{"success":true,"images":1}', 200);
     });
     addTearDown(reports.dispose);
     final id = await reports.queuePluginReport(
@@ -170,7 +220,7 @@ void main() {
     expect((await outbox.list()).single.autoUpload, isTrue);
     final retry = controller((request) async {
       expect(jsonDecode(request.body)['reporterEmail'], 'user@example.com');
-      return http.Response('{"success":true}', 200);
+      return http.Response('{"success":true,"images":1}', 200);
     });
     addTearDown(retry.dispose);
     expect((await retry.uploadAutomaticPluginReports())!.sent, 1);
@@ -182,8 +232,8 @@ void main() {
       (tester) async {
     final plugins = PluginsModuleController(mirrorRootDir: dir.path)
       ..plugins = [plugin];
-    final reports =
-        controller((_) async => http.Response('{"success":true}', 200));
+    final reports = controller(
+        (_) async => http.Response('{"success":true,"images":1}', 200));
     addTearDown(plugins.dispose);
     addTearDown(reports.dispose);
     Widget screen(bool readOnly, {bool mirrorLocked = false}) => PluginsScreen(
@@ -211,7 +261,7 @@ void main() {
       // Real file I/O stays outside the widget test's fake clock.
       final reports = controller((request) async {
         bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
-        return http.Response('{"success":true}', 200);
+        return http.Response('{"success":true,"images":1}', 200);
       });
       addTearDown(reports.dispose);
       final t = stringsOf(language).plugins;
@@ -230,8 +280,12 @@ void main() {
               builder: (context) => ActionButton.neutral(
                     text: t.reportButton,
                     onPressed: () {
-                      closed = showPluginReportDialog(context,
-                          plugin: selectedPlugin, reports: reports);
+                      closed = showDialog<void>(
+                          context: context,
+                          builder: (_) => PluginReportDialog(
+                              plugin: selectedPlugin,
+                              reports: reports,
+                              imageSource: const _PickedImage()));
                     },
                   )),
           language: language,
@@ -267,6 +321,9 @@ void main() {
       await tester.enterText(
           find.byType(RtlTextField).last, 'name@example.com');
       await tester.tap(find.text(t.reportContent));
+      await tester.tap(find.byKey(const ValueKey('app-report-image-area')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('app-report-image-0')), findsOneWidget);
       await tester.runAsync(() async {
         final finished = Completer<void>();
         void onChange() {
@@ -289,6 +346,11 @@ void main() {
       expect(bodies.single['pluginUid'],
           language == AppLanguage.hebrew ? 'manifest-id' : 'legacy-id');
       expect(bodies.single['reportType'], 'content');
+      expect(bodies.single['attachments'], {
+        'images': [
+          {'fileName': 'shot.gif', 'mimeType': 'image/gif', 'data': 'AQID'}
+        ]
+      });
       expect(tester.takeException(), isNull);
     });
   }
@@ -298,7 +360,7 @@ void main() {
     final bodies = <Map<String, dynamic>>[];
     final reports = controller((request) async {
       bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
-      return http.Response('{"success":true}', 200);
+      return http.Response('{"success":true,"images":1}', 200);
     });
     addTearDown(reports.dispose);
     final saved = <String>[];
