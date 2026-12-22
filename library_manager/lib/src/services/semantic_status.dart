@@ -38,7 +38,7 @@ enum SmartSearchReason {
   /// The drive has a `semantic.json` this tool cannot (fully) read.
   driveUnreadable,
 
-  /// The drive's data is for an older library version.
+  /// The drive's data is for a newer library version.
   driveOlderVersion,
 
   /// The drive's files are missing, damaged or not fully downloaded.

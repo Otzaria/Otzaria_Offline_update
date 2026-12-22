@@ -275,6 +275,8 @@ class FakeVectorsGithub {
     );
   }
 
+  void remove(int v) => _releases.remove('${model.prefix}${libraryTagOf(v)}');
+
   late final MockClient client = MockClient((request) async {
     final url = request.url;
     if (url.host == 'raw.githubusercontent.com') {
@@ -289,6 +291,9 @@ class FakeVectorsGithub {
       final tag = url.pathSegments.last;
       apiTags.add(tag);
       if (failingTags.contains(tag)) return http.Response('', 500);
+      if (tag == 'releases') {
+        return http.Response(jsonEncode(_releases.values.toList()), 200);
+      }
       if (garbledTags.contains(tag)) return http.Response('{"tag_name":', 200);
       final release = _releases[tag];
       return release == null

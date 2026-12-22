@@ -1205,7 +1205,8 @@ model; its other guards are in `library_manager/README.md`.
 **A drive holds one smart-search base for the catalogue's recommended model.**
 A drive reached 5.2GB of a 1.8GB feature (#265) by downloading a base per
 generation and capability. There is no fleet or delta chain now: one windows
-base per library tag, and `pruneOldGenerations` keeps only the current tag.
+base per library tag, and `pruneOldGenerations` keeps only the current tag. With no
+release for the library tag, the newest older one is used; its tag is the vectors'.
 `semantic_catalog_download_test.dart`.
 
 **A markerless model folder may be repaired only when its pinned identity
