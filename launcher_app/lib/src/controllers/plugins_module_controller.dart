@@ -194,7 +194,46 @@ class PluginsModuleController extends ChangeNotifier
   void _applyInstalledState(InstalledPluginsState state) {
     _disabled = state.disabled;
     _development = state.development;
-    installed = state.versions;
+    _scannedVersions = state.versions;
+    final sourceChanged = state.source != _installedSource;
+    _installedSource = state.source;
+    installed = _withConfirmed(state.versions);
+    if (sourceChanged && state.source.isNotEmpty) {
+      AppLogger.maybeInstance?.info('גרסאות התוספים נקראו מ: ${state.source}');
+    }
+  }
+
+  String _installedSource = '';
+  Map<String, String> _scannedVersions = const {};
+
+  /// גרסאות שאוצריא אישרה והסריקה עוד לא מראה, לפי מזהה מניפסט. תקפות רק מול
+  /// אותו מקור סריקה, ועד שהוא מראה משהו אחר מ-`stale`.
+  final Map<String, ({String source, String? stale, String version})>
+      _confirmed = {};
+
+  Map<String, String> _withConfirmed(Map<String, String> scanned) {
+    _confirmed.removeWhere((id, entry) =>
+        entry.source == _installedSource && scanned[id] != entry.stale);
+    return {
+      ...scanned,
+      for (final entry in _confirmed.entries)
+        if (entry.value.source == _installedSource)
+          entry.key: entry.value.version,
+    };
+  }
+
+  void _confirmInstalled(String manifestId, String version) {
+    final stale = _scannedVersions[manifestId];
+    if (stale == version) {
+      _confirmed.remove(manifestId);
+    } else {
+      _confirmed[manifestId] =
+          (source: _installedSource, stale: stale, version: version);
+      AppLogger.maybeInstance?.info(
+        'אוצריא אישרה את $manifestId $version והסריקה מראה $stale',
+      );
+    }
+    installed = {...installed, manifestId: version};
   }
 
   DateTime? lastSync;
@@ -413,6 +452,7 @@ class PluginsModuleController extends ChangeNotifier
           versions: snapshot.installed,
           disabled: snapshot.disabled,
           development: snapshot.development,
+          source: snapshot.installedSource,
         ),
       );
       pluginsDir = snapshot.pluginsDir;
@@ -467,19 +507,22 @@ class PluginsModuleController extends ChangeNotifier
       if (isDisposed) return;
       final open = await _otzariaOpenPastDeadline();
       if (isDisposed) return;
+      // לפני הסריקה: כך סריקה תקינה כבר כוללת את מה שהדוח מאשר.
+      final reports = await _installReports();
+      if (isDisposed) return;
       final scanned = await _manager.scanInstalled();
       if (isDisposed) return;
-      if (!mapEquals(installed, scanned.versions) ||
+      _scannedVersions = scanned.versions;
+      // המקור נבדק ראשון: סריקה ממקור אחר לא אמורה לבטל אישורים.
+      if (_installedSource != scanned.source ||
+          !mapEquals(installed, _withConfirmed(scanned.versions)) ||
           !setEquals(_disabled, scanned.disabled) ||
           !setEquals(_development, scanned.development)) {
         _applyInstalledState(scanned);
         _invalidateDerived();
         notifyListeners();
       }
-      final reports = await _installReports();
-      if (isDisposed) return;
-      _settleInstallWatch(scanned.versions,
-          reports: reports, otzariaOpen: open);
+      _settleInstallWatch(installed, reports: reports, otzariaOpen: open);
     } catch (e, st) {
       AppLogger.instance.error('סריקת התוספים המותקנים נכשלה', e, st);
     }
@@ -645,6 +688,9 @@ class PluginsModuleController extends ChangeNotifier
       if (report != null) {
         if (report.succeeded) {
           done.add(pending.name);
+          if (report.version case final version?) {
+            _confirmInstalled(pending.manifestId, version);
+          }
         } else {
           rejected.add((name: pending.name, report: report));
         }
@@ -1088,6 +1134,10 @@ class PluginsModuleController extends ChangeNotifier
   Map<String, dynamic> get diagnostics => {
         'appVersion': appVersion,
         'installed': Map<String, String>.of(installed),
+        'installedSource': AppReportRedactor.reducePaths(
+          AppReportRedactor.fromPlatform().redactText(_installedSource),
+        ),
+        'installedConfirmedOnly': _confirmed.keys.toList(),
         'lastSync': lastSync?.toIso8601String(),
         'downloadFilterActive': downloadFilter.isActive,
         'hiddenByFilter': hiddenByFilter,

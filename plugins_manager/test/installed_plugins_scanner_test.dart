@@ -283,6 +283,26 @@ void main() {
         ..close();
       expect(await scanWith((_) async => dbPath), {'alpha': '1.2.3'});
     });
+
+    test('המקור שנקרא וסיבת הנפילה לתיקיות נשמרים לאבחון', () async {
+      Future<String> sourceWith(
+              Future<String?> Function(String) locate) async =>
+          (await InstalledPluginsScanner(
+            customPluginsDir: pluginsDir,
+            locatePluginsDb: locate,
+          ).scanState())
+              .source;
+
+      expect(
+          await sourceWith((_) async => null), contains('registry not found'));
+
+      File(dbPath).writeAsStringSync('לא מסד נתונים');
+      expect(await sourceWith((_) async => dbPath), contains('unreadable'));
+
+      File(dbPath).deleteSync();
+      openRegistry(const {}).close();
+      expect(await sourceWith((_) async => dbPath), 'registry $dbPath');
+    });
   });
 
   group('scan כשקריאת התיקייה נכשלת', () {

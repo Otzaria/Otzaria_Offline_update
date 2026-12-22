@@ -41,6 +41,7 @@ class PluginStoreView {
     required this.pluginsDir,
     this.disabled = const {},
     this.development = const {},
+    this.installedSource = '',
   });
 
   final PluginCatalog catalog;
@@ -53,6 +54,7 @@ class PluginStoreView {
 
   final Set<String> disabled;
   final Set<String> development;
+  final String installedSource;
 }
 
 /// נקודת הכניסה היחידה שמודול ה-UI אמור להשתמש בה לחנות התוספים.
@@ -136,6 +138,7 @@ class PluginsManager {
       pluginsDir: store.pluginsDir,
       disabled: installed.disabled,
       development: installed.development,
+      installedSource: installed.source,
     );
   }
 

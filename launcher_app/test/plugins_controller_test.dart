@@ -1278,6 +1278,53 @@ void main() {
         expect(await announced, 'תוסף');
       });
 
+      test('אישור מאוצריא גובר על סריקה שנשארה ישנה, עד שהיא משתנה (#484)',
+          () async {
+        capabilities(1);
+        otzariaFinishes('1.0.0');
+        final c = watching();
+        await c.load();
+        final announced = c.installCompletions.first;
+
+        c.watchForInstall(
+          plugin('חדש', 'תוסף', manifestId: manifestId),
+          deliveredPath: delivered,
+          handedOffAt: DateTime.now(),
+        );
+        otzariaReports('installed');
+        await announced;
+
+        expect(c.installed[manifestId], '2.0.0');
+        await c.refreshInstalled();
+        expect(c.installed[manifestId], '2.0.0');
+        await c.load();
+        expect(c.installed[manifestId], '2.0.0');
+
+        otzariaFinishes('3.0.0');
+        await c.refreshInstalled();
+        expect(c.installed[manifestId], '3.0.0');
+      });
+
+      test('סריקה שכבר מראה את ההתקנה לא משאירה אישור אחרי הסרה', () async {
+        capabilities(1);
+        final c = watching();
+        await c.load();
+        final announced = c.installCompletions.first;
+
+        c.watchForInstall(
+          plugin('חדש', 'תוסף', manifestId: manifestId),
+          deliveredPath: delivered,
+          handedOffAt: DateTime.now(),
+        );
+        otzariaFinishes('2.0.0');
+        otzariaReports('installed');
+        await announced;
+        Directory(p.join(installedDir, manifestId)).deleteSync(recursive: true);
+        await c.refreshInstalled();
+
+        expect(c.installed[manifestId], isNull);
+      });
+
       test('בדיקות חוזרות שומרות המתנה ומזהות תוצאה שנוספה ליומן', () async {
         capabilities(1);
         final c = PluginsModuleController(
