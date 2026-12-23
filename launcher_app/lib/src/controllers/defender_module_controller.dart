@@ -79,7 +79,7 @@ class DefenderModuleController extends ChangeNotifier
   bool get downloadFailed => downloadError != null;
   bool get storageFull => findStorageFull(downloadCause) != null;
 
-  /// קורא את המטא-דאטה פעם אחת; עד אז [isDue] שקרי ו-[downloadUpperBound] אפס.
+  /// קורא את המטא-דאטה פעם אחת; עד אז [isDue] שקרי ו-[downloadBytesEstimate] אפס.
   Future<void> ensureLoaded() async {
     if (_metadataLoaded) return;
     // טעינה שנכשלה אינה נשמרת: הקריאה הבאה מנסה שוב.
@@ -102,9 +102,8 @@ class DefenderModuleController extends ChangeNotifier
   /// גודל עדכון יומי כשאין בכונן עדכון קודם שמעיד עליו.
   static const int assumedDeltaBytes = 30 << 20;
 
-  /// תקרה למה שההורדה תביא: חבילה מלאה כשאין או שאולי הגיע זמנה, ואחרת
-  /// העדכון היומי האחרון, לכל ארכיטקטורה שנבחרה.
-  int downloadUpperBound(AppSettings settings, {DateTime? now}) {
+  /// הערכה למשקלי ההתקדמות בלבד; גודל חבילה קודמת אינו חסם לחבילה הבאה.
+  int downloadBytesEstimate(AppSettings settings, {DateTime? now}) {
     if (!_metadataLoaded) return 0;
     final at = now ?? DateTime.now();
     return [

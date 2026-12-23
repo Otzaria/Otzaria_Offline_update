@@ -510,7 +510,7 @@ class AppSession extends ChangeNotifier {
       if (app != null && plan.runsApp(s)) MirrorComponent.app: app,
       if (pluginBytes > 0) MirrorComponent.plugins: pluginBytes,
       if (_downloads.activeComponents.contains(MirrorComponent.defender))
-        MirrorComponent.defender: _defender.downloadUpperBound(s),
+        MirrorComponent.defender: _defender.downloadBytesEstimate(s),
     };
   }
 

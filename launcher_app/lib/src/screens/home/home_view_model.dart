@@ -419,9 +419,6 @@ HomeViewModel homeViewModelOf(AppSession s) {
     onlineStoreApp: plugins.storeAppOnline != null,
     appDownloadBytes: otzaria.onlineDownloadBytes,
     libraryDownloadBytes: library.onlineDownloadUpperBound,
-    defenderDownloadBytes: guidance.downloadsDefender
-        ? s.defender.downloadUpperBound(settings)
-        : null,
     driveFreeBytes: s.driveFreeBytes,
     syncApp: settings.syncApp,
     syncLibrary: settings.downloadsLibrary,

@@ -270,19 +270,19 @@ void main() {
         fractions.whereType<double>().every((f) => f >= 0 && f <= 1), isTrue);
   });
 
-  test('downloadUpperBound: חבילה חסרה, בתוך המרווח ואחריו', () async {
+  test('downloadBytesEstimate: חבילה חסרה, בתוך המרווח ואחריו', () async {
     await controller.ensureLoaded();
     expect(
-      controller.downloadUpperBound(enabled),
+      controller.downloadBytesEstimate(enabled),
       DefenderModuleController.assumedPackageBytes,
     );
 
     await controller.download(enabled, isCancelled: never);
-    expect(controller.downloadUpperBound(enabled), 100);
+    expect(controller.downloadBytesEstimate(enabled), 100);
     final later = DateTime.now().add(const Duration(days: 8));
-    expect(controller.downloadUpperBound(enabled, now: later), 1000);
+    expect(controller.downloadBytesEstimate(enabled, now: later), 1000);
     expect(
-      controller.downloadUpperBound(
+      controller.downloadBytesEstimate(
         const AppSettings(defenderUpdates: true, defenderArm64: true),
       ),
       100 + DefenderModuleController.assumedPackageBytes,
@@ -330,9 +330,9 @@ void main() {
     expect(cancelling.isDownloading, isFalse);
   });
 
-  test('לפני טעינה אסינכרונית: isDue שקרי ו-downloadUpperBound אפס', () {
+  test('לפני טעינה אסינכרונית: isDue שקרי ו-downloadBytesEstimate אפס', () {
     expect(controller.isDue(enabled), isFalse);
-    expect(controller.downloadUpperBound(enabled), 0);
+    expect(controller.downloadBytesEstimate(enabled), 0);
   });
 
   test('ensureLoaded קוראת את הכונן פעם אחת, גם כשקוראים לה במקביל', () async {

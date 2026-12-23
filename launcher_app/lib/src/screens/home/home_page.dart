@@ -1590,6 +1590,7 @@ class _Hero extends StatelessWidget {
     final items = _shownDownloads(g);
     final defenderBytes =
         _g.downloadsDefender ? model.defenderDownloadBytes : null;
+    if (_g.downloadsDefender && defenderBytes == null) return null;
     final known = [
       ...items.map(_bytesOf).whereType<int>(),
       if (defenderBytes != null) defenderBytes,
