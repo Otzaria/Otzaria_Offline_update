@@ -164,6 +164,13 @@ class HomeViewModel {
   final bool libraryFreshInstall;
   final int? driveLibraryVersion;
 
+  /// `null` כשהגרסה בכונן אינה חדשה מזו שבמחשב.
+  int? get newerDriveLibraryVersion {
+    final drive = driveLibraryVersion;
+    final here = libraryHereVersion;
+    return drive != null && here != null && drive <= here ? null : drive;
+  }
+
   /// בכונן יש רק קבצים נלווים לספרייה, בלי גרסת מסד חדשה.
   final String? driveCompanionNames;
   final int? onlineLibraryVersion;
@@ -402,7 +409,8 @@ HomeViewModel homeViewModelOf(AppSession s) {
     driveLibraryVersion: library.targetVersion,
     driveCompanionNames: library.companionsOnly
         ? library.pendingCompanionNames
-        : semanticOnlyHere(facts)
+        : semanticOnlyHere(facts) ||
+                (libraryWaitsForApp(facts) && library.semanticWaitsForApp)
             ? AppL10n.strings.libraryDomain.companionSemanticName
             : null,
     onlineLibraryVersion:

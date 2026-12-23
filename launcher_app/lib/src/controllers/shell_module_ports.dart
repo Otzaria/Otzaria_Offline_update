@@ -164,6 +164,9 @@ class LibraryModulePort
   bool get awaitsAppUpdate => _library.awaitsOtzariaUpdate;
 
   @override
+  bool get semanticWaitsForApp => _library.semanticWaitsForApp;
+
+  @override
   Future<void> update() => _library.update();
 
   @override

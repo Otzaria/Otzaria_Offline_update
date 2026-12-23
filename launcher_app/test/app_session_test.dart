@@ -51,7 +51,9 @@ import 'package:library_manager/library_manager.dart'
         LibraryManager,
         LibraryStateStore,
         LibraryUpdateCheckResult,
-        MirrorDownloadOutcome;
+        MirrorDownloadOutcome,
+        SemanticEngineIncompatibleException,
+        SemanticIncompatibilityReason;
 import 'package:otzaria_downloads/otzaria_downloads.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_manager/otzaria_manager.dart';
@@ -1645,6 +1647,50 @@ void main() {
           expect(m.semanticConsent, isFalse);
           expect(m.libraryTile, TileStatus.updateHere);
           expect(prompts.calls, isNot(contains('askSemantic')));
+        });
+
+        test('החיפוש החכם מחכה לאוצריא חדשה — שורת הספרייה מציגה אותו', () {
+          final s = semanticOnly(MemoryNoticesStore());
+          s.otzaria.status = OtzariaModuleStatus.updateAvailable;
+          s.library
+            ..semanticPending = false
+            ..awaitsOtzariaUpdate = true
+            ..mirrorSemanticIncompatibility =
+                const SemanticEngineIncompatibleException(
+              lineTextVersion: 1,
+              keyVersion: 1,
+              reason: SemanticIncompatibilityReason.updateOtzaria,
+            );
+          final m = homeViewModelOf(s);
+          expect(m.guidance.hereItems, contains(GuidanceItem.library));
+          expect(
+            m.driveCompanionNames,
+            AppL10n.strings.libraryDomain.companionSemanticName,
+          );
+        });
+
+        test('גרסת מסד שכבר מותקנת אינה מוצעת כ"עדכון לגרסה"', () {
+          final s = semanticOnly(MemoryNoticesStore());
+          s.library
+            ..localVersion = 44
+            ..targetVersion = 44;
+          expect(homeViewModelOf(s).newerDriveLibraryVersion, isNull);
+          s.library.targetVersion = 45;
+          expect(homeViewModelOf(s).newerDriveLibraryVersion, 45);
+        });
+
+        test('סיבה שאינה אוצריא ישנה — השורה אינה נקראת חיפוש חכם', () {
+          final s = semanticOnly(MemoryNoticesStore());
+          s.library
+            ..semanticPending = false
+            ..awaitsOtzariaUpdate = true
+            ..mirrorSemanticIncompatibility =
+                const SemanticEngineIncompatibleException(
+              lineTextVersion: 1,
+              keyVersion: 1,
+              reason: SemanticIncompatibilityReason.updateTool,
+            );
+          expect(s.library.semanticWaitsForApp, isFalse);
         });
 
         test('"המשך בלי" מהגיבור — בלי משימה, והבית שקט', () async {
