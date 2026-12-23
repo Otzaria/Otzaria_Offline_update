@@ -1,0 +1,372 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:otzaria_l10n/otzaria_l10n.dart';
+import 'package:otzaria_manager/otzaria_manager.dart'
+    show OtzariaArch, WindowsArch;
+import 'package:path/path.dart' as p;
+
+import '../defender/defender_installer.dart';
+import '../defender/defender_mirror.dart';
+import '../defender/defender_models.dart';
+import '../defender/defender_scanner.dart';
+import '../services/app_logger.dart';
+import '../services/failure_text.dart';
+import '../services/storage_failure.dart';
+import '../settings/app_settings.dart';
+import 'dispose_guard.dart';
+import 'progress_notifier.dart';
+
+/// מחיקת החבילות נדחתה: הורדה או עדכון משתמשים בהן עכשיו.
+class DefenderDriveBusy implements Exception {
+  const DefenderDriveBusy();
+}
+
+/// חתימות Defender דרך הכונן: הורדה במחשב המקוון, ועדכון וסריקה במנותק.
+/// ההורדה כבויה כברירת מחדל ונשלטת מ-[AppSettings.defenderUpdates].
+class DefenderModuleController extends ChangeNotifier
+    with DisposeGuard, SilentAfterDispose, ProgressNotifier {
+  DefenderModuleController({
+    required String mirrorRootDir,
+    DefenderMirror? mirror,
+    DefenderInstaller? installer,
+    DefenderScanner? scanner,
+    bool? isWindows,
+    OtzariaArch Function()? machineArch,
+  })  : _mirror = mirror ??
+            DefenderMirror(defenderDir: p.join(mirrorRootDir, 'defender')),
+        _installer = installer ?? DefenderInstaller(),
+        _scanner = scanner ?? DefenderScanner(),
+        _isWindows = isWindows ?? Platform.isWindows,
+        _machineArch = machineArch ?? WindowsArch.machine;
+
+  final DefenderMirror _mirror;
+  final DefenderInstaller _installer;
+  final DefenderScanner _scanner;
+  final bool _isWindows;
+  final OtzariaArch Function() _machineArch;
+
+  /// הארכיטקטורות שנבחרו בהגדרות: x64 תמיד, ו-arm64 לפי בקשה.
+  static Set<DefenderArch> selectedArchs(AppSettings settings) => {
+        DefenderArch.x64,
+        if (settings.defenderArm64) DefenderArch.arm64,
+      };
+
+  /// שורש הסריקה של [path]: שורש הכונן, ונתיב רשת כמו שהוא.
+  static String scanTargetFor(String path) =>
+      DefenderScanner.scanTargetFor(path);
+
+  /// תיקיות שההורדה כותבת אליהן — לביטול ולשחזור.
+  List<String> get mirrorDirs => [_mirror.defenderDir];
+
+  DefenderMetadata? _metadata;
+  bool _metadataLoaded = false;
+  Future<void>? _loading;
+
+  // ── הורדה (המחשב המקוון) ─────────────────────────────────────────────────
+
+  bool isDownloading = false;
+  String? downloadError;
+  Object? downloadCause;
+
+  /// טקסט השלב הנוכחי, או `null` כשאין.
+  String? downloadStage;
+
+  /// `0..1` על פני כל הארכיטקטורות, או `null` כשהגודל עוד לא ידוע.
+  double? downloadFraction;
+
+  bool get downloadFailed => downloadError != null;
+  bool get storageFull => findStorageFull(downloadCause) != null;
+
+  /// קורא את המטא-דאטה פעם אחת; עד אז [isDue] שקרי ו-[downloadBytesEstimate] אפס.
+  Future<void> ensureLoaded() async {
+    if (_metadataLoaded) return;
+    // טעינה שנכשלה אינה נשמרת: הקריאה הבאה מנסה שוב.
+    await (_loading ??= _reloadMetadata().whenComplete(() => _loading = null));
+  }
+
+  /// מקומי בלבד, בלי רשת: האם הגיע הזמן להוריד שוב.
+  bool isDue(AppSettings settings, {DateTime? now}) {
+    if (!settings.defenderUpdates || !_metadataLoaded) return false;
+    return DefenderMirror.isDue(
+      metadata: _metadata,
+      archs: selectedArchs(settings),
+      now: now ?? DateTime.now(),
+    );
+  }
+
+  /// גודל חבילה מלאה כשאין בכונן חבילה קודמת שמעידה עליו.
+  static const int assumedPackageBytes = 230 * 1000 * 1000;
+
+  /// גודל עדכון יומי כשאין בכונן עדכון קודם שמעיד עליו.
+  static const int assumedDeltaBytes = 30 << 20;
+
+  /// הערכה למשקלי ההתקדמות בלבד; גודל חבילה קודמת אינו חסם לחבילה הבאה.
+  int downloadBytesEstimate(AppSettings settings, {DateTime? now}) {
+    if (!_metadataLoaded) return 0;
+    final at = now ?? DateTime.now();
+    return [
+      for (final arch in selectedArchs(settings))
+        switch (_metadata?.packages[arch]) {
+          final package?
+              when !DefenderMirror.mayDownloadFull(
+                package,
+                settings.defenderRefreshDays,
+                at,
+              ) =>
+            package.delta?.sizeBytes ?? assumedDeltaBytes,
+          final package? => package.sizeBytes,
+          null => assumedPackageBytes,
+        },
+    ].fold(0, (sum, bytes) => sum + bytes);
+  }
+
+  /// לא זורקת: כשל נשמר ב-[downloadError], וביטול חוזר ללא שגיאה.
+  Future<void> download(
+    AppSettings settings, {
+    required bool Function() isCancelled,
+  }) async {
+    if (isDownloading) return;
+    if (isApplying || isRemoving) {
+      AppLogger.maybeInstance?.info('הורדת חתימות Defender נדחתה: עדכון פעיל');
+      return;
+    }
+    final t = AppL10n.strings.defender;
+    final archs = selectedArchs(settings).toList()
+      ..sort((a, b) => a.index.compareTo(b.index));
+    isDownloading = true;
+    downloadError = null;
+    downloadCause = null;
+    downloadFraction = null;
+    downloadStage = null;
+    notifyListeners();
+
+    double fractionOf(DefenderArch arch, double within) =>
+        (archs.indexOf(arch) + within) / archs.length;
+
+    var fullSeen = false;
+    var part = DefenderPart.full;
+    double within(double ratio) => switch (part) {
+          DefenderPart.full => ratio * 0.95,
+          DefenderPart.delta => fullSeen ? 0.95 + ratio * 0.05 : ratio,
+        };
+
+    try {
+      await _mirror.sync(
+        archs: archs.toSet(),
+        refreshDays: settings.defenderRefreshDays,
+        isCancelled: isCancelled,
+        onResolving: (arch) {
+          fullSeen = false;
+          part = DefenderPart.full;
+          downloadStage = t.checkingLatest(arch.fwlinkArch);
+          downloadFraction = fractionOf(arch, 0);
+          notifyProgress();
+        },
+        onDownloading: (arch, next) {
+          part = next;
+          if (next == DefenderPart.full) fullSeen = true;
+        },
+        onProgress: (arch, received, total) {
+          downloadStage = part == DefenderPart.full
+              ? t.downloadingPackage(arch.fwlinkArch)
+              : t.downloadingDelta(arch.fwlinkArch);
+          downloadFraction = fractionOf(
+            arch,
+            within(total > 0 ? (received / total).clamp(0.0, 1.0) : 0),
+          );
+          notifyProgress();
+        },
+      );
+    } catch (e, st) {
+      if (isCancelled()) {
+        AppLogger.maybeInstance?.info('הורדת חתימות Defender בוטלה: $e');
+      } else {
+        downloadError = describeFailure(e);
+        downloadCause = e;
+        AppLogger.maybeInstance?.error('הורדת חתימות Defender נכשלה', e, st);
+      }
+    } finally {
+      downloadStage = null;
+      downloadFraction = null;
+      isDownloading = false;
+    }
+    await _reloadMetadata();
+    notifyListeners();
+  }
+
+  bool isRemoving = false;
+
+  /// מוחק את החבילות מהכונן. זורקת כשהמחיקה נכשלת, או בזמן הורדה.
+  Future<void> removeFromDrive() async {
+    if (isDownloading || isApplying) {
+      throw const DefenderDriveBusy();
+    }
+    isRemoving = true;
+    notifyListeners();
+    try {
+      await _mirror.remove();
+      _metadata = null;
+      _metadataLoaded = true;
+    } finally {
+      isRemoving = false;
+      notifyListeners();
+    }
+  }
+
+  // ── עדכון במחשב הזה (המחשב המנותק) ───────────────────────────────────────
+
+  DefenderMachineState? machineState;
+  bool isApplying = false;
+  bool isScanning = false;
+  bool isStartingService = false;
+
+  /// השירות של Defender עצור, ולכן עדכון לא יחול עד שיופעל.
+  bool get serviceStopped => machineState?.serviceRunning == false;
+
+  DateTime? get checkedAt => _metadata?.checkedAt;
+
+  /// מתי ירדה החבילה האחרונה שבכונן, או `null` כשאין.
+  DateTime? get newestPackageDownloadedAt {
+    final packages = _metadata?.packages.values;
+    if (packages == null || packages.isEmpty) return null;
+    return packages.map((p) => p.downloadedAt).reduce(
+          (a, b) => a.isAfter(b) ? a : b,
+        );
+  }
+
+  bool get hasAnyPackage => _metadata?.packages.isNotEmpty ?? false;
+
+  DefenderArch get thisMachineArch => switch (_machineArch()) {
+        OtzariaArch.arm64 => DefenderArch.arm64,
+        OtzariaArch.x64 => DefenderArch.x64,
+      };
+
+  /// החבילה שמתאימה למעבד של המחשב הזה, או `null` (גם מחוץ לווינדוס).
+  DefenderPackage? get packageForThisMachine =>
+      _isWindows ? _metadata?.packages[thisMachineArch] : null;
+
+  String? get installedVersion => machineState?.signatureVersion;
+
+  /// ימי לוח מאז שהחתימות הותקנו במחשב הזה, או `null` כשלא ידוע.
+  int? daysSinceApplied({DateTime? now}) {
+    final applied = machineState?.appliedAt;
+    if (applied == null) return null;
+    return DefenderMirror.calendarDaysBetween(applied, now ?? DateTime.now());
+  }
+
+  /// מה יורץ אם ילחצו עכשיו; `null` כשאין חבילה למחשב הזה.
+  DefenderApplyPlan? get applyPlan {
+    final package = packageForThisMachine;
+    if (package == null) return null;
+    return DefenderApplyPlan.build(
+      package: package,
+      machine: machineState,
+      defenderDir: _mirror.defenderDir,
+    );
+  }
+
+  /// הכונן מחזיק גרסה חדשה ממה שמותקן (או שהמותקן לא ידוע).
+  bool get driveIsNewer => !(applyPlan?.isCurrent ?? true);
+
+  /// העדכונים היומיים בכונן מושהים עד החבילה המלאה הבאה.
+  bool get deltaFrozen => packageForThisMachine?.deltaFrozen ?? false;
+
+  /// קורא את הכונן, ואת מצב Defender רק כשיש בכונן חבילה למחשב הזה.
+  Future<void> load() async {
+    await _reloadMetadata();
+    machineState =
+        packageForThisMachine != null ? await _installer.machineState() : null;
+    notifyListeners();
+  }
+
+  Future<void> _reloadMetadata() async {
+    _metadata = await _mirror.load();
+    _metadataLoaded = true;
+  }
+
+  Future<DefenderApplyOutcome>? _applying;
+
+  /// לא זורקת: כל כשל חוזר כתוצאה.
+  Future<DefenderApplyOutcome> applyFromDrive() =>
+      _applying ??= _applyFromDrive().whenComplete(() => _applying = null);
+
+  Future<DefenderApplyOutcome> _applyFromDrive() async {
+    if (isDownloading || isRemoving) {
+      return DefenderApplyFailed(
+        AppL10n.strings.defender.applyBlockedBusy,
+      );
+    }
+    final package = packageForThisMachine;
+    final path = package?.pathIn(_mirror.defenderDir);
+    if (package == null || path == null) {
+      return DefenderApplyFailed(
+        AppL10n.strings.defender.noPackageForThisComputer,
+      );
+    }
+    isApplying = true;
+    notifyListeners();
+    DefenderApplyOutcome outcome;
+    try {
+      machineState = await _installer.machineState();
+      outcome = serviceStopped
+          ? DefenderApplyFailed(AppL10n.strings.defender.serviceStoppedBody)
+          : await _installer.apply(applyPlan!);
+    } catch (e, st) {
+      AppLogger.maybeInstance?.error('עדכון Defender נכשל', e, st);
+      outcome = DefenderApplyFailed(describeFailure(e));
+    }
+    try {
+      machineState = await _installer.machineState();
+    } catch (_) {}
+    isApplying = false;
+    notifyListeners();
+    return outcome;
+  }
+
+  /// לא זורקת: כל כשל חוזר כתוצאה.
+  Future<DefenderServiceOutcome> startService() async {
+    if (isStartingService || isApplying) return const DefenderServiceFailed();
+    isStartingService = true;
+    notifyListeners();
+    DefenderServiceOutcome outcome;
+    try {
+      outcome = await _installer.startService();
+    } catch (e, st) {
+      AppLogger.maybeInstance?.error('הפעלת שירות Defender נכשלה', e, st);
+      outcome = const DefenderServiceFailed();
+    }
+    try {
+      machineState = await _installer.machineState();
+    } catch (_) {}
+    isStartingService = false;
+    notifyListeners();
+    return outcome;
+  }
+
+  Future<DefenderScanOutcome> scan(String target) async {
+    if (isScanning) return const DefenderScanCancelled();
+    isScanning = true;
+    notifyListeners();
+    DefenderScanOutcome outcome;
+    try {
+      outcome = await _scanner.scan(target);
+    } catch (e, st) {
+      AppLogger.maybeInstance?.error('סריקת Defender נכשלה', e, st);
+      outcome = DefenderScanFailed(describeFailure(e));
+    }
+    isScanning = false;
+    notifyListeners();
+    return outcome;
+  }
+
+  void cancelScan() => _scanner.cancel();
+
+  @override
+  void dispose() {
+    _scanner.cancel();
+    _mirror.dispose();
+    super.dispose();
+  }
+}

@@ -1,3 +1,4 @@
+import 'defender_module_controller.dart';
 import 'download_plan.dart';
 import 'library_module_controller.dart';
 import 'otzaria_module_controller.dart';
@@ -27,6 +28,7 @@ Future<void> refreshAfterCancelledDownload({
   required PluginsModuleController plugins,
   required OnlineAnswersBeforeDownload before,
   required Set<MirrorComponent> reverted,
+  DefenderModuleController? defender,
 }) async {
   // רכיב שנשאר בכונן שומר את תשובות הרשת שנמדדו מולו בזמן ההורדה.
   await otzaria.checkForUpdate();
@@ -43,6 +45,8 @@ Future<void> refreshAfterCancelledDownload({
       plugins.restoreStoreAppOnlineAnswers(before.storeAppAnswers);
     }
   }
+  // הביטול עשוי להחזיר את `defender.json` — הזיכרון קורא אותו מחדש.
+  if (reverted.contains(MirrorComponent.defender)) await defender?.load();
   // סנכרון או מסירה שרצים במקביל: טעינה באמצעם דורסת את מצבם; הסנכרון טוען בסופו.
   if (!plugins.isSyncing &&
       !plugins.isUpdatingAll &&

@@ -176,6 +176,36 @@ class _FakePlugins implements PluginsMirrorModule {
   }
 }
 
+class _FakeDefender implements DefenderMirrorModule {
+  _FakeDefender(this.log);
+
+  final List<String> log;
+  bool due = true;
+  Future<void> Function()? onDownload;
+
+  @override
+  bool downloadFailed = false;
+  @override
+  bool storageFull = false;
+
+  @override
+  bool isDue(AppSettings s) => due;
+
+  int loads = 0;
+
+  @override
+  Future<void> ensureLoaded() async => loads++;
+
+  @override
+  Future<void> download(
+    AppSettings s, {
+    required bool Function() isCancelled,
+  }) async {
+    log.add('defender');
+    await onDownload?.call();
+  }
+}
+
 class _FakeRollback implements DownloadRollback {
   _FakeRollback(this.log);
 
@@ -403,6 +433,7 @@ void main() {
   late _FakeApp app;
   late _FakeLibrary library;
   late _FakePlugins plugins;
+  late _FakeDefender defender;
   late _FakeDownloadHost host;
   late MirrorDownloadFlow flow;
 
@@ -411,11 +442,13 @@ void main() {
     app = _FakeApp(log);
     library = _FakeLibrary(log);
     plugins = _FakePlugins(log);
+    defender = _FakeDefender(log);
     host = _FakeDownloadHost(log);
     flow = MirrorDownloadFlow(
       app: app,
       library: library,
       plugins: plugins,
+      defender: defender,
       host: host,
     );
     host.flow = flow;
@@ -423,7 +456,13 @@ void main() {
 
   List<String> componentsRun() => [
         for (final entry in log)
-          if (const ['app', 'library', 'plugins', 'store app'].contains(entry))
+          if (const [
+            'app',
+            'library',
+            'plugins',
+            'store app',
+            'defender',
+          ].contains(entry))
             entry,
       ];
 
@@ -454,6 +493,170 @@ void main() {
         ..onSync = null;
       await flow.downloadAll();
       expect(host.failed, isEmpty);
+    });
+
+    group('Defender', () {
+      setUp(() => host.settings = const AppSettings(defenderUpdates: true));
+
+      test('runs last, after the library and plugins have finished', () async {
+        final libraryGate = Completer<void>();
+        library.onDownload = () => libraryGate.future;
+        plugins.syncGate = Completer<void>();
+        final run = flow.downloadAll();
+        await pumpEventQueue();
+        expect(componentsRun(), ['app', 'library', 'plugins']);
+
+        libraryGate.complete();
+        plugins.syncGate!.complete();
+        await run;
+        expect(
+          componentsRun(),
+          ['app', 'library', 'plugins', 'store app', 'defender'],
+        );
+        expect(host.failed, isEmpty);
+        expect(host.skipped, isEmpty);
+        expect(host.sweeps, 1);
+      });
+
+      test('loads the drive state once before deciding whether it is due',
+          () async {
+        await flow.downloadAll();
+        expect(defender.loads, 1);
+      });
+
+      test('does not touch the drive state when disabled', () async {
+        host.settings = const AppSettings();
+        await flow.downloadAll();
+        expect(defender.loads, 0);
+      });
+
+      test('does not run when disabled in the settings', () async {
+        host.settings = const AppSettings();
+        await flow.downloadAll();
+        expect(componentsRun(), isNot(contains('defender')));
+      });
+
+      test('does not run when it is not due', () async {
+        defender.due = false;
+        await flow.downloadAll();
+        expect(componentsRun(), isNot(contains('defender')));
+        expect(host.skipped, isEmpty);
+      });
+
+      test('alone, when everything else is proven current', () async {
+        app.onlineProof = _proven;
+        library.libraryOnlineProof = _proven;
+        plugins
+          ..catalogOnlineProof = _proven
+          ..storeAppOnlineProof = _proven;
+        await flow.downloadAll();
+        expect(componentsRun(), ['defender']);
+        expect(log, isNot(contains('found nothing')));
+        expect(log, isNot(contains('ask semantic')));
+        expect(
+          host.skipped,
+          [
+            MirrorComponent.app,
+            MirrorComponent.library,
+            MirrorComponent.plugins
+          ],
+        );
+      });
+
+      test('a failure is reported without hiding the rest, and still sweeps',
+          () async {
+        defender.onDownload = () async => defender.downloadFailed = true;
+        await flow.downloadAll();
+        expect(host.failed, [MirrorComponent.defender]);
+        expect(host.sweeps, 1);
+      });
+
+      test('another failure still blocks the sweep', () async {
+        library.onDownload = () async => library.downloadFailed = true;
+        defender.onDownload = () async => defender.downloadFailed = true;
+        await flow.downloadAll();
+        expect(
+            host.failed, [MirrorComponent.library, MirrorComponent.defender]);
+        expect(host.sweeps, 0);
+      });
+
+      test('a stale failure flag does not count when it did not run', () async {
+        defender.due = false;
+        defender.downloadFailed = true;
+        await flow.downloadAll();
+        expect(host.failed, isEmpty);
+      });
+
+      test('a full drive stops it before it starts and after it runs',
+          () async {
+        library.onDownload = () async {
+          library.downloadFailed = true;
+          library.storageFull = true;
+        };
+        await flow.downloadAll();
+        expect(componentsRun(), isNot(contains('defender')));
+
+        log.clear();
+        library
+          ..downloadFailed = false
+          ..storageFull = false
+          ..onDownload = null;
+        defender.onDownload = () async {
+          defender.downloadFailed = true;
+          defender.storageFull = true;
+        };
+        await flow.downloadAll();
+        expect(componentsRun(), contains('defender'));
+        expect(host.failed, [MirrorComponent.defender]);
+      });
+
+      test('a cancel while it runs reverts only it and keeps the others',
+          () async {
+        defender.onDownload = () async => flow.requestCancel();
+        await flow.downloadAll();
+        expect(host.rollback.reverted, {MirrorComponent.defender});
+        expect(
+          host.kept,
+          [
+            MirrorComponent.app,
+            MirrorComponent.library,
+            MirrorComponent.plugins
+          ],
+        );
+        expect(log.last, 'cancelled');
+        expect(host.sweeps, 0);
+      });
+
+      test('a cancel before it starts never runs it', () async {
+        plugins.onSync = flow.requestCancel;
+        await flow.downloadAll();
+        expect(componentsRun(), isNot(contains('defender')));
+        expect(host.rollback.reverted, {MirrorComponent.plugins});
+      });
+
+      test('a blocked Defender refuses the whole download', () async {
+        host.blocked = {MirrorComponent.defender};
+        await flow.downloadAll();
+        expect(componentsRun(), isEmpty);
+        expect(log, contains('blocked'));
+      });
+
+      test('Defender alone does not ask about smart search', () async {
+        app.onlineProof = _proven;
+        library
+          ..libraryOnlineProof = _proven
+          ..shouldOfferSemanticDownload = true;
+        plugins
+          ..catalogOnlineProof = _proven
+          ..storeAppOnlineProof = _proven;
+        host.settings = const AppSettings(
+          defenderUpdates: true,
+          semanticDownload: SemanticDownloadPreference.ask,
+        );
+        await flow.downloadAll();
+        expect(log, isNot(contains('ask semantic')));
+        expect(componentsRun(), ['defender']);
+      });
     });
 
     group('library and plugins in parallel', () {
@@ -658,6 +861,7 @@ void main() {
         app: app,
         library: library,
         plugins: plugins,
+        defender: defender,
         host: host,
         driveWrites: (step) async {
           final before = componentsRun().length;
@@ -681,6 +885,7 @@ void main() {
         app: app,
         library: library,
         plugins: plugins,
+        defender: defender,
         host: host,
         dropDriveWrites: () => calls.add('drop'),
         resumeDriveWrites: () => calls.add('resume'),

@@ -112,10 +112,15 @@ class HomePage extends StatelessWidget {
     this.actions = const HomeActions(),
     this.taskProgress,
     this.launcherProgress,
+    this.defenderUpdateVersion,
   });
 
   final HomeViewModel model;
   final HomeActions actions;
+
+  /// גרסת חתימות Defender שבכונן כשהיא חדשה ממה שמותקן — שורה בתחתית; `null`
+  /// מסתיר אותה.
+  final String? defenderUpdateVersion;
 
   /// מד ההתקדמות של המשימה שרצה — `ListenableBuilder` על ה-progress של
   /// הקונטרולרים, שהמסגרת בונה.
@@ -216,6 +221,7 @@ class HomePage extends StatelessWidget {
               model: model,
               actions: actions,
               launcherProgress: launcherProgress,
+              defenderUpdateVersion: defenderUpdateVersion,
             ),
           ],
         );
@@ -1563,6 +1569,18 @@ class _Hero extends StatelessWidget {
             null => null,
           },
         ),
+      if (_g.downloadsDefender)
+        _item(
+          const IconTile(
+            size: IconTileSize.sm,
+            icon: FluentIcons.shield_checkmark_24_regular,
+          ),
+          context.strings.task.componentDefender,
+          size: switch (m.defenderDownloadBytes) {
+            final bytes? => g.itemUpTo(formatBytes(bytes)),
+            null => null,
+          },
+        ),
     ];
   }
 
@@ -1570,8 +1588,15 @@ class _Hero extends StatelessWidget {
   String? _total(BuildContext context) {
     final g = context.strings.guide;
     final items = _shownDownloads(g);
-    final known = items.map(_bytesOf).whereType<int>();
-    if (items.length < 2 || known.isEmpty) return null;
+    final defenderBytes =
+        _g.downloadsDefender ? model.defenderDownloadBytes : null;
+    if (_g.downloadsDefender && defenderBytes == null) return null;
+    final known = [
+      ...items.map(_bytesOf).whereType<int>(),
+      if (defenderBytes != null) defenderBytes,
+    ];
+    final count = items.length + (_g.downloadsDefender ? 1 : 0);
+    if (count < 2 || known.isEmpty) return null;
     bool unknown(GuidanceItem item) =>
         items.contains(item) && _bytesOf(item) == null;
     return g.downloadTotal(
@@ -2175,11 +2200,13 @@ class _StatusBar extends StatelessWidget {
     required this.model,
     required this.actions,
     this.launcherProgress,
+    this.defenderUpdateVersion,
   });
 
   final HomeViewModel model;
   final HomeActions actions;
   final Widget? launcherProgress;
+  final String? defenderUpdateVersion;
 
   @override
   Widget build(BuildContext context) {
@@ -2295,6 +2322,10 @@ class _StatusBar extends StatelessWidget {
             _launcher(context, launcher, style),
             const SizedBox(width: 16),
           ],
+          if (defenderUpdateVersion case final version?) ...[
+            _defender(context, version),
+            const SizedBox(width: 16),
+          ],
           Expanded(
             child: Align(
               alignment: AlignmentDirectional.centerEnd,
@@ -2308,6 +2339,24 @@ class _StatusBar extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _defender(BuildContext context, String version) {
+    final t = context.strings.defender;
+    final busy = model.guidance.primary == GuidancePrimary.taskInProgress;
+    return Tooltip(
+      key: ShellKeys.defenderLine,
+      message:
+          busy ? context.strings.pages.pageBusyNote : t.homeTooltip(version),
+      child: ActionButton.neutral(
+        key: ShellKeys.defenderButton,
+        text: t.homeButton,
+        icon: FluentIcons.shield_checkmark_24_regular,
+        size: ActionButtonSize.sm,
+        onPressed:
+            busy ? null : () => actions.onOpenSection(ShellSection.defender),
       ),
     );
   }

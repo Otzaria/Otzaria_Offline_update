@@ -68,6 +68,8 @@ class HebrewStrings extends AppStrings {
   @override
   LauncherUpdateStrings get launcherUpdate => const _LauncherUpdate();
   @override
+  DefenderStrings get defender => const _Defender();
+  @override
   UnitStrings get units => const _Units();
   @override
   LibraryDomainStrings get libraryDomain => const _LibraryDomain();
@@ -331,11 +333,15 @@ class _Task extends TaskStrings {
   @override
   String get componentPlugins => 'תוספים';
   @override
+  String get componentDefender => 'חתימות Defender';
+  @override
   String get stepApp => 'תוכנת אוצריא';
   @override
   String get stepLibrary => 'ספריית אוצריא';
   @override
   String get stepPlugins => 'התוספים';
+  @override
+  String get stepDefender => 'חתימות Defender';
   @override
   String minutesLeft(int minutes) => plural(
         minutes,
@@ -1854,6 +1860,49 @@ class _Settings extends SettingsScreenStrings {
   String get semanticDownloadAlways => 'תמיד להוריד';
   @override
   String get semanticDownloadNever => 'לא להוריד';
+  @override
+  String get defenderTitle => 'עדכוני Microsoft Defender לכונן';
+  @override
+  String defenderSubtitle(String size) =>
+      'מוריד לכונן את חתימות הווירוסים של Microsoft Defender, כדי לעדכן בהן '
+      'מחשב מנותק. החבילה המלאה תופסת כ-$size.';
+  @override
+  String get defenderReadOnly =>
+      'הכונן מוגן מכתיבה, ולכן אי אפשר להוריד אליו עדכוני Defender.';
+  @override
+  String get defenderPeriodTitle => 'הורדה מחדש של החבילה המלאה';
+  @override
+  String get defenderPeriodSubtitle =>
+      'לכל היותר כל כמה זמן להוריד שוב את החבילה המלאה. עדכונים יומיים '
+      'קטנים, של כמה מגה־בייט, יורדים בכל הורדה, בלי קשר לבחירה. אם יוצא '
+      'בסיס חתימות או מנוע חדש לפני תום התקופה, העדכונים היומיים בכונן '
+      'מושהים עד ההורדה המלאה הבאה.';
+  @override
+  String get defenderCadenceNote =>
+      'מיקרוסופט מפרסמת עדכוני חתימות קטנים כמה פעמים ביום. עדכון משמעותי '
+      'שמצריך את החבילה המלאה (בסיס חתימות חדש או מנוע סריקה חדש) יוצא בערך '
+      'אחת לשבועיים עד ארבעה שבועות.';
+  @override
+  String defenderFullDownloadedOn(String date) =>
+      'החבילה המלאה שבכונן הורדה ב-$date.';
+  @override
+  String get defenderEveryDay => 'כל יום';
+  @override
+  String get defenderEveryWeek => 'כל שבוע';
+  @override
+  String get defenderEveryTwoWeeks => 'כל שבועיים';
+  @override
+  String get defenderEveryMonth => 'כל חודש';
+  @override
+  String get defenderArm64Title => 'גם למחשבי ARM64';
+  @override
+  String defenderArm64Subtitle(String size) =>
+      'מוריד חבילה נוספת, בגודל של כ-$size, למחשבי Windows עם מעבד ARM.';
+  @override
+  String get defenderPageTitle => 'עדכון Microsoft Defender';
+  @override
+  String get defenderPageSubtitle =>
+      'עדכון חתימות הווירוסים ממה שבכונן, וסריקת הכונן.';
   @override
   String get semanticConsentRowTitle => 'חיפוש חכם במחשב הזה';
   @override
@@ -5573,4 +5622,299 @@ class _PluginFilter extends PluginFilterStrings {
 
   @override
   String get homePendingButton => 'לבחירת התוספים';
+}
+
+class _Defender extends DefenderStrings {
+  const _Defender();
+
+  @override
+  String checkingLatest(String arch) =>
+      'בודק מהי חבילת החתימות העדכנית של Defender (${_ltr(arch)})';
+  @override
+  String downloadingPackage(String arch) =>
+      'מוריד את חבילת החתימות של Defender (${_ltr(arch)})';
+  @override
+  String downloadingDelta(String arch) =>
+      'מוריד את עדכון החתימות היומי של Defender (${_ltr(arch)})';
+
+  @override
+  String get latestNotFound =>
+      'לא נמצאה חבילת חתימות עדכנית של Defender באתר של מיקרוסופט.';
+  @override
+  String get unsafeRedirect =>
+      'הכתובת של חבילת Defender הופנתה לחיבור לא מאובטח, ולכן ההורדה נעצרה.';
+  @override
+  String untrustedHost(String host) =>
+      'הכתובת של חבילת Defender הופנתה לאתר שאינו של מיקרוסופט '
+      '(${_ltr(host)}), ולכן ההורדה נעצרה.';
+  @override
+  String downloadStatus(int statusCode) =>
+      'הורדת חבילת החתימות של Defender נכשלה (שגיאה ${_ltr('$statusCode')})';
+  @override
+  String downloadSizeMismatch(String received, String expected) =>
+      'חבילת החתימות של Defender שהורדה אינה בגודל הצפוי (התקבלו $received, '
+      'צפוי $expected) — כנראה שההורדה נקטעה.';
+  @override
+  String get downloadNoChecksum =>
+      'לא ניתן היה לחשב סכום בדיקה לחבילת Defender שהורדה.';
+  @override
+  String downloadRejected(String reason) =>
+      'הקובץ שהורד לא עבר את הבדיקה, ולכן לא נשמר בכונן. $reason';
+
+  @override
+  String get noPackageForThisComputer =>
+      'בכונן אין חבילת חתימות של Defender שמתאימה למעבד של המחשב הזה.';
+  @override
+  String copyFailed(String error) =>
+      'העתקת הקובץ מהכונן לתיקייה זמנית נכשלה: $error';
+  @override
+  String get fileDamaged =>
+      'הקובץ שבכונן פגום, ולכן הוא לא הורץ. הורד אותו מחדש במחשב המקוון.';
+  @override
+  String get notExecutable =>
+      'הקובץ אינו תוכנה של Windows — כנראה דף שגיאה או חסימה שהתקבל במקום '
+      'העדכון.';
+  @override
+  String get signatureCheckUnavailable =>
+      'לא ניתן היה לבדוק את החתימה הדיגיטלית של הקובץ.';
+  @override
+  String signatureStatus(String status) =>
+      'החתימה הדיגיטלית של הקובץ אינה תקינה (קוד ${_ltr(status)}).';
+  @override
+  String signatureSigner(String subject) =>
+      'הקובץ אינו חתום על ידי מיקרוסופט (החותם: ${_ltr(subject)}).';
+  @override
+  String signatureRoot(String root) =>
+      'החתימה של הקובץ אינה מתחברת לתעודת השורש של מיקרוסופט '
+      '(השורש: ${_ltr(root)}).';
+  @override
+  String signatureFileName(String fileName) =>
+      'שם הקובץ בחתימה אינו צפוי (${_ltr(fileName)}).';
+  @override
+  String signatureVersion(String version, String expected) =>
+      'גרסת הקובץ (${_ltr(version)}) שונה מהגרסה הצפויה '
+      '(${_ltr(expected)}).';
+  @override
+  String runFailed(String error) => 'הפעלת העדכון נכשלה: $error';
+  @override
+  String versionNotUpdated(int exitCode) =>
+      'העדכון הסתיים (קוד יציאה ${_ltr('$exitCode')}), אבל גרסת החתימות של '
+      'Defender במחשב לא השתנתה.';
+  @override
+  String get laterStepCancelled =>
+      'העדכון הראשון הוחל, אבל השני בוטל בחלון בקשת ההרשאה. הפעל את העדכון '
+      'שוב כדי להשלים.';
+  @override
+  String get applyBlockedBusy =>
+      'פעולה אחרת משתמשת עכשיו בחבילות שבכונן (הורדה או מחיקה). נסה שוב '
+      'כשהיא תסתיים.';
+  @override
+  String get removeBlockedBusy =>
+      'פעולה אחרת משתמשת עכשיו בחבילות שבכונן (הורדה או עדכון המחשב). נסה '
+      'שוב כשהיא תסתיים.';
+
+  @override
+  String get serviceStoppedChip => 'Defender כבוי';
+  @override
+  String get serviceStoppedTitle => 'Microsoft Defender כבוי במחשב הזה';
+  @override
+  String get serviceStoppedBody =>
+      'כשהשירות של Defender לא פועל אי אפשר לעדכן את החתימות. לפעמים הוא כבוי '
+      'כי מותקן במחשב אנטי־וירוס אחר. אפשר לנסות להפעיל אותו, ויופיע חלון '
+      'הרשאה של Windows.';
+  @override
+  String get serviceStartButton => 'הפעלת Defender';
+  @override
+  String get serviceStarting => 'מפעיל את Defender…';
+  @override
+  String get serviceStarted => 'Defender פועל עכשיו, ואפשר לעדכן.';
+  @override
+  String get serviceStartDeclined =>
+      'ההפעלה בוטלה: חלון ההרשאה נדחה, ושום דבר לא השתנה.';
+  @override
+  String serviceStartFailed(int? code) => 'Windows לא הפעיל את Defender'
+      '${code == null ? '' : ' (קוד ${_ltr('$code')})'}. ייתכן שאנטי־וירוס '
+      'אחר או מדיניות של המחשב חוסמים אותו.';
+
+  @override
+  String scanStartFailed(String error) => 'הפעלת הסריקה נכשלה: $error';
+  @override
+  String scanFailedExit(int exitCode) =>
+      'הסריקה הסתיימה בשגיאה (קוד יציאה ${_ltr('$exitCode')}).';
+
+  @override
+  String get crumb => 'עדכון Defender';
+  @override
+  String get pageTitle => 'עדכון Microsoft Defender';
+  @override
+  String get pageDescription =>
+      'חתימות הווירוסים של Microsoft Defender מגיעות בכונן מהמחשב המקוון, '
+      'ואפשר לעדכן בהן את המחשב הזה בלי אינטרנט.';
+  @override
+  String get driveSection => 'בכונן';
+  @override
+  String get thisComputerSection => 'במחשב הזה';
+  @override
+  String driveVersion(String version) => 'חבילה מלאה, גרסה ${_ltr(version)}';
+  @override
+  String driveDetails(String date, String size) => 'הורדה ב-$date, $size';
+  @override
+  String driveDeltaTitle(String version) => 'עדכון יומי, גרסה ${_ltr(version)}';
+  @override
+  String driveDeltaDetails(String date, String size) => 'הורדה ב-$date, $size';
+  @override
+  String get deltaFrozenNote =>
+      'העדכונים היומיים בכונן מושהים: יצא בסיס חתימות או מנוע חדש, והם יתחדשו '
+      'בהורדה המלאה הבאה במחשב המקוון.';
+  @override
+  String installedVersionTitle(String version) =>
+      'מותקנת גרסה ${_ltr(version)}';
+  @override
+  String installedApplied(String date, int days) => switch (days) {
+        1 => 'עודכנו לאחרונה אתמול',
+        2 => 'עודכנו לאחרונה ב-$date, לפני יומיים',
+        _ => 'עודכנו לאחרונה ב-$date, לפני $days ימים',
+      };
+  @override
+  String get installedAppliedToday => 'עודכנו לאחרונה היום';
+  @override
+  String get installedUnknown => 'הגרסה המותקנת אינה ידועה';
+  @override
+  String get upToDate => 'עדכני';
+  @override
+  String get emptyTitle => 'בכונן אין חבילת חתימות של Defender';
+  @override
+  String get emptyBody => 'כדי להוסיף אחת: במחשב המקוון הפעל בהגדרות את '
+      '"עדכוני Microsoft Defender לכונן", והורד עדכונים לכונן.';
+  @override
+  String emptyArchTitle(String arch) =>
+      'בכונן אין חבילה למעבד של המחשב הזה (${_ltr(arch)})';
+  @override
+  String get emptyArchBody =>
+      'במחשב המקוון הפעל בהגדרות את "עדכוני Microsoft Defender לכונן", '
+      'ואם המעבד כאן הוא ARM64 סמן גם את האפשרות למחשבי ARM64. אחר כך הורד '
+      'עדכונים לכונן.';
+  @override
+  String get windowsOnlyTitle => 'העדכון זמין ב-Windows בלבד';
+  @override
+  String get windowsOnlyBody =>
+      'Microsoft Defender קיים רק ב-Windows. אפשר להשאיר את החבילות בכונן '
+      'ולעדכן בהן מחשב Windows.';
+
+  @override
+  String get applySection => 'עדכון';
+  @override
+  String get applyBody =>
+      'יופיע חלון הרשאה של Windows (מנהל מערכת), בדרך כלל אחד לכל השלבים. '
+      'לפני שהשלב הראשון רץ כל הקבצים נבדקים: סכום הבדיקה שלהם וחתימה '
+      'דיגיטלית של מיקרוסופט.';
+  @override
+  String get applyButton => 'עדכון Defender';
+  @override
+  String get applyRunning => 'מעדכן את החתימות של Defender…';
+  @override
+  String get planOneStep => 'העדכון כולל שלב אחד:';
+  @override
+  String get planTwoSteps => 'העדכון כולל שני שלבים:';
+  @override
+  String get planWhyTwo =>
+      'החבילה המלאה מביאה את מנוע הסריקה ואת בסיס החתימות, והעדכונים היומיים '
+      'נבנים עליה, ולכן הם חייבים לבוא אחריה.';
+  @override
+  String get planFallbackNote =>
+      'אם העדכון היומי לבדו לא יחול, תותקן גם החבילה המלאה, ותופיע לשם כך '
+      'בקשת הרשאה נוספת של Windows.';
+  @override
+  String get stepFullTitle => 'מנוע הסריקה ובסיס החתימות';
+  @override
+  String stepFullDetail(String size) => 'החבילה המלאה, כ-$size. נמשך בערך דקה.';
+  @override
+  String get stepDeltaTitle => 'העדכונים היומיים';
+  @override
+  String stepDeltaDetail(String version) => 'עדכון קטן לגרסה ${_ltr(version)}.';
+  @override
+  String get stepApplied => 'הושלם';
+  @override
+  String get stepNotApplied => 'לא הושלם';
+  @override
+  String get applyNotNeeded => 'החתימות במחשב הזה כבר עדכניות.';
+  @override
+  String applyUpdated(String version) =>
+      'החתימות של Defender עודכנו לגרסה ${_ltr(version)}.';
+  @override
+  String applyAlreadyCurrent(String version) =>
+      'החתימות במחשב הזה כבר עדכניות (גרסה ${_ltr(version)}).';
+  @override
+  String get applyThenScan => 'כדאי לסרוק עכשיו את הכונן.';
+  @override
+  String get applyDeclined =>
+      'העדכון בוטל: חלון ההרשאה נדחה, ושום דבר לא השתנה.';
+  @override
+  String get applyFailedTitle => 'העדכון נכשל';
+  @override
+  String get tamperTitle => 'הקובץ שבכונן לא הורץ';
+  @override
+  String get tamperBody =>
+      'אחד הקבצים לא עבר את הבדיקה, ולכן שום שלב בעדכון לא הורץ. ייתכן שהוא פגום, או שמישהו שינה '
+      'אותו. אל תריץ אותו ידנית: מחק אותו מהכונן והורד אותו מחדש במחשב '
+      'המקוון.';
+
+  @override
+  String get scanSection => 'סריקת הכונן';
+  @override
+  String get scanBody =>
+      'Defender סורק את הכונן שבו הכלי הזה נמצא, בלי הרשאת מנהל. הסריקה עשויה '
+      'להימשך זמן רב.';
+  @override
+  String get scanTarget => 'נסרק';
+  @override
+  String get scanButton => 'סריקת הכונן';
+  @override
+  String get scanCancelButton => 'ביטול הסריקה';
+  @override
+  String get scanRunning => 'סורק את הכונן…';
+  @override
+  String get scanClean => 'הסריקה הסתיימה: לא נמצאו איומים.';
+  @override
+  String get scanThreatsTitle => 'Defender מצא איומים או שגיאות';
+  @override
+  String get scanThreatsBody =>
+      'פתח את אבטחת Windows וטפל בממצאים לפני שתשתמש בקבצים מהכונן. הפירוט '
+      'ש-Defender החזיר:';
+  @override
+  String get scanUnavailable =>
+      'Defender לא נמצא במחשב הזה, ולכן אי אפשר לסרוק.';
+  @override
+  String get scanFailedTitle => 'הסריקה נכשלה';
+  @override
+  String get scanCancelled => 'הסריקה בוטלה.';
+
+  @override
+  String get removeSection => 'ניהול החבילות';
+  @override
+  String get removeBody =>
+      'מוחק מהכונן את חבילות החתימות של Defender, ולא נוגע בשום דבר אחר. אפשר '
+      'להוריד אותן שוב.';
+  @override
+  String get removeButton => 'מחיקה מהכונן';
+  @override
+  String get removeReadOnly => 'הכונן מוגן מכתיבה, ולכן אי אפשר למחוק ממנו.';
+  @override
+  String get removeConfirmTitle => 'למחוק את חבילות Defender מהכונן?';
+  @override
+  String get removeConfirmContent =>
+      'החבילות יימחקו מהכונן. מחשב מנותק לא יוכל לעדכן ממנו את Defender עד '
+      'שתוריד אותן שוב.';
+  @override
+  String get removeConfirmButton => 'מחיקה';
+  @override
+  String get removeDone => 'חבילות Defender נמחקו מהכונן.';
+  @override
+  String removeFailed(String error) => 'מחיקת החבילות נכשלה: $error';
+
+  @override
+  String get homeButton => 'עדכון Defender זמין';
+  @override
+  String homeTooltip(String version) =>
+      'בכונן יש עדכון חתימות של Microsoft Defender (גרסה ${_ltr(version)}).';
 }

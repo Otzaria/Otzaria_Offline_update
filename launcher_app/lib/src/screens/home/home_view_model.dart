@@ -73,6 +73,7 @@ class HomeViewModel {
     this.onlineStoreApp = false,
     this.appDownloadBytes,
     this.libraryDownloadBytes,
+    this.defenderDownloadBytes,
     this.driveFreeBytes,
     this.syncApp = true,
     this.syncLibrary = true,
@@ -185,6 +186,9 @@ class HomeViewModel {
   /// אין חסם: גודל הקטלוג אינו כולל את התמונות.
   final int? appDownloadBytes;
   final int? libraryDownloadBytes;
+
+  /// תקרה לחבילת Defender; `null` כשאין אחת שההורדה תביא.
+  final int? defenderDownloadBytes;
 
   /// `AppSession.driveFreeBytes`.
   final int? driveFreeBytes;

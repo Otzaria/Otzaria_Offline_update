@@ -343,6 +343,7 @@ class DownloadTaskView extends StatelessWidget {
           MirrorComponent.plugins => done.pluginCount == null
               ? t.donePluginsUpdated
               : t.donePluginsValue(done.pluginCount!),
+          MirrorComponent.defender => null,
         };
     final here = switch (done.offer) {
       DownloadHereOffer.update => [
@@ -449,6 +450,7 @@ String componentName(BuildContext context, MirrorComponent c) {
     MirrorComponent.app => t.componentApp,
     MirrorComponent.library => t.componentLibrary,
     MirrorComponent.plugins => t.componentPlugins,
+    MirrorComponent.defender => t.componentDefender,
   };
 }
 
@@ -458,6 +460,7 @@ String componentStepName(BuildContext context, MirrorComponent c) {
     MirrorComponent.app => t.stepApp,
     MirrorComponent.library => t.stepLibrary,
     MirrorComponent.plugins => t.stepPlugins,
+    MirrorComponent.defender => t.stepDefender,
   };
 }
 
@@ -465,6 +468,7 @@ IconData componentIcon(MirrorComponent c) => switch (c) {
       MirrorComponent.app => FluentIcons.desktop_24_regular,
       MirrorComponent.library => FluentIcons.library_24_regular,
       MirrorComponent.plugins => FluentIcons.puzzle_piece_24_regular,
+      MirrorComponent.defender => FluentIcons.shield_checkmark_24_regular,
     };
 
 /// אריח הרכיב: לתוכנה — לוגו אוצריא, כמו בבית.

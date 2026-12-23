@@ -47,6 +47,28 @@ void main() {
   Finder inHero(Finder finder) =>
       find.descendant(of: find.byKey(ShellKeys.hero), matching: finder);
 
+  testWidgets('unknown Defender size never produces a partial total',
+      (tester) async {
+    await pumpScreen(
+        tester,
+        const HomePage(
+          model: HomeViewModel(
+            guidance: HomeGuidance(
+              primary: GuidancePrimary.downloadToDrive,
+              downloadItems: [GuidanceItem.app],
+              downloadsDefender: true,
+              onlineProven: true,
+            ),
+            online: true,
+            onlineAppVersion: '1.0.0',
+            appDownloadBytes: 96 << 20,
+          ),
+        ));
+    expect(find.byKey(ShellKeys.heroTotal), findsNothing);
+    expect(find.text(g.itemUpTo(formatBytes(96 << 20))), findsOneWidget);
+    expect(find.text(he.task.componentDefender), findsOneWidget);
+  });
+
   ActionButton primary(WidgetTester tester) =>
       tester.widget<ActionButton>(find.byKey(ShellKeys.heroPrimary));
 
