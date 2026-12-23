@@ -565,6 +565,57 @@ void main() {
     expect(count('כלים'), 1);
   });
 
+  testWidgets('מוני השבבים סופרים גם לפי התגית והיציבות שנבחרו (#479)',
+      (tester) async {
+    await seed(
+      tester,
+      catalog: [
+        storePlugin('a', name: 'ביוגרפיות חכמים', tags: ['היסטוריה']),
+        storePlugin('b', name: 'לוח שנה', status: 'beta'),
+        storePlugin('c', name: 'מפרשים'),
+      ],
+      categories: const [
+        PluginStoreCategory(
+          slug: 'study',
+          name: 'כלי לימוד',
+          pluginIds: ['a', 'c'],
+        ),
+        PluginStoreCategory(
+          slug: 'tools',
+          name: 'כלים',
+          pluginIds: ['b'],
+        ),
+      ],
+    );
+
+    await pumpScreen(tester, PluginsScreen(controller: plugins));
+    await tester.pumpAndSettle();
+
+    int? count(String label) => tester
+        .widget<StoreCategoryChip>(
+            find.widgetWithText(StoreCategoryChip, label))
+        .count;
+
+    plugins.setTagFilter('היסטוריה');
+    await tester.pumpAndSettle();
+    expect(count('כלי לימוד'), 1);
+    expect(count('כלים'), 0);
+    expect(count(t.filterAll), 1);
+
+    plugins
+      ..setTagFilter(null)
+      ..setStatusFilter(PluginStatusFilter.stable);
+    await tester.pumpAndSettle();
+    expect(count('כלי לימוד'), 2);
+    expect(count('כלים'), 0);
+    expect(count(t.filterAll), 2);
+
+    plugins.setCategory('tools');
+    await tester.pumpAndSettle();
+    expect(plugins.filtered, isEmpty);
+    expect(count('כלים'), plugins.filtered.length);
+  });
+
   // ── שפה ──────────────────────────────────────────────────────────────────
 
   testWidgets('הכרום מתורגם והתוכן מהאתר נשאר כמות שהוא', (tester) async {
