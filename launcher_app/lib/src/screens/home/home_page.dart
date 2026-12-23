@@ -1499,9 +1499,9 @@ class _Hero extends StatelessWidget {
               subtitle: firstInstall || m.libraryFreshInstall
                   ? g.itemLibraryFull
                   : m.driveCompanionNames ??
-                      (m.driveLibraryVersion == null
+                      (m.newerDriveLibraryVersion == null
                           ? g.itemLibraryUpdate
-                          : g.itemLibraryUpdateTo(m.driveLibraryVersion!)),
+                          : g.itemLibraryUpdateTo(m.newerDriveLibraryVersion!)),
             ),
           GuidanceItem.plugins => _item(
               _itemIcon(item),

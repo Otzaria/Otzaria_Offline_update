@@ -57,6 +57,9 @@ abstract interface class UpdateHereLibrary {
   /// נבדקת מחדש רק אחרי שהתוכנה מותקנת.
   bool get awaitsAppUpdate;
 
+  /// המסד מעודכן, ורק החיפוש החכם מחכה לאוצריא חדשה יותר.
+  bool get semanticWaitsForApp;
+
   /// הכשל, אחרי [LibraryApplyResult.failed].
   String? get errorMessage;
 
@@ -339,14 +342,18 @@ class UpdateHereFlow {
         (fullLibrary ||
             library.hasUpdateAvailable ||
             (library.awaitsAppUpdate && app.hasUpdateAvailable));
+    final semanticWaits = !fullLibrary &&
+        stages.contains(GuidanceItem.library) &&
+        library.semanticWaitsForApp;
+    final showVersion = libraryUpdate && !semanticWaits;
     final id = _tasks.startUpdateHere(
       stages,
       firstInstall: !app.isInstalled,
       appVersion: hasApp ? app.versionToInstall : null,
-      libraryVersion: libraryUpdate ? library.targetVersion : null,
+      libraryVersion: showVersion ? library.targetVersion : null,
       libraryMinutes:
-          libraryUpdate ? library.applyEstimate(full: fullLibrary) : null,
-      librarySemanticOnly: grantConsent && !libraryUpdate,
+          showVersion ? library.applyEstimate(full: fullLibrary) : null,
+      librarySemanticOnly: semanticWaits || (grantConsent && !libraryUpdate),
       account: hasApp && app.elevatedAsOtherUser ? app.adminAccount : null,
       pluginNames: stages.contains(GuidanceItem.plugins)
           ? plugins.deliverableUpdates

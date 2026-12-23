@@ -81,6 +81,8 @@ class _Library implements UpdateHereLibrary {
   bool semanticAwaitsConsent = false;
   @override
   bool awaitsAppUpdate = false;
+  @override
+  bool semanticWaitsForApp = false;
 
   @override
   String? semanticOpenNote;
@@ -443,6 +445,21 @@ void main() {
         expect(log, ['app', 'recheck', 'close', 'library-full']);
         expect(task()!.phase, UpdateHereTaskPhase.done);
         expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
+      });
+
+      test('רק החיפוש החכם מחכה לתוכנה — המשימה אינה מציגה גרסת ספרייה',
+          () async {
+        library
+          ..hasUpdateAvailable = false
+          ..awaitsAppUpdate = true
+          ..semanticWaitsForApp = true;
+        app.hasUpdateAvailable = true;
+        library.recheckSucceeds = false;
+        await flow.run(
+          const [GuidanceItem.app, GuidanceItem.library],
+        );
+        expect(task()!.libraryVersion, isNull);
+        expect(task()!.librarySemanticOnly, isTrue);
       });
 
       test('הספרייה המלאה והתוכנה חסומה — דילוג מפורש עם סיבה, לא שתיקה',
