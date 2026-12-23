@@ -2458,6 +2458,38 @@ void main() {
       expect(find.text(t.onlineUnavailable), findsOneWidget);
     });
 
+    testWidgets('#414: הסיבה מוצגת בשפה שנבחרה גם אחרי החלפת שפה', (
+      tester,
+    ) async {
+      final limit = rateLimited();
+      late CustomAppsController c;
+      await tester.runAsync(() async {
+        final built = await fakeController({'a': '2.0'}, ids: ['a']);
+        c = built.controller;
+        built.fake.failWith['a'] = limit;
+        await c.load();
+        await c.checkAllOnline();
+      });
+      addTearDown(c.dispose);
+      addTearDown(() => AppL10n.use(AppLanguage.hebrew));
+
+      final hebrew = c.onlineFailureText('a');
+      AppL10n.use(AppLanguage.english);
+      final english = c.onlineFailureText('a');
+
+      expect(
+          hebrew,
+          AppL10n.stringsFor(AppLanguage.hebrew)
+              .appDomain
+              .githubRateLimited(29));
+      expect(
+          english,
+          AppL10n.stringsFor(AppLanguage.english)
+              .appDomain
+              .githubRateLimited(29));
+      expect(english, isNot(hebrew));
+    });
+
     testWidgets('#414: הגבלה בתוכנה אחת מתווספת לסיכום של "לא נבדקו"', (
       tester,
     ) async {

@@ -393,14 +393,19 @@ class CustomAppsController extends ChangeNotifier
   /// מצב שגיאה שיש להתריע עליו — במחשב המנותק הוא הנורמה.
   final Set<String> onlineUnavailable = {};
 
-  /// הסיבה המוכרת לכשל בבדיקה, כשאינה "אין רשת" — למשל גיטהאב שהגביל את
-  /// מספר הבקשות (#414). מחשב מחובר שגיטהאב חסם זמנית אינו "בלי רשת".
-  final Map<String, String> _onlineFailureTexts = {};
+  /// החריג של הבדיקה שנכשלה — למשל גיטהאב שהגביל את מספר הבקשות (#414).
+  /// מחשב מחובר שגיטהאב חסם זמנית אינו "בלי רשת". נשמר החריג ולא הטקסט,
+  /// כדי שהסיבה תוצג בשפה שנבחרה גם אחרי החלפת שפה.
+  final Map<String, Object> _onlineFailures = {};
 
   /// מה לומר על תוכנה שב-[onlineUnavailable]: הסיבה המוכרת, או `null`
-  /// כשזה כשל רשת רגיל.
-  String? onlineFailureText(String id) =>
-      onlineUnavailable.contains(id) ? _onlineFailureTexts[id] : null;
+  /// כשזה כשל רשת רגיל או סיבה לא מוכרת.
+  String? onlineFailureText(String id) {
+    final error = _onlineFailures[id];
+    if (error == null || !onlineUnavailable.contains(id)) return null;
+    final known = knownFailureText(error);
+    return known == AppL10n.strings.common.failureNetwork ? null : known;
+  }
 
   /// הסיבה המוכרת הראשונה מבין התוכנות שהבדיקה שלהן נכשלה, לסיכום של
   /// פעולה מרוכזת — במקום "כנראה אין חיבור לרשת".
@@ -486,7 +491,7 @@ class CustomAppsController extends ChangeNotifier
     _onlineReleases.remove(id);
     onlineVersions.remove(id);
     onlineUnavailable.remove(id);
-    _onlineFailureTexts.remove(id);
+    _onlineFailures.remove(id);
   }
 
   /// מזיז תוכנה אחת ברשימה. הסדר נשמר ל-`apps/order.json` ונוסע על הכונן
@@ -557,7 +562,7 @@ class CustomAppsController extends ChangeNotifier
       CustomAppDownloadCancelled.check(isCancelled);
       if (!_isCurrentSource(descriptor.id, source)) return;
       onlineUnavailable.remove(descriptor.id);
-      _onlineFailureTexts.remove(descriptor.id);
+      _onlineFailures.remove(descriptor.id);
       if (release != null) {
         onlineVersions[descriptor.id] = release.version;
         _onlineReleases[descriptor.id] = (source: source, release: release);
@@ -571,13 +576,7 @@ class CustomAppsController extends ChangeNotifier
       if (!_isCurrentSource(descriptor.id, source)) return;
       onlineUnavailable.add(descriptor.id);
       _onlineReleases.remove(descriptor.id);
-      // כשל רשת רגיל שומר על הטקסט "אין חיבור לרשת" של הכרטיס.
-      final known = knownFailureText(error);
-      if (known == null || known == AppL10n.strings.common.failureNetwork) {
-        _onlineFailureTexts.remove(descriptor.id);
-      } else {
-        _onlineFailureTexts[descriptor.id] = known;
-      }
+      _onlineFailures[descriptor.id] = error;
     } finally {
       checkingIds.remove(descriptor.id);
       if (!isDisposed) notifyListeners();
