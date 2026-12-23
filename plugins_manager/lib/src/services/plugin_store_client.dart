@@ -51,16 +51,31 @@ class PluginStoreClient {
   ///
   /// הרשימה מגיעה כשהיא כבר ממוינת: התוספים הנבחרים (`isPinned`) ראשונים
   /// בסדר האצירה של האתר, ואחריהם השאר מהחדש לישן. הסדר נשמר כמות שהוא.
-  Future<List<Map<String, dynamic>>> fetchCatalog() async {
+  Future<List<Map<String, dynamic>>> fetchCatalog() async =>
+      (await fetchCatalogSplit()).plugins;
+
+  /// [fetchCatalog] ולצדו מזהי התוספים שאינם עובדים בלי רשת — הם אינם מגיעים
+  /// לכונן, ולכן כל קורא רואה אתר בלעדיהם.
+  Future<({List<Map<String, dynamic>> plugins, Set<String> onlineOnlyIds})>
+      fetchCatalogSplit() async {
     final strings = AppL10n.strings.pluginsDomain;
     final decoded = await _getJson('/api/plugins', strings.whatPluginList);
     if (decoded is! List) {
       throw PluginStoreException(strings.responseNotPluginList);
     }
-    return decoded
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList(growable: false);
+    final plugins = <Map<String, dynamic>>[];
+    final onlineOnlyIds = <String>{};
+    for (final raw in decoded.whereType<Map>()) {
+      final plugin = Map<String, dynamic>.from(raw);
+      // `worksOffline` חסר = אתר שעוד לא תומך; אז לא מסננים ולא מוחקים.
+      if (plugin['requiresNetwork'] == true &&
+          plugin['worksOffline'] == false) {
+        if (plugin['id'] case final String id) onlineOnlyIds.add(id);
+      } else {
+        plugins.add(plugin);
+      }
+    }
+    return (plugins: plugins, onlineOnlyIds: onlineOnlyIds);
   }
 
   /// שולף את דף הבית האצור של החנות — טקסטים, תוספים נבחרים וסיכומי

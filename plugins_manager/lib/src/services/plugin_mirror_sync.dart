@@ -17,6 +17,7 @@ import 'plugin_build_check.dart';
 import 'plugin_compatibility.dart';
 import 'plugin_manifest_reader.dart';
 import 'plugin_mirror_store.dart';
+import 'plugin_service_mirror.dart';
 import 'plugin_store_client.dart';
 
 /// מסנכרן את הקטלוג מהאתר אל המראה המקומית — פורט של `syncNow` מחנות
@@ -79,9 +80,11 @@ class PluginMirrorSync {
       ),
     );
 
-    final remote = await client.fetchCatalog();
+    final (plugins: remote, :onlineOnlyIds) = await client.fetchCatalogSplit();
     final previousCatalog = await store.load();
-    if (remote.isEmpty && previousCatalog.plugins.isNotEmpty) {
+    if (remote.isEmpty &&
+        onlineOnlyIds.isEmpty &&
+        previousCatalog.plugins.isNotEmpty) {
       throw StateError(strings.syncEmptyCatalogRejected);
     }
     final existing = {
@@ -291,6 +294,11 @@ class PluginMirrorSync {
     }
 
     final guard = catalogGuard;
+    // לפני השמירה וגם כשהכונן מלא: המחיקה מפנה מקום לקטלוג עצמו.
+    if (!cancelRequested()) {
+      Future<void> remove() => _removeFiles(onlineOnlyIds);
+      await (guard == null ? remove() : guard(remove));
+    }
     final PluginCatalog catalog;
     try {
       // כשל אחסון לפני שהושלם משהו: אין מה לשמור, ואין לדרוס קטלוג קיים.
@@ -344,6 +352,33 @@ class PluginMirrorSync {
             '${plan.plugin.name} (${plan.plugin.lowestSupportedApp ?? '?'})',
       ],
     );
+  }
+
+  /// `.` ושם שמסתיים בנקודה תקינים כמזהה, אבל כתיקייה הם מצביעים על אחרת.
+  static bool _ownsDir(String id) =>
+      StorePlugin.isValidId(id) && !id.endsWith('.');
+
+  /// אילו מ-[pluginIds] עדיין תופסים מקום בכונן.
+  Future<Set<String>> idsWithFiles(Set<String> pluginIds) async {
+    final services = PluginServiceMirror(store);
+    return {
+      for (final id in pluginIds.where(_ownsDir))
+        if (await Directory(store.pluginDir(id)).exists() ||
+            await Directory(services.dirFor(id)).exists())
+          id,
+    };
+  }
+
+  Future<void> _removeFiles(Set<String> pluginIds) async {
+    for (final id in pluginIds.where(_ownsDir)) {
+      try {
+        final dir = Directory(store.pluginDir(id));
+        if (await dir.exists()) await dir.delete(recursive: true);
+        await PluginServiceMirror(store).remove(id);
+      } on FileSystemException {
+        // קובץ נעול — הסנכרון הבא מנסה שוב.
+      }
+    }
   }
 
   /// קטגוריות החנות כפי שהסנכרון מחשב אותן, בלי לכתוב דבר. כשל אינו זורק:

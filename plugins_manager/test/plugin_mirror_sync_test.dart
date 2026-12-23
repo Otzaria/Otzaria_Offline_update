@@ -240,6 +240,168 @@ void main() {
       ))
           .catalog;
 
+  group('תוספים שאינם עובדים בלי רשת', () {
+    List<Map<String, dynamic>> catalog({bool? worksOffline}) {
+      final plugins = _Site.defaultPlugins();
+      plugins[1]['requiresNetwork'] = true;
+      if (worksOffline != null) plugins[1]['worksOffline'] = worksOffline;
+      return plugins;
+    }
+
+    Directory dirOf(String id) =>
+        Directory(PluginMirrorStore(temp.path).pluginDir(id));
+
+    test('אתר בלי worksOffline — לא מסונן ולא נמחק', () async {
+      final result = await sync(_Site(plugins: catalog()));
+      expect(result.plugins.map((p) => p.id), ['a', 'b']);
+      expect(dirOf('b').existsSync(), isTrue);
+    });
+
+    test('worksOffline=true — יורד', () async {
+      final result = await sync(_Site(plugins: catalog(worksOffline: true)));
+      expect(result.plugins.map((p) => p.id), ['a', 'b']);
+      expect(dirOf('b').existsSync(), isTrue);
+    });
+
+    test('worksOffline=false — לא יורד, ומה שכבר ירד נמחק', () async {
+      await sync(_Site(plugins: catalog()));
+      expect(dirOf('b').existsSync(), isTrue);
+
+      final site = _Site(plugins: catalog(worksOffline: false));
+      final peek = await manager(site).peekOnlineUpdates();
+      expect(peek.hasUpdates, isTrue);
+      expect(peek.newPlugins, isEmpty);
+
+      final outcome = await syncOutcome(site);
+      expect(outcome.catalog.plugins.map((p) => p.id), ['a']);
+      expect(outcome.filteredOut, isEmpty);
+      expect(dirOf('a').existsSync(), isTrue);
+      expect(dirOf('b').existsSync(), isFalse);
+      expect((await manager(site).peekOnlineUpdates()).hasUpdates, isFalse);
+    });
+
+    test('כל התוספים דורשים רשת — אינו "קטלוג ריק"', () async {
+      await sync(_Site(plugins: catalog()));
+      final plugins = catalog(worksOffline: false).sublist(1);
+
+      final result = await sync(_Site(plugins: plugins));
+
+      expect(result.plugins, isEmpty);
+      expect(dirOf('b').existsSync(), isFalse);
+    });
+
+    test('תיקייה שנשארה אחרי מחיקה — ההצצה עדיין מדווחת', () async {
+      final site = _Site(plugins: catalog(worksOffline: false));
+      await sync(site);
+      dirOf('b').createSync(recursive: true);
+
+      expect((await manager(site).peekOnlineUpdates()).hasUpdates, isTrue);
+      await sync(site);
+      expect(dirOf('b').existsSync(), isFalse);
+    });
+
+    test('כל התוספים דורשים רשת: ההצצה ומסך הבחירה', () async {
+      await sync(_Site(plugins: catalog()));
+      final site = _Site(plugins: catalog(worksOffline: false).sublist(1));
+      site.plugins.add({...site.plugins.single, 'id': 'a'});
+
+      expect((await manager(site).peekOnlineUpdates()).hasUpdates, isTrue);
+      expect((await manager(site).fetchSelection()).plugins, isEmpty);
+    });
+
+    test('גם תיקיית מתקיני השירות נמחקת', () async {
+      await sync(_Site(plugins: catalog()));
+      final services = Directory(
+        p.join(PluginMirrorStore(temp.path).pluginsDir, 'services', 'b'),
+      )..createSync(recursive: true);
+
+      await sync(_Site(plugins: catalog(worksOffline: false)));
+
+      expect(services.existsSync(), isFalse);
+    });
+
+    test('מזהה "." אינו מוחק את כל התוספים', () async {
+      await sync(_Site(plugins: catalog()));
+      final plugins = catalog()
+        ..add({'id': '.', 'requiresNetwork': true, 'worksOffline': false});
+
+      await sync(_Site(plugins: plugins));
+
+      expect(dirOf('a').existsSync(), isTrue);
+      expect(dirOf('b').existsSync(), isTrue);
+    });
+
+    test('סנכרון שבוטל אינו מוחק, וההצצה ממשיכה לדווח', () async {
+      await sync(_Site(plugins: catalog()));
+      final site = _Site(plugins: catalog(worksOffline: false));
+
+      await sync(site, isCancelled: () => true);
+
+      expect(dirOf('b').existsSync(), isTrue);
+      expect((await manager(site).peekOnlineUpdates()).hasUpdates, isTrue);
+    });
+
+    test('תוסף שאינו דורש רשת אינו מסונן גם עם worksOffline=false', () async {
+      final plugins = _Site.defaultPlugins();
+      plugins[1]['requiresNetwork'] = false;
+      plugins[1]['worksOffline'] = false;
+
+      final result = await sync(_Site(plugins: plugins));
+
+      expect(result.plugins.map((p) => p.id), ['a', 'b']);
+      expect(dirOf('b').existsSync(), isTrue);
+    });
+
+    for (final (name, overrides) in <(String, IOOverrides Function())>[
+      (
+        'ביצירת תיקיית תוסף',
+        () => FailingMkdirOverrides(
+              (path) => path.endsWith('${p.separator}a'),
+              errno: Platform.isWindows ? 112 : 28,
+            ),
+      ),
+      (
+        'בשמירת הקטלוג',
+        () => FailingDiskOverrides(
+              (path) => path.contains('catalog.json.') && path.endsWith('.tmp'),
+            ),
+      ),
+    ]) {
+      test('כונן מלא $name — המחיקה רצה בכל זאת', () async {
+        await sync(_Site(plugins: catalog()));
+        final site = _Site(plugins: catalog(worksOffline: false));
+        site.plugins.first['version'] = '2.0.0';
+
+        await IOOverrides.runWithIOOverrides(
+          () => manager(site).sync().then<void>((_) {}, onError: (_) {}),
+          overrides(),
+        );
+
+        expect(dirOf('b').existsSync(), isFalse);
+      });
+    }
+
+    test(
+      'קובץ נעול אינו מפיל את הסנכרון, וההצצה ממשיכה לדווח',
+      () async {
+        await sync(_Site(plugins: catalog()));
+        final file = dirOf('b').listSync().whereType<File>().first;
+        final handle = file.openSync();
+        final site = _Site(plugins: catalog(worksOffline: false));
+        try {
+          final result = await sync(site);
+
+          expect(result.plugins.map((p) => p.id), ['a']);
+          expect((await manager(site).peekOnlineUpdates()).hasUpdates, isTrue);
+        } finally {
+          handle.closeSync();
+        }
+      },
+      // רק ב-Windows קובץ פתוח חוסם מחיקה.
+      testOn: 'windows',
+    );
+  });
+
   group('סנכרון מלא', () {
     for (final minimum in ['0.9.98', '0.9.98.2']) {
       test('#144: four downloads remain available (minimum $minimum)',

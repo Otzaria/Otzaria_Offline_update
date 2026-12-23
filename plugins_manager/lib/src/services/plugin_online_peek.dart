@@ -35,8 +35,9 @@ class PluginOnlinePeek {
     List<String> appVersions = const [],
     PluginDownloadFilter filter = PluginDownloadFilter.none,
   }) async {
+    final (plugins: raws, :onlineOnlyIds) = await client.fetchCatalogSplit();
     final remote = _prepare(
-      await client.fetchCatalog(),
+      raws,
       client.baseUrl,
       appVersions,
     );
@@ -94,6 +95,7 @@ class PluginOnlinePeek {
       serviceBytes: serviceBytes,
       categoriesOf: categoriesOf,
       filter: filter,
+      leftovers: await sync.idsWithFiles(onlineOnlyIds),
     );
   }
 
@@ -220,6 +222,7 @@ class PluginOnlinePeek {
     int serviceBytes = 0,
     required Map<String, List<String>> categoriesOf,
     required PluginDownloadFilter filter,
+    Set<String> leftovers = const {},
   }) {
     final mirrored = {for (final plugin in local.plugins) plugin.id: plugin};
     final fresh = <String>[];
@@ -290,10 +293,14 @@ class PluginOnlinePeek {
       }
     }
 
+    // [leftovers] נספרים גם כשהקטלוג כבר אינו מזכיר אותם, כדי שסנכרון ינקה.
     final removed = [
-      if (remote.isNotEmpty)
-        for (final plugin in local.plugins)
-          if (!remoteIds.contains(plugin.id)) plugin.name,
+      for (final plugin in local.plugins)
+        if (!remoteIds.contains(plugin.id) &&
+            (remote.isNotEmpty || leftovers.contains(plugin.id)))
+          plugin.name,
+      for (final id in leftovers)
+        if (!mirrored.containsKey(id)) id,
     ];
 
     return PluginsOnlineStatus(
