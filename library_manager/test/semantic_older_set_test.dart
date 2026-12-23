@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:library_manager/src/services/semantic_catalog_store.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_search_engine/otzaria_search_engine.dart'
     show SemanticError, SemanticErrorKind;
@@ -194,6 +195,31 @@ void main() {
 
     await expectLater(install(30), throwsA(isA<SemanticError>()));
     expect(engine.installs, isEmpty);
+  });
+
+  test('an engine-open failure never publishes the live catalog', () async {
+    github.base(29);
+    await sync(30);
+    final installer = SemanticSearchAssets(
+      httpClient: github.client,
+      removableProbe: (_) => false,
+      engineFactory: (_) async => throw StateError('engine unavailable'),
+    );
+    addTearDown(installer.dispose);
+    final catalog = File(SemanticCatalogStore(p.dirname(db)).path);
+    expect(await catalog.exists(), isFalse);
+
+    await expectLater(
+      installer.install(
+        mirrorDir: mirror,
+        dbPath: db,
+        libraryVersion: 30,
+        vectorsRootPath: p.dirname(vectors),
+      ),
+      throwsStateError,
+    );
+
+    expect(await catalog.exists(), isFalse);
   });
 
   test('the exact set replaces a newer one of another identity', () async {

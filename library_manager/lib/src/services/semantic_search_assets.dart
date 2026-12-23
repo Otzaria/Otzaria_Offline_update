@@ -2203,15 +2203,15 @@ class SemanticSearchAssets {
       await File(
         p.join(p.dirname(dbPath), spec.folder, '.otzaria-semantic'),
       ).writeAsString('');
+      if (!keep) engine = await _openEngine(work.path);
+      final manifestJson = await File(
+        p.join(vectorsSourceDir, unit.manifest.name),
+      ).readAsString();
       await beforeActivate?.call();
       _cancel(isCancelled);
       final catalog = SemanticCatalogStore(mirrorDir).load()!;
       await SemanticCatalogHandoff(dbPath).prepare(catalog);
       if (keep) return false;
-      engine = await _openEngine(work.path);
-      final manifestJson = await File(
-        p.join(vectorsSourceDir, unit.manifest.name),
-      ).readAsString();
       _ensureSpace(vectorsDir, unit.segmentSize);
       // Before the engine call: a crash after it must not leave an unmarked
       // windows set, which Otzaria would treat as the old family.
