@@ -295,9 +295,9 @@ class PluginsManager {
   /// כמו [sync] כשאין רשת; כשל בקטגוריות אינו זורק ונופל לקטגוריות המראה.
   Future<PluginSelectionSnapshot> fetchSelection() async {
     final store = await _store();
-    final remote = await _client.fetchCatalog();
+    final (plugins: remote, :onlineOnlyIds) = await _client.fetchCatalogSplit();
     final local = await store.load();
-    if (remote.isEmpty && local.plugins.isNotEmpty) {
+    if (remote.isEmpty && onlineOnlyIds.isEmpty && local.plugins.isNotEmpty) {
       throw StateError(AppL10n.strings.pluginsDomain.syncEmptyCatalogRejected);
     }
     final raws = [

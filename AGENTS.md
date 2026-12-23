@@ -1756,6 +1756,12 @@ and falls back to x64 only when the installed exe is not ARM64 (PE header).
 
 ### 5.6 Plugins
 
+**A plugin that needs the network never reaches the drive** (maintainer,
+2026-12-23): `requiresNetwork` with `worksOffline: false` is dropped from the
+site's list and its files are deleted, silently, by any sync that was not cancelled. A missing
+`worksOffline` is a site that does not send it yet and must filter nothing, or
+every networked plugin is wiped. `PluginStoreClient.fetchCatalogSplit`.
+
 **Install-state matching uses `manifestId`, not the catalog `id`.**
 `/api/plugins` gives the website's id; installed folders use the manifest id.
 `manifestId` comes from website `pluginUid`, or a downloaded archive's
