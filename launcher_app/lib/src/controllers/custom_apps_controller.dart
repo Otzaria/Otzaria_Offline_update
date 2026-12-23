@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:custom_apps_manager/custom_apps_manager.dart';
 import 'package:flutter/foundation.dart';
+import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_manager/otzaria_manager.dart';
 import 'package:path/path.dart' as p;
 
@@ -392,6 +393,24 @@ class CustomAppsController extends ChangeNotifier
   /// מצב שגיאה שיש להתריע עליו — במחשב המנותק הוא הנורמה.
   final Set<String> onlineUnavailable = {};
 
+  /// הסיבה המוכרת לכשל בבדיקה, כשאינה "אין רשת" — למשל גיטהאב שהגביל את
+  /// מספר הבקשות (#414). מחשב מחובר שגיטהאב חסם זמנית אינו "בלי רשת".
+  final Map<String, String> _onlineFailureTexts = {};
+
+  /// מה לומר על תוכנה שב-[onlineUnavailable]: הסיבה המוכרת, או `null`
+  /// כשזה כשל רשת רגיל.
+  String? onlineFailureText(String id) =>
+      onlineUnavailable.contains(id) ? _onlineFailureTexts[id] : null;
+
+  /// הסיבה המוכרת הראשונה מבין התוכנות שהבדיקה שלהן נכשלה, לסיכום של
+  /// פעולה מרוכזת — במקום "כנראה אין חיבור לרשת".
+  String? get onlineFailureSummary {
+    for (final app in _onlineApps) {
+      if (onlineFailureText(app.descriptor.id) case final text?) return text;
+    }
+    return null;
+  }
+
   /// התוכנות שנבדקות ברשת ברגע זה — בדיקה שנייה לאותה תוכנה אינה יוצאת.
   final Set<String> checkingIds = {};
 
@@ -467,6 +486,7 @@ class CustomAppsController extends ChangeNotifier
     _onlineReleases.remove(id);
     onlineVersions.remove(id);
     onlineUnavailable.remove(id);
+    _onlineFailureTexts.remove(id);
   }
 
   /// מזיז תוכנה אחת ברשימה. הסדר נשמר ל-`apps/order.json` ונוסע על הכונן
@@ -537,6 +557,7 @@ class CustomAppsController extends ChangeNotifier
       CustomAppDownloadCancelled.check(isCancelled);
       if (!_isCurrentSource(descriptor.id, source)) return;
       onlineUnavailable.remove(descriptor.id);
+      _onlineFailureTexts.remove(descriptor.id);
       if (release != null) {
         onlineVersions[descriptor.id] = release.version;
         _onlineReleases[descriptor.id] = (source: source, release: release);
@@ -546,10 +567,17 @@ class CustomAppsController extends ChangeNotifier
       }
     } on CustomAppDownloadCancelled {
       rethrow;
-    } catch (_) {
+    } catch (error) {
       if (!_isCurrentSource(descriptor.id, source)) return;
       onlineUnavailable.add(descriptor.id);
       _onlineReleases.remove(descriptor.id);
+      // כשל רשת רגיל שומר על הטקסט "אין חיבור לרשת" של הכרטיס.
+      final known = knownFailureText(error);
+      if (known == null || known == AppL10n.strings.common.failureNetwork) {
+        _onlineFailureTexts.remove(descriptor.id);
+      } else {
+        _onlineFailureTexts[descriptor.id] = known;
+      }
     } finally {
       checkingIds.remove(descriptor.id);
       if (!isDisposed) notifyListeners();
@@ -679,7 +707,8 @@ class CustomAppsController extends ChangeNotifier
   ///
   /// תוכנה שטרם נבדקה בהרצה הזו נבדקת כאן תחילה, אחרת "אין מה להוריד"
   /// היה נאמר על מה שאיש לא בדק. מה שכבר נבדק אינו נבדק שוב — הכרטיס
-  /// מציג את אותה תשובה.
+  /// מציג את אותה תשובה. בדיקה שנכשלה אינה תשובה, ולכן נבדקת שוב: המחשב
+  /// שהיה מנותק בבדיקה הקודמת אולי מחובר עכשיו (#414).
   ///
   /// הורדה אחת בכל רגע, מאותה סיבה שב-[download]: כולן חולקות את אותו
   /// רוחב פס, ובמקביל הן רק היו מאטות זו את זו.
@@ -702,18 +731,25 @@ class CustomAppsController extends ChangeNotifier
     try {
       final unchecked = [
         for (final app in online)
-          if (!onlineVersions.containsKey(app.descriptor.id) &&
-              !onlineUnavailable.contains(app.descriptor.id))
+          if (!onlineVersions.containsKey(app.descriptor.id) ||
+              onlineUnavailable.contains(app.descriptor.id))
             app,
       ];
       final checkedNow = unchecked.isEmpty
           ? 0
           : await _checkEach(unchecked, isCancelled: isCancelled);
+      // מה שהביטול עצר לפני שנבדק אינו נספר כ"נבדק".
+      final notReached = {
+        for (final app in unchecked.skip(checkedNow)) app.descriptor.id,
+      };
       final notChecked = online
           .where((app) => onlineUnavailable.contains(app.descriptor.id))
           .length;
-      final checked =
-          online.length - notChecked - (unchecked.length - checkedNow);
+      final checked = online
+          .where((app) =>
+              !onlineUnavailable.contains(app.descriptor.id) &&
+              !notReached.contains(app.descriptor.id))
+          .length;
       if (isCancelled()) {
         return (
           checked: checked,
