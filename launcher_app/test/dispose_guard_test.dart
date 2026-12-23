@@ -32,7 +32,7 @@ void main() {
       guarded.ping();
       guarded.dispose();
       expect(guarded.isDisposed, isTrue);
-      expect(guarded.ping, throwsFlutterError);
+      expect(guarded.ping, throwsStateError);
     });
 
     test('SilentAfterDispose drops notifications after dispose only', () {
@@ -51,7 +51,7 @@ void main() {
     test('notifyListeners after dispose still throws', () {
       final notifier = _Progress()..dispose();
       expect(notifier.isDisposed, isTrue);
-      expect(notifier.ping, throwsFlutterError);
+      expect(notifier.ping, throwsStateError);
       expect(() => notifier.notifyProgress(), returnsNormally);
     });
   });

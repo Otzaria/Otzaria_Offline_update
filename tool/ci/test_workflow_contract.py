@@ -34,7 +34,7 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_standalone_dart_precedes_flutter_setup(self):
         mac = job("launcher_app_macos")
-        self.assertLess(mac.index("sdk: 3.13.2"), mac.index("flutter-version: 3.47.2"))
+        self.assertLess(mac.index("sdk: 3.14.3"), mac.index("flutter-version: 3.50.3"))
 
     def test_launcher_analysis_is_on_linux_only(self):
         self.assertIn("launcher_app (analyze once, before native work)", job("linux_checks"))
