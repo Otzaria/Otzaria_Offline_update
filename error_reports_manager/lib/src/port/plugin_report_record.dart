@@ -1,3 +1,5 @@
+import 'app_report_image.dart';
+
 /// דיווח משתמש על תוסף, כפי שנשמר בתור המקומי ונשלח לשרת האתר.
 class PluginReportRecord {
   final String reportId;
@@ -11,6 +13,9 @@ class PluginReportRecord {
   final String platform;
   final DateTime createdAt;
 
+  /// צילומי מסך, באותו חוזה כמו בדיווח על התוכנה.
+  final List<AppReportImage> images;
+
   const PluginReportRecord({
     required this.reportId,
     required this.pluginUid,
@@ -22,6 +27,7 @@ class PluginReportRecord {
     this.appVersion,
     required this.platform,
     required this.createdAt,
+    this.images = const [],
   });
 
   factory PluginReportRecord.fromJson(Map<String, dynamic> json) {
@@ -37,6 +43,10 @@ class PluginReportRecord {
       platform: json['platform'] as String? ?? '',
       createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
           DateTime.now(),
+      images: [
+        if (json['images'] case final List<dynamic> images)
+          ...images.map(AppReportImage.fromJson).whereType<AppReportImage>(),
+      ],
     );
   }
 
@@ -53,6 +63,10 @@ class PluginReportRecord {
         'reporterEmail': reporterEmail,
       if (appVersion != null) 'appVersion': appVersion,
       'platform': platform,
+      if (images.isNotEmpty)
+        'attachments': {
+          'images': [for (final image in images) image.toJson()],
+        },
     };
   }
 }

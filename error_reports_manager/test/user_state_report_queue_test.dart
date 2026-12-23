@@ -583,6 +583,65 @@ void main() {
     expect(rows(UserStateReportQueue.pluginPendingKind), hasLength(1));
   });
 
+  Map<String, dynamic> pluginWithImages(String id, List<Object> images) => {
+        'reportId': id,
+        'pluginUid': 'plugin-uid',
+        'pluginName': 'תוסף',
+        'pluginVersion': '2.0',
+        'reportType': 'bug',
+        'details': 'תקלה בתוסף',
+        'platform': 'windows',
+        'createdAt': '2026-09-01T10:00:00.000Z',
+        'images': images,
+      };
+
+  test('דיווח תוסף v2 עם תמונות עובר לתיבה, ולא התמונות להיסטוריה', () async {
+    final image = {
+      'fileName': 'צילום.png',
+      'mimeType': 'image/png',
+      'data': 'AQID'
+    };
+    final db = create();
+    insert(db, UserStateReportQueue.pluginPendingKindV2,
+        pluginWithImages('p1', [image]));
+    db.close();
+
+    final queue = UserStateReportQueue(dbPath);
+    expect(await queue.countSendable(), 1);
+    final outbox = MemoryOutbox(const []);
+    expect((await queue.collectTo(outbox)).collected, 1);
+    expect(outbox.reports.single.reportId, 'plugin-p1');
+    expect(outbox.reports.single.endpoint.toString(),
+        OutboxReport.pluginReportingEndpoint);
+    expect(outbox.bodyOf(outbox.reports.single)['attachments'], {
+      'images': [image]
+    });
+    expect(rows(UserStateReportQueue.pluginPendingKindV2), isEmpty);
+    final history = rows('plugin_reports_queue/sent_reports').single;
+    expect(history.containsKey('images'), isFalse);
+    expect(history['reportId'], 'p1');
+  });
+
+  test('דיווח תוסף עם יותר מדי תמונות או תמונה גדולה נשאר בתור', () async {
+    final tiny = {'fileName': 'a.png', 'mimeType': 'image/png', 'data': 'AQID'};
+    final huge = {
+      'fileName': 'big.png',
+      'mimeType': 'image/png',
+      'data': base64Encode(Uint8List(AppReportImage.maxBytes + 1)),
+    };
+    final db = create();
+    insert(db, UserStateReportQueue.pluginPendingKindV2,
+        pluginWithImages('many', List.filled(6, tiny)));
+    insert(db, UserStateReportQueue.pluginPendingKindV2,
+        pluginWithImages('big', [huge]));
+    db.close();
+
+    final queue = UserStateReportQueue(dbPath);
+    expect(await queue.countSendable(), 0);
+    expect((await queue.collectTo(MemoryOutbox(const []))).collected, 0);
+    expect(rows(UserStateReportQueue.pluginPendingKindV2), hasLength(2));
+  });
+
   for (final kind in ['app', 'plugin']) {
     Map<String, dynamic> stored() {
       final golden = jsonDecode(File('test/fixtures/other_reports_golden.json')

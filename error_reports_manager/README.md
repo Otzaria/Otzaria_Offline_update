@@ -105,7 +105,7 @@ Flutter), במקביל ל-`custom_apps_manager`.
 
 | | |
 | --- | --- |
-| קריאה | `pending_reports` בסוגי `error_reports_queue/pending_reports`, `app_reports_queue/pending_reports`, `app_reports_queue/pending_reports_v2`, `plugin_reports_queue/pending_reports`, ו־`error_reports_queue/pending_link_targets` (הצעות לתיקון קישור). כשאוצריא פתוחה סופרים בקריאה בלבד במסד WAL, ללא המתנה לנעילה, ומשחררים את הקריאה לפני אימות כל דיווח. במסד אחר או בקריאה שנכשלה נשארת הספירה האחרונה. באיסוף כשאוצריא סגורה מוגדר `busy_timeout=5000` |
+| קריאה | `pending_reports` בסוגי `error_reports_queue/pending_reports`, `app_reports_queue/pending_reports`, `app_reports_queue/pending_reports_v2`, `plugin_reports_queue/pending_reports`, `plugin_reports_queue/pending_reports_v2`, ו־`error_reports_queue/pending_link_targets` (הצעות לתיקון קישור). כשאוצריא פתוחה סופרים בקריאה בלבד במסד WAL, ללא המתנה לנעילה, ומשחררים את הקריאה לפני אימות כל דיווח. במסד אחר או בקריאה שנכשלה נשארת הספירה האחרונה. באיסוף כשאוצריא סגורה מוגדר `busy_timeout=5000` |
 | איפה זה רץ | כל עבודת ה-SQLite — פתיחה, בדיקת הסכמה, פענוח, ה-digest והסימון — ב-`Isolate.run` (מוזרק: `runIsolated`); רק כתיבת הקבצים לתיבה נשארת ב-isolate הראשי, אסינכרונית. FFI סינכרוני ב-isolate של הממשק מקפיא אותו בעלייה (AGENTS §5.9) |
 | שמירת סכמה | `reportsQueueFormat` מ-`otzaria_capabilities.json` (C1) שאינו 1 או 2, או בלי הטבלה — לא נוגעים, אין הצעה. בלי הקובץ (אוצריא ישנה): `PRAGMA user_version` גבוה מ-`knownSchemaVersion` (2) |
 | קריאה בזיכרון | המעבר הראשון שומר לכל שורה רק מזהה ו-SHA-256 של ה-payload; כל דיווח נקרא ומקודד שוב ב-isolate משלו רק לפני כתיבתו לתיבה |
@@ -138,7 +138,12 @@ Flutter), במקביל ל-`custom_apps_manager`.
 | תוסף | `https://otzaria.org/api/plugin-reports` | `plugin-<reportId>` |
 
 הקידומת מבדילה בין התורים; המזהה בגוף הבקשה נשאר המקורי.
-האתר מנתב דיווחי תוספים למפתח התוסף. דיווחי תוכנה שומרים גם את צילומי
+האתר מנתב דיווחי תוספים למפתח התוסף. דיווח תוסף עם תמונות נשמר בכונן עד
+לתשובת הצלחה שבה `images` מאשר לפחות את מספר התמונות שנשלחו. שרת ישן
+שמחזיר הצלחה בלי השדה אינו גורם למחיקת התמונות. התמיכה דורשת מיזוג ופריסה
+של [Otzaria_Website#384](https://github.com/Otzaria/Otzaria_Website/pull/384).
+קידוד התמונות וה־JSON של דיווח שנכתב בכלי רץ ב־`Isolate.run`.
+ דיווחי תוכנה שומרים גם את צילומי
 המסך, האבחון וה-minidump (שהמשתמש הסכים לצרף אחרי קריסה נייטיבית) שכבר
 צורפו באוצריא, באותם גבולות גודל וקיצוץ של אוצריא.
 דיווח תוכנה שלא עובר `validate()`, בקשה מעבר ל־`maxRequestBytes`, או דיווח
@@ -213,7 +218,7 @@ Flutter), במקביל ל-`custom_apps_manager`.
   (`AbortableRequest`), וכך גם בקשה שחרגה מהזמן; הקובץ נשאר, ושליחה חוזרת של
   מה שהשרת כבר קיבל נענית `duplicate:true` ונחשבת הצלחה.
 - **ההמשך הוא פשוט מה שנשאר בתיבה.** אין קובץ מצב.
-- דיווח תוכנה עם תמונות או minidump מקבל עד שתי דקות לבקשה, כמו באוצריא;
+- דיווח תוכנה או תוסף עם תמונות, או דיווח תוכנה עם minidump, מקבל עד שתי דקות לבקשה, כמו באוצריא;
   בקשות אחרות מקבלות את `requestTimeout` הרגיל.
 - **minidump שנדחה אינו מפיל את הדיווח.** 413, או 422 על
   `attachments.minidump`, לדיווח שיש בו dump — נשלח שוב, אחרי המתנה לחלון,

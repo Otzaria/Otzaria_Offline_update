@@ -1,10 +1,13 @@
+import 'package:error_reports_manager/error_reports_manager.dart';
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:plugins_manager/plugins_manager.dart';
 
 import '../../controllers/error_reports_controller.dart';
+import '../../services/image_clipboard.dart';
 import '../../theme/theme_exports.dart';
 import '../../widgets/widgets_exports.dart';
+import '../app_report/app_report_images_section.dart';
 import '../store_kit/store_kit.dart';
 
 Future<void> showPluginReportDialog(
@@ -31,8 +34,12 @@ class PluginReportDialog extends StatefulWidget {
     required this.reports,
     this.initialEmail = '',
     this.saveEmail,
+    this.imageSource = const AppReportImageSource(),
+    this.clipboard = const SystemImageClipboard(),
   });
 
+  final AppReportImageSource imageSource;
+  final ImageClipboard clipboard;
   final StorePlugin plugin;
   final ErrorReportsController reports;
 
@@ -50,6 +57,7 @@ class _PluginReportDialogState extends State<PluginReportDialog> {
   String _type = 'bug';
   String? _error;
   bool _sending = false;
+  List<AppReportImage> _images = const [];
 
   @override
   void dispose() {
@@ -84,6 +92,7 @@ class _PluginReportDialogState extends State<PluginReportDialog> {
         reportType: _type,
         details: _details.text,
         reporterEmail: _email.text,
+        images: _images,
       );
       final result =
           await widget.reports.uploadAutomaticPluginReports(reportId: id);
@@ -152,6 +161,14 @@ class _PluginReportDialogState extends State<PluginReportDialog> {
               maxLength: 5000,
               decoration: InputDecoration(
                   labelText: t.reportDetails, hintText: t.reportHint),
+            ),
+            const SizedBox(height: AppTokens.spaceMD),
+            AppReportImagesSection(
+              images: _images,
+              enabled: !_sending,
+              source: widget.imageSource,
+              clipboard: widget.clipboard,
+              onChanged: (images) => setState(() => _images = images),
             ),
             const SizedBox(height: AppTokens.spaceLG),
             RtlTextField(

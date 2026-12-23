@@ -56,6 +56,38 @@ void main() {
     expect(jsonDecode(first.body), {'id': 'a', 'text': 'טעות'});
   });
 
+  for (final reply in [
+    '{"success":true}',
+    '{"success":true,"images":0}',
+    '{"success":true,"images":1}',
+    '{"success":true,"images":"2"}',
+  ]) {
+    test('plugin images stay queued without full acknowledgement: $reply',
+        () async {
+      final json = reportJson('plugin-images',
+          endpoint: OutboxReport.pluginReportingEndpoint);
+      json['body'] =
+          Map<String, dynamic>.of(json['body'] as Map<String, dynamic>);
+      (json['body'] as Map<String, dynamic>)['attachments'] = {
+        'images': [
+          for (var i = 0; i < 2; i++) {'data': 'AQID'}
+        ],
+      };
+      final outbox = MemoryOutbox(const [])
+        ..add(json, filePath: 'plugin-images.json');
+      final result =
+          await uploader((_) async => http.Response(reply, 200)).upload(outbox);
+      expect(result.sent, 0);
+      expect(result.remaining, 1);
+      expect(outbox.reports, hasLength(1));
+      final retry = await uploader(
+              (_) async => http.Response('{"success":true,"images":2}', 200))
+          .upload(outbox);
+      expect(retry.sent, 1);
+      expect(outbox.reports, isEmpty);
+    });
+  }
+
   test('product בקובץ מהכונן אינו נשלח (דיווח של אוצריא)', () async {
     final json = reportJson(
       'app1',

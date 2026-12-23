@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:error_reports_manager/error_reports_manager.dart';
 import 'package:flutter/foundation.dart';
@@ -128,7 +129,15 @@ class ErrorReportsController extends ChangeNotifier
     required String reportType,
     required String details,
     String? reporterEmail,
+    List<AppReportImage> images = const [],
   }) async {
+    final imageBytes =
+        images.fold<int>(0, (sum, image) => sum + image.bytes.length);
+    if (images.length > AppReportImage.maxCount ||
+        images.any((image) => image.bytes.length > AppReportImage.maxBytes) ||
+        imageBytes > AppReportImage.maxTotalBytes) {
+      throw ArgumentError.value(images.length, 'images', 'over the size limit');
+    }
     final record = PluginReportRecord(
       reportId: AppReport.generateReportId(),
       pluginUid: pluginUid,
@@ -139,10 +148,10 @@ class ErrorReportsController extends ChangeNotifier
       reporterEmail: reporterEmail?.trim(),
       platform: Platform.operatingSystem,
       createdAt: DateTime.now(),
+      images: images,
     );
-    await outbox.write(
-      'plugin-${record.reportId}',
-      OutboxReport.encodeFile(OutboxReport.fileJson(
+    final bytes = await Isolate.run(
+      () => OutboxReport.encodeFile(OutboxReport.fileJson(
         reportId: 'plugin-${record.reportId}',
         bookTitle: pluginName,
         createdAt: record.createdAt.toUtc().toIso8601String(),
@@ -151,6 +160,7 @@ class ErrorReportsController extends ChangeNotifier
         autoUpload: true,
       )),
     );
+    await outbox.write('plugin-${record.reportId}', bytes);
     await refreshOutbox();
     return 'plugin-${record.reportId}';
   }

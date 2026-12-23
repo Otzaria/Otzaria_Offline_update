@@ -337,12 +337,14 @@ class ErrorReportUploader {
     Completer<void> abort, {
     required bool linkTarget,
   }) async {
-    final timeout = report.endpoint.path == '/api/app-reports' &&
-            (report.hasImages ||
-                report.hasMinidump ||
-                body.length > AppReport.maxBodyBytes)
-        ? requestTimeoutWithImages
-        : requestTimeout;
+    final path = report.endpoint.path;
+    final timeout =
+        (path == '/api/app-reports' || path == '/api/plugin-reports') &&
+                (report.hasImages ||
+                    report.hasMinidump ||
+                    body.length > AppReport.maxBodyBytes)
+            ? requestTimeoutWithImages
+            : requestTimeout;
     final request = http.AbortableRequest(
       'POST',
       report.endpoint,
@@ -365,7 +367,10 @@ class ErrorReportUploader {
     return _Attempt(
       status,
       responseBody.length > 200 ? responseBody.substring(0, 200) : responseBody,
-      accepted: _isProtocolSuccess(responseBody) &&
+      accepted: _isProtocolSuccess(responseBody,
+              expectedImages: path == '/api/plugin-reports' && report.hasImages
+                  ? (report.imageCount > 0 ? report.imageCount : 1)
+                  : null) &&
           (!linkTarget || _hasField(responseBody, 'link_target_supported')),
       kindRejected: _rejectsReportKind(status, responseBody),
       rejectedField: status == 422 ? _rejectedField(responseBody) : null,
@@ -373,10 +378,14 @@ class ErrorReportUploader {
     );
   }
 
-  static bool _isProtocolSuccess(String body) {
+  static bool _isProtocolSuccess(String body, {int? expectedImages}) {
     try {
       final json = jsonDecode(body);
-      return json is Map && json['success'] == true;
+      return json is Map &&
+          json['success'] == true &&
+          (expectedImages == null ||
+              (json['images'] is int &&
+                  (json['images'] as int) >= expectedImages));
     } on FormatException {
       return false;
     }
@@ -519,6 +528,7 @@ class ErrorReportUploader {
           DirectoryReportOutbox.fileNameFor(outboxId),
         ),
         hasImages: item.hasImages,
+        imageCount: item.imageCount,
         hasMinidump: item.hasMinidump,
         isLinkTarget: item.isLinkTarget,
         autoUpload: item.autoUpload,

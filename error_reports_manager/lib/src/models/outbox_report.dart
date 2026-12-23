@@ -13,6 +13,7 @@ class OutboxReport {
     required this.filePath,
     this.createdAt,
     this.hasImages = false,
+    this.imageCount = 0,
     this.hasMinidump = false,
     this.isLinkTarget = false,
     this.autoUpload = false,
@@ -56,6 +57,7 @@ class OutboxReport {
   final DateTime? createdAt;
 
   final bool hasImages;
+  final int imageCount;
   final bool hasMinidump;
   final bool isLinkTarget;
   final bool autoUpload;
@@ -93,6 +95,7 @@ class OutboxReport {
       createdAt: created is String ? DateTime.tryParse(created) : null,
       filePath: filePath,
       hasImages: images is List && images.isNotEmpty,
+      imageCount: images is List ? images.length : 0,
       hasMinidump: attachments is Map && attachments['minidump'] != null,
       isLinkTarget: body['report_kind'] == 'link_target',
       autoUpload: json['auto_upload'] == true,
