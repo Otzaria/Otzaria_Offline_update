@@ -95,7 +95,9 @@ String? customAppOnlineLabel(
   final t = context.strings.customApps;
   final id = app.descriptor.id;
 
-  if (controller.onlineUnavailable.contains(id)) return t.onlineUnavailable;
+  if (controller.onlineUnavailable.contains(id)) {
+    return controller.onlineFailureText(id) ?? t.onlineUnavailable;
+  }
   final online = controller.onlineVersions[id];
   if (online == null) return null;
   return customAppOnlineIsNewer(online, app.storedInstaller?.version)

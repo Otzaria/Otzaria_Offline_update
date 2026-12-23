@@ -396,9 +396,10 @@ class _CustomAppsScreenState extends State<CustomAppsScreen> {
     if (result.checked == 0) return;
     final t = AppL10n.strings.customApps;
 
-    // כולן נכשלו = אין רשת. זו התשובה השלמה, ואין מה להוסיף עליה.
+    // כולן נכשלו = אין רשת, אלא אם ידוע למה (גיטהאב הגביל בקשות, #414).
+    final reason = _c.onlineFailureSummary;
     if (result.failed == result.checked) {
-      UiSnack.showError(t.checkAllOnlineAllFailed);
+      UiSnack.showError(reason ?? t.checkAllOnlineAllFailed);
       return;
     }
     final summary = result.updates > 0
@@ -406,7 +407,9 @@ class _CustomAppsScreenState extends State<CustomAppsScreen> {
         : t.checkAllOnlineNoUpdates(result.checked);
     // "אין עדכונים" על תוכנות שכלל לא נבדקו הוא בדיוק מה שמטעה.
     final text = result.failed > 0
-        ? '$summary ${t.checkAllOnlineSomeFailed(result.failed)}'
+        ? [summary, t.checkAllOnlineSomeFailed(result.failed), reason]
+            .nonNulls
+            .join(' ')
         : summary;
     if (result.updates > 0) {
       UiSnack.show(text);
@@ -441,14 +444,19 @@ class _CustomAppsScreenState extends State<CustomAppsScreen> {
     }
     if (result.checked == 0 && result.notChecked == 0) return;
 
-    // לא נבדקה אף אחת = אין רשת. אין טעם לומר "אין מה להוריד" על כך.
+    // לא נבדקה אף אחת = אין רשת, אלא אם ידוע למה (גיטהאב הגביל בקשות,
+    // #414). אין טעם לומר "אין מה להוריד" על כך.
+    final reason = _c.onlineFailureSummary;
     if (result.checked == 0) {
-      UiSnack.showError(t.checkAllOnlineAllFailed);
+      UiSnack.showError(reason ?? t.checkAllOnlineAllFailed);
       return;
     }
     // מה שלא נבדק נאמר בכל מקרה: "הכול מעודכן" על תוכנות שלא נבדקו מטעה.
     final notChecked = result.notChecked > 0
-        ? ' ${t.checkAllOnlineSomeFailed(result.notChecked)}'
+        ? ' ${[
+            t.checkAllOnlineSomeFailed(result.notChecked),
+            reason
+          ].nonNulls.join(' ')}'
         : '';
     if (result.downloaded == 0 && result.failed == 0) {
       UiSnack.showSuccess(

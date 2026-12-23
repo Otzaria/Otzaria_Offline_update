@@ -29,6 +29,8 @@ import 'package:launcher_app/src/services/app_logger.dart';
 import 'package:launcher_app/src/services/byte_size.dart';
 import 'package:launcher_app/src/services/custom_app_detection_snapshot.dart';
 import 'package:launcher_app/src/widgets/widgets_exports.dart';
+import 'package:otzaria_downloads/otzaria_downloads.dart'
+    show GithubRateLimitException;
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_manager/otzaria_manager.dart';
 import 'package:path/path.dart' as p;
@@ -2366,6 +2368,190 @@ void main() {
       expect(result.downloaded, 1);
     });
 
+    // #414: מחשב מחובר שגיטהאב הגביל זמנית את הבקשות ממנו אינו "בלי רשת".
+    GithubRateLimitException rateLimited() => GithubRateLimitException(
+          uri: Uri.parse('https://api.github.com/repos/someone/their-app'),
+          statusCode: 403,
+          retryAfter: const Duration(minutes: 29),
+        );
+
+    Widget detailOf(CustomAppsController c) => CustomAppDetailView(
+          controller: c,
+          app: c.apps.first,
+          readOnly: false,
+          onInstall: () {},
+          onLaunch: () {},
+          onDownload: () {},
+          onPickLocation: () {},
+          onCategorySelected: (_) {},
+        );
+
+    testWidgets(
+        '#414: הגבלת בקשות של גיטהאב מוצגת בדף התוכנה ובסיכום, לא "אין רשת"',
+        (tester) async {
+      final t = stringsOf().customApps;
+      final limit = rateLimited();
+      late CustomAppsController c;
+      await tester.runAsync(() async {
+        final built = await fakeController({'a': '2.0'}, ids: ['a', 'b']);
+        c = built.controller;
+        built.fake.failWith['a'] = limit;
+        built.fake.failWith['b'] = limit;
+      });
+      addTearDown(c.dispose);
+      useViewSize(tester, const Size(1400, 2800));
+      await tester.pumpWidget(wrap(
+        CustomAppsScreen(controller: c),
+        navigatorKey: navigatorKey,
+      ));
+
+      await tester.tap(find.text(t.checkAllOnlineButton));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      await tester.pump();
+
+      expect(limit.message, contains('29'));
+      expect(c.onlineUnavailable, {'a', 'b'});
+      expect(c.onlineFailureText('a'), limit.message);
+      expect(find.text(t.checkAllOnlineAllFailed), findsNothing);
+      expect(find.text(limit.message), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+
+      // דף התוכנה: שורת "ברשת" ובדיקה יחידה אומרות אותו דבר.
+      await tester.pumpWidget(wrap(detailOf(c), navigatorKey: navigatorKey));
+      expect(find.text(t.onlineUnavailable), findsNothing);
+      expect(find.text(limit.message), findsOneWidget);
+      await tester.tap(find.text(t.checkOnlineButton));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(limit.message), findsNWidgets(2));
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('#414: כשל רשת אמיתי שומר על "אין חיבור לרשת"', (tester) async {
+      final t = stringsOf().customApps;
+      late CustomAppsController c;
+      await tester.runAsync(() async {
+        final built = await fakeController({}, ids: ['a']);
+        c = built.controller;
+        built.fake.failFor.add('a');
+      });
+      addTearDown(c.dispose);
+      useViewSize(tester, const Size(1400, 2800));
+      await tester.pumpWidget(wrap(
+        CustomAppsScreen(controller: c),
+        navigatorKey: navigatorKey,
+      ));
+
+      await tester.tap(find.text(t.checkAllOnlineButton));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      await tester.pump();
+
+      expect(c.onlineFailureText('a'), isNull);
+      expect(c.onlineFailureSummary, isNull);
+      expect(find.text(t.checkAllOnlineAllFailed), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+
+      await pumpScreen(tester, detailOf(c));
+      expect(find.text(t.onlineUnavailable), findsOneWidget);
+    });
+
+    testWidgets('#414: הסיבה מוצגת בשפה שנבחרה גם אחרי החלפת שפה', (
+      tester,
+    ) async {
+      final limit = rateLimited();
+      late CustomAppsController c;
+      await tester.runAsync(() async {
+        final built = await fakeController({'a': '2.0'}, ids: ['a']);
+        c = built.controller;
+        built.fake.failWith['a'] = limit;
+        await c.load();
+        await c.checkAllOnline();
+      });
+      addTearDown(c.dispose);
+      addTearDown(() => AppL10n.use(AppLanguage.hebrew));
+
+      final hebrew = c.onlineFailureText('a');
+      AppL10n.use(AppLanguage.english);
+      final english = c.onlineFailureText('a');
+
+      expect(
+          hebrew,
+          AppL10n.stringsFor(AppLanguage.hebrew)
+              .appDomain
+              .githubRateLimited(29));
+      expect(
+          english,
+          AppL10n.stringsFor(AppLanguage.english)
+              .appDomain
+              .githubRateLimited(29));
+      expect(english, isNot(hebrew));
+    });
+
+    testWidgets('#414: הגבלה בתוכנה אחת מתווספת לסיכום של "לא נבדקו"', (
+      tester,
+    ) async {
+      final t = stringsOf().customApps;
+      final limit = rateLimited();
+      late CustomAppsController c;
+      await tester.runAsync(() async {
+        final built = await fakeController(
+          {'ok': '1.4.2'},
+          ids: ['ok', 'limited'],
+        );
+        c = built.controller;
+        built.fake.failWith['limited'] = limit;
+      });
+      addTearDown(c.dispose);
+      useViewSize(tester, const Size(1400, 2800));
+      await tester.pumpWidget(wrap(
+        CustomAppsScreen(controller: c),
+        navigatorKey: navigatorKey,
+      ));
+
+      await tester.tap(find.text(t.downloadAllButton));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      await tester.pump();
+
+      expect(
+        find.text('${t.downloadAllNothingNew(1)} '
+            '${t.checkAllOnlineSomeFailed(1)} ${limit.message}'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    // #414: בדיקה שנכשלה (המחשב היה מנותק) אינה תשובה — "הורדת כל העדכונים"
+    // בודקת אותה שוב, ולא עונה "לא נבדק" על מחשב שכבר מחובר.
+    testWidgets('#414: הורדה מרוכזת בודקת שוב תוכנה שהבדיקה שלה נכשלה', (
+      tester,
+    ) async {
+      late CustomAppsBatchDownloadResult result;
+      late _FakeManager fake;
+      late Set<String> unavailableBefore;
+      await tester.runAsync(() async {
+        final built = await fakeController({'a': '2.0.0'}, ids: ['a']);
+        fake = built.fake;
+        fake.failFor.add('a');
+        await built.controller.load();
+        await built.controller.checkAllOnline();
+        unavailableBefore = {...built.controller.onlineUnavailable};
+        fake.failFor.clear(); // המחשב התחבר.
+        result = await built.controller.downloadAllOutdated();
+        built.controller.dispose();
+      });
+
+      expect(unavailableBefore, {'a'});
+      expect(fake.peeked, ['a', 'a']);
+      expect(fake.downloaded, ['a']);
+      expect(result.notChecked, 0);
+      expect(result.checked, 1);
+      expect(result.downloaded, 1);
+    });
+
     testWidgets('ההורדה מקבלת את ה-release שהבדיקה מצאה ואינה שואלת שוב', (
       tester,
     ) async {
@@ -3341,6 +3527,9 @@ class _FakeManager extends CustomAppsManager {
   /// מזהים שהבדיקה שלהם תיכשל — כמו מחשב בלי רשת.
   final Set<String> failFor = {};
 
+  /// מזהים שהבדיקה שלהם תיכשל בחריג מסוים — למשל הגבלת בקשות של גיטהאב.
+  final Map<String, Object> failWith = {};
+
   /// מה שהורד בפועל. זו הטענה שנבדקת: רק מה שיש בו חדש.
   final List<String> downloaded = [];
 
@@ -3367,6 +3556,7 @@ class _FakeManager extends CustomAppsManager {
     if (peekGate case final gate?) await gate.future;
     CustomAppDownloadCancelled.check(isCancelled);
     if (failFor.contains(descriptor.id)) throw const SocketException('אין רשת');
+    if (failWith[descriptor.id] case final error?) throw error;
     final version = online[descriptor.id];
     return version == null
         ? null
