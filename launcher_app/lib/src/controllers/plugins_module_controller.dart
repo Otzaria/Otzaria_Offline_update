@@ -1721,6 +1721,19 @@ class PluginsModuleController extends ChangeNotifier
           if (pluginsIn(category).any(inActiveSection)) category,
       ];
 
+  /// המונה שעל שבב קטגוריה (`null` = "הכול"): תוספי הלשונית שעונים גם
+  /// לחיפוש. בלי החיפוש השבב הבטיח תוצאות שהלחיצה עליו לא מציגה (#479).
+  int countIn(PluginStoreCategory? category) {
+    final query = normalizeStoreQuery(search);
+    return (category == null ? plugins : pluginsIn(category))
+        .where(
+          (plugin) =>
+              inActiveSection(plugin) &&
+              (query.isEmpty || _matchesQuery(plugin, query)),
+        )
+        .length;
+  }
+
   PluginStoreCategory? categoryBySlug(String slug) {
     for (final category in categories) {
       if (category.slug == slug) return category;
