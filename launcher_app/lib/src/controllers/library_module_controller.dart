@@ -101,6 +101,7 @@ class LibraryModuleController extends ChangeNotifier
     Future<String?> Function()? otzariaAppVersion,
     Future<String?> Function()? mirroredOtzariaUpdate,
     Future<int?> Function()? mirroredReadableDbSchema,
+    Future<Set<String>> Function()? mirroredAppTags,
     OtzariaInstanceLock? instanceLock,
     bool mirrorReadOnly = false,
     OtzariaLibraryHandoffPort? otzariaHandoff,
@@ -118,6 +119,7 @@ class LibraryModuleController extends ChangeNotifier
               otzariaLaunchPath: otzariaLaunchPath,
               otzariaAppVersion: otzariaAppVersion,
               mirroredReadableDbSchema: mirroredReadableDbSchema,
+             mirroredAppTags: mirroredAppTags,
               instanceLock: instanceLock,
               mirrorReadOnly: mirrorReadOnly,
               partsScratchReserveBytes: partsScratchReserveBytes,
@@ -371,6 +373,8 @@ class LibraryModuleController extends ChangeNotifier
   String get companionsMirrorDir => _manager.companionsMirrorDir;
 
   String get semanticMirrorDir => _manager.semanticMirrorDir;
+
+  String get keyedVectorsMirrorDir => _manager.keyedVectorsMirrorDir;
 
   bool semanticPending = false;
   bool semanticConsentGranted = false;

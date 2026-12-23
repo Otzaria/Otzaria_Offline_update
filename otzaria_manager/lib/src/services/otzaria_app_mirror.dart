@@ -100,6 +100,14 @@ class OtzariaAppMirror {
             .where((entry) => entry.value['source'] == 'github-latest'),
       ));
 
+  /// Every Otzaria release the drive carries, for any platform.
+  Future<Set<String>> tagNames() async => {
+        for (final arch in OtzariaArch.values)
+          for (final entry in (await load(arch: arch)).all)
+            entry.release.tagName,
+        ...await otherPlatformTagNames(),
+      };
+
   Future<Map<String, dynamic>?> _readMetadata() async {
     final file = File(_metadataPath);
     if (!await file.exists()) return null;

@@ -32,13 +32,14 @@ String _sha(List<int> bytes) => crypto.sha256.convert(bytes).toString();
 /// A small stand-in for a catalogue model: tiny files whose size and SHA-256
 /// are consistent with a `model.json` the real parser accepts.
 class FixtureModel {
-  FixtureModel([this.variant = 'a']);
+  FixtureModel([this.variant = 'a', this.prefixEnd = '-windows-']);
 
   final String variant;
+  final String prefixEnd;
 
   String get id => 'fake-$variant';
   String get familyId => 'otzaria/Fake-$variant';
-  String get prefix => 'vectors-fake-$variant-windows-';
+  String get prefix => 'vectors-fake-$variant$prefixEnd';
   String get baseUrl =>
       'https://github.com/Otzaria/otzaria-semantic-search/releases/download/model-fake-$variant';
   String get folder => 'semantic-catalog-$id';

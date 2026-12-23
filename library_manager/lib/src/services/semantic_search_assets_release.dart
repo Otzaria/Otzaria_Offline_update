@@ -16,7 +16,10 @@ typedef _Release = ({
   Map<String, Map> assets,
   Map manifest,
   String digest,
+  Object? notes,
 });
+
+typedef _DownloadJob = ({SemanticAsset file, String url, String dest});
 
 typedef _Published = ({_Release release, String libraryTag, int version});
 
