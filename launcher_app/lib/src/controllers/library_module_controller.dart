@@ -244,6 +244,16 @@ class LibraryModuleController extends ChangeNotifier
   /// את הספרייה — "עדכון כאן" מתקין אותו לפניה.
   bool awaitsOtzariaUpdate = false;
 
+  /// המסד מעודכן, ורק החיפוש החכם מחכה לאוצריא חדשה יותר.
+  bool get semanticWaitsForApp {
+    final smart = _lastCheck?.semanticStatus;
+    return awaitsOtzariaUpdate &&
+        status == LibraryModuleStatus.upToDate &&
+        (smart?.state == SmartSearchState.unsupported ||
+            (smart?.state == SmartSearchState.unverified &&
+                smart?.error == null));
+  }
+
   String? _awaitedOtzariaVersion;
 
   String? get _otzariaFirstMessage {

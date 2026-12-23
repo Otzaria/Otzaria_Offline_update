@@ -80,6 +80,8 @@ class _Library implements UpdateHereLibrary {
   @override
   bool awaitsAppUpdate = false;
   @override
+  bool semanticWaitsForApp = false;
+  @override
   bool smartSearchOnly = false;
 
   @override
@@ -1286,6 +1288,21 @@ void main() {
 
         expect(task()!.libraryDriveReleased, isFalse);
       });
+    });
+
+    test('רק החיפוש החכם מחכה לתוכנה — המשימה אינה מציגה גרסת ספרייה',
+        () async {
+      library
+        ..hasUpdateAvailable = false
+        ..awaitsAppUpdate = true
+        ..semanticWaitsForApp = true
+        ..estimate = (low: 1, high: 2)
+        ..recheckSucceeds = false;
+      app.hasUpdateAvailable = true;
+      await flow.run(const [GuidanceItem.app, GuidanceItem.library]);
+      expect(task()!.libraryVersion, isNull);
+      expect(task()!.libraryMinutes, isNull);
+      expect(task()!.librarySmartSearch, isTrue);
     });
 
     group('רק קובצי החיפוש החכם ממתינים', () {

@@ -54,6 +54,9 @@ abstract interface class UpdateHereLibrary {
   /// נבדקת מחדש רק אחרי שהתוכנה מותקנת.
   bool get awaitsAppUpdate;
 
+  /// המסד מעודכן, ורק החיפוש החכם מחכה לאוצריא חדשה יותר.
+  bool get semanticWaitsForApp;
+
   /// ממתינים רק קובצי החיפוש החכם: אוצריא מתקינה אותם, ולכלי אין מה להחיל.
   bool get smartSearchOnly;
 
@@ -300,15 +303,18 @@ class UpdateHereFlow {
             (library.awaitsAppUpdate && app.hasUpdateAvailable));
     final smartSearch =
         libraryUpdate && !fullLibrary && library.smartSearchOnly;
+    final semanticWaits = !fullLibrary && library.semanticWaitsForApp;
     final id = _tasks.startUpdateHere(
       stages,
       firstInstall: !app.isInstalled,
       appVersion: hasApp ? app.versionToInstall : null,
-      libraryVersion:
-          libraryUpdate && !smartSearch ? library.targetVersion : null,
-      libraryMinutes:
-          libraryUpdate ? library.applyEstimate(full: fullLibrary) : null,
-      librarySmartSearch: smartSearch,
+      libraryVersion: libraryUpdate && !smartSearch && !semanticWaits
+          ? library.targetVersion
+          : null,
+      libraryMinutes: libraryUpdate && !semanticWaits
+          ? library.applyEstimate(full: fullLibrary)
+          : null,
+      librarySmartSearch: smartSearch || semanticWaits,
       account: hasApp && app.elevatedAsOtherUser ? app.adminAccount : null,
       pluginNames: stages.contains(GuidanceItem.plugins)
           ? plugins.deliverableUpdates
@@ -496,9 +502,10 @@ class UpdateHereFlow {
           GuidanceItem.library,
           StageOutcome.skipped,
           // אוצריא מצהירה מה היא מתקינה מהכונן רק אחרי שנפתחה.
-          note: _tasks.updateTask!.librarySmartSearch
-              ? AppL10n.strings.task.smartSearchAfterAppOpens
-              : library.semanticNote,
+          note: library.semanticNote ??
+              (_tasks.updateTask!.librarySmartSearch
+                  ? AppL10n.strings.task.smartSearchAfterAppOpens
+                  : null),
         );
         return true;
       }

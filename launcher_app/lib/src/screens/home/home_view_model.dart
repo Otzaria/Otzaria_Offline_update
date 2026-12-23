@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_manager/otzaria_manager.dart'
     show OtzariaUpdateCheckResult;
 import 'package:path/path.dart' as p;
@@ -161,6 +162,13 @@ class HomeViewModel {
   final int? libraryHereVersion;
   final bool libraryFreshInstall;
   final int? driveLibraryVersion;
+
+  /// `null` כשהגרסה בכונן אינה חדשה מזו שבמחשב.
+  int? get newerDriveLibraryVersion {
+    final drive = driveLibraryVersion;
+    final here = libraryHereVersion;
+    return drive != null && here != null && drive <= here ? null : drive;
+  }
 
   /// בכונן יש רק קבצים נלווים לספרייה, בלי גרסת מסד חדשה.
   final String? driveCompanionNames;
@@ -396,8 +404,11 @@ HomeViewModel homeViewModelOf(AppSession s) {
     libraryHereVersion: library.localVersion,
     libraryFreshInstall: library.isFreshInstall,
     driveLibraryVersion: library.targetVersion,
-    driveCompanionNames:
-        library.companionsOnly ? library.pendingCompanionNames : null,
+    driveCompanionNames: library.companionsOnly
+        ? library.pendingCompanionNames
+        : libraryWaitsForApp(facts) && library.semanticWaitsForApp
+            ? AppL10n.strings.libraryDomain.companionSemanticName
+            : null,
     onlineLibraryVersion:
         library.hasOnlineLibraryUpdate ? library.onlineUpdateVersion : null,
     onlineLibraryLatest:
