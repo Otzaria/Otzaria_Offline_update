@@ -72,11 +72,12 @@ class InstalledPluginsScanner {
     if (root == null) return InstalledPluginsState.empty;
     debugPathGuard?.call(root);
 
-    final registered = await _readRegistry(root);
+    final (registered, fallback) = await _readRegistry(root);
     if (registered != null) return registered;
 
+    final source = 'directories $root ($fallback)';
     final dir = Directory(root);
-    if (!await dir.exists()) return InstalledPluginsState.empty;
+    if (!await dir.exists()) return InstalledPluginsState(source: source);
 
     final result = <String, String>{};
     try {
@@ -86,21 +87,26 @@ class InstalledPluginsScanner {
         if (version != null) result[p.basename(entry.path)] = version;
       }
     } on FileSystemException {
-      return InstalledPluginsState(versions: result);
+      return InstalledPluginsState(versions: result, source: source);
     }
-    return InstalledPluginsState(versions: result);
+    return InstalledPluginsState(versions: result, source: source);
   }
 
-  Future<InstalledPluginsState?> _readRegistry(String installedDir) async {
+  Future<(InstalledPluginsState?, String)> _readRegistry(
+    String installedDir,
+  ) async {
     final locate = locatePluginsDb;
-    if (locate == null) return null;
+    if (locate == null) return (null, 'no registry locator');
     try {
       final dbPath = await locate(p.dirname(p.dirname(installedDir)));
-      if (dbPath == null) return null;
+      if (dbPath == null) return (null, 'registry not found');
       debugPathGuard?.call(dbPath);
-      return await Isolate.run(() => readInstalledPluginsRegistry(dbPath));
-    } catch (_) {
-      return null;
+      final state = await Isolate.run(
+        () => readInstalledPluginsRegistry(dbPath),
+      );
+      return (state, 'no registry table in $dbPath');
+    } catch (error) {
+      return (null, 'registry unreadable: $error');
     }
   }
 

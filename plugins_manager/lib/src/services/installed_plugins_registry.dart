@@ -9,6 +9,7 @@ class InstalledPluginsState {
     this.versions = const {},
     this.disabled = const {},
     this.development = const {},
+    this.source = '',
   });
 
   static const empty = InstalledPluginsState();
@@ -16,10 +17,14 @@ class InstalledPluginsState {
   final Map<String, String> versions;
   final Set<String> disabled;
   final Set<String> development;
+
+  /// מאיפה נקראו הגרסאות, לאבחון בלבד.
+  final String source;
 }
 
 const Set<String> _developmentSources = {'development', 'localhost_dev'};
 
+/// זורק כשהמסד קיים ולא נקרא, כדי שהסורק יוכל לרשום למה.
 InstalledPluginsState? readInstalledPluginsRegistry(String dbPath) {
   if (!File(dbPath).existsSync()) return null;
   Database? db;
@@ -59,9 +64,8 @@ InstalledPluginsState? readInstalledPluginsRegistry(String dbPath) {
       versions: versions,
       disabled: disabled,
       development: development,
+      source: 'registry $dbPath',
     );
-  } catch (_) {
-    return null;
   } finally {
     db?.close();
   }
