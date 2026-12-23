@@ -1668,15 +1668,25 @@ class PluginsModuleController extends ChangeNotifier
               : PluginStoreSection.verified)
           .length;
 
-  List<StorePlugin> _filterIn(PluginStoreSection shown) {
+  List<StorePlugin> _filterIn(PluginStoreSection shown) => _sorted(
+        _matching(
+          shown,
+          categoryFilter == null ? null : categoryBySlug(categoryFilter!),
+        ).toList(growable: false),
+      );
+
+  /// מה שהסינון הנוכחי מציג בלשונית [shown] כשהקטגוריה היא [category]
+  /// (`null` = "הכול"): חיפוש, מותקנים, יציבות ותגית.
+  Iterable<StorePlugin> _matching(
+    PluginStoreSection shown,
+    PluginStoreCategory? category,
+  ) {
     final query = normalizeStoreQuery(search);
-    final category =
-        categoryFilter == null ? null : categoryBySlug(categoryFilter!);
     final members = category?.pluginIds.toSet();
     final newIds = installFilter == PluginInstallFilter.newOnes
         ? _newForStoreIds
         : const <String>{};
-    return _sorted(plugins.where((plugin) {
+    return plugins.where((plugin) {
       if (hasSections && plugin.section != shown) return false;
       if (members != null && !members.contains(plugin.id)) return false;
       if (!_passesInstallFilter(plugin, newIds)) return false;
@@ -1692,7 +1702,7 @@ class PluginsModuleController extends ChangeNotifier
         return false;
       }
       return query.isEmpty || _matchesQuery(plugin, query);
-    }).toList(growable: false));
+    });
   }
 
   /// מיון יורד לפי תאריך; תוסף בלי תאריך (קטלוג ישן) בסוף. שוויון שומר על
@@ -1720,6 +1730,12 @@ class PluginsModuleController extends ChangeNotifier
         for (final category in categories)
           if (pluginsIn(category).any(inActiveSection)) category,
       ];
+
+  /// המונה שעל שבב קטגוריה (`null` = "הכול"): כמה תוספים הלחיצה עליו תציג
+  /// עם החיפוש ושאר המסננים. בלעדיהם השבב הבטיח תוצאות שהלחיצה לא מציגה
+  /// (#479).
+  int countIn(PluginStoreCategory? category) =>
+      _matching(section, category).length;
 
   PluginStoreCategory? categoryBySlug(String slug) {
     for (final category in categories) {
