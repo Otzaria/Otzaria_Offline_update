@@ -170,8 +170,12 @@ void main() {
 
   test('a release without a vectors manifest is not published yet', () async {
     final client = apiOnlyClient(
-      (_) async => http.Response(
-        jsonEncode({'tag_name': '${fixtureModel.prefix}$tag', 'assets': []}),
+      (request) async => http.Response(
+        jsonEncode(
+          request.url.path.endsWith('/releases')
+              ? const <Object>[]
+              : {'tag_name': '${fixtureModel.prefix}$tag', 'assets': []},
+        ),
         200,
       ),
     );

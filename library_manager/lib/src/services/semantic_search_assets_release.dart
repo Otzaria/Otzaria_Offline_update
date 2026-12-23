@@ -18,6 +18,8 @@ typedef _Release = ({
   String digest,
 });
 
+typedef _Published = ({_Release release, String libraryTag, int version});
+
 class _Unusable extends FormatException {
   const _Unusable(super.message);
 }

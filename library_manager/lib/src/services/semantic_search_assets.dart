@@ -176,6 +176,10 @@ class SemanticSearchAssets {
         release['assets'] is! List) {
       _invalid();
     }
+    return _releaseOf(release, releaseTag);
+  }
+
+  _Release _releaseOf(Map release, String releaseTag) {
     final manifests = <Map>[];
     final assets = <String, Map>{};
     for (final asset in release['assets'] as List) {
@@ -210,6 +214,115 @@ class SemanticSearchAssets {
       digest: _publishedManifestSha(manifest, release['body']),
     );
   }
+
+  /// The release of [libraryTag]; else the newest one published for an older
+  /// library version, which still beats the set a computer already holds.
+  Future<_Published?> _findRelease(String prefix, String libraryTag) async {
+    final version = _version(libraryTag);
+    _NoManifest? unfinished;
+    try {
+      final exact = await _fetchRelease('$prefix$libraryTag');
+      if (exact != null) {
+        return (release: exact, libraryTag: libraryTag, version: version);
+      }
+    } on _NoManifest catch (error) {
+      unfinished = error;
+    }
+    final older = await _olderRelease(prefix, version);
+    if (older == null && unfinished != null) throw unfinished;
+    return older;
+  }
+
+  static const _releasePages = 3;
+
+  Future<_Published?> _olderRelease(String prefix, int before) async {
+    final found = <({Map release, String libraryTag, int version})>[];
+    for (var page = 1; page <= _releasePages; page++) {
+      final response = await githubGet(
+        _client,
+        Uri.parse(
+          'https://api.github.com/repos/Otzaria/SeforimLibrary/releases'
+          '?per_page=100&page=$page',
+        ),
+        timeout: timeout,
+      );
+      if (response.statusCode == 404) return null;
+      if (response.statusCode != 200) {
+        _httpFailure(response.statusCode);
+      }
+      final Object? releases;
+      try {
+        releases = decodeGithubJson(response);
+      } on FormatException {
+        throw _HttpFailure(
+          AppL10n.strings.libraryDomain.companionAssetMissingInRelease(_name),
+        );
+      }
+      if (releases is! List) _invalid();
+      for (final release in releases) {
+        if (release is! Map || release['draft'] == true) continue;
+        final tag = release['tag_name'];
+        if (tag is! String || !tag.startsWith(prefix)) continue;
+        final libraryTag = tag.substring(prefix.length);
+        final version = _tagVersion(libraryTag);
+        if (version == null || version >= before) continue;
+        if (release['assets'] is! List) continue;
+        found.add((release: release, libraryTag: libraryTag, version: version));
+      }
+      if (releases.length < 100) break;
+    }
+    found.sort((a, b) {
+      final version = b.version.compareTo(a.version);
+      return version != 0 ? version : b.libraryTag.compareTo(a.libraryTag);
+    });
+    for (final entry in found) {
+      try {
+        return (
+          release: _releaseOf(entry.release, '$prefix${entry.libraryTag}'),
+          libraryTag: entry.libraryTag,
+          version: entry.version,
+        );
+      } on FormatException {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  /// The drive's own set, when a fallback to [published] would downgrade it.
+  Future<_Meta?> _driveBeats(
+    String mirrorDir,
+    _Published published,
+    int version,
+    SemanticModelSpec spec,
+  ) async {
+    if (published.version == version) return null;
+    final meta = (await _readDrive(mirrorDir)).meta;
+    if (meta == null ||
+        meta.releasePrefix != spec.releasePrefix ||
+        meta.libraryVersion <= published.version ||
+        meta.libraryVersion > version) {
+      return null;
+    }
+    final held = await _load(mirrorDir, meta.libraryVersion, spec);
+    return held == null ? null : meta;
+  }
+
+  /// A newer installed set stays. One of another identity gives way only to
+  /// the drive's exact set for this library.
+  static bool _newerInstalled(
+    SemanticInstalledSet live,
+    SemanticModelSpec spec,
+    _Meta meta,
+    int libraryVersion,
+  ) =>
+      live.windows &&
+      live.familyId == spec.familyId &&
+      (live.chunkingIdentity ?? spec.chunkingIdentity) ==
+          spec.chunkingIdentity &&
+      live.libraryVersion > meta.libraryVersion &&
+      (live.identityDigest == meta.identityDigest ||
+          meta.libraryVersion < libraryVersion);
 
   Map _publishedAsset(Map<String, Map> assets, SemanticAsset file) {
     final asset = assets[file.name];
@@ -394,37 +507,53 @@ class SemanticSearchAssets {
       _peekedPendingBytes = 0;
       return false;
     }
-    final _Release? fetched;
+    final _Published? published;
     try {
-      fetched = await _fetchRelease('${spec.releasePrefix}$libraryTag');
+      published = await _findRelease(spec.releasePrefix, libraryTag);
     } on _NoManifest {
       _peekedNotPublished = version;
       _peekedPendingBytes = 0;
       return false;
     }
-    if (fetched == null) {
+    if (published == null) {
       _peekedNotPublished = version;
+      _peekedPendingBytes = 0;
+      return false;
+    }
+    final fetched = published.release;
+    final dataTag = published.libraryTag;
+    final dataVersion = published.version;
+    if (await _driveBeats(mirrorDir, published, version, spec) != null) {
       _peekedPendingBytes = 0;
       return false;
     }
     final remote = fetched.manifest;
     final recorded = await _recorded(mirrorDir, fetched);
     if (recorded != null) {
-      _peekedIncompatibility = recorded;
+      if (dataVersion == version) {
+        _peekedIncompatibility = recorded;
+      } else {
+        _peekedNotPublished = version;
+      }
       _peekedPendingBytes = 0;
       return false;
     }
     bool sameBase(_Meta? meta) =>
         meta != null &&
         meta.releasePrefix == spec.releasePrefix &&
-        meta.libraryTag == libraryTag &&
+        meta.libraryTag == dataTag &&
         meta.base.name == remote['name'] &&
         meta.base.size == remote['size'] &&
-        meta.base.sha256 == fetched!.digest;
+        meta.base.sha256 == fetched.digest;
     SemanticEngineIncompatibleException? held;
     ({_Meta meta, _LoadedUnit unit})? local;
     try {
-      local = await _load(mirrorDir, version, spec, reportIncompatible: true);
+      local = await _load(
+        mirrorDir,
+        dataVersion,
+        spec,
+        reportIncompatible: true,
+      );
     } on SemanticEngineIncompatibleException catch (fault) {
       held = fault;
     }
@@ -437,13 +566,22 @@ class SemanticSearchAssets {
       try {
         await _remote(
           fetched,
-          libraryTag: libraryTag,
-          version: version,
+          libraryTag: dataTag,
+          version: dataVersion,
           spec: spec,
         );
       } on SemanticEngineIncompatibleException catch (fault) {
-        await _recordIncompatible(mirrorDir, fetched, fault);
-        _peekedIncompatibility = fault;
+        if (dataVersion == version) {
+          await _recordIncompatible(mirrorDir, fetched, fault);
+          _peekedIncompatibility = fault;
+        } else {
+          _peekedNotPublished = version;
+        }
+        _peekedPendingBytes = 0;
+        return false;
+      } on FormatException catch (error) {
+        if (dataVersion == version || error is _HttpFailure) rethrow;
+        _peekedNotPublished = version;
         _peekedPendingBytes = 0;
         return false;
       }
@@ -563,43 +701,56 @@ class SemanticSearchAssets {
       return;
     }
     onStage?.call(AppL10n.strings.libraryDomain.semanticDownloading);
-    final _Release? release;
+    final _Published? published;
     try {
-      release = await _fetchRelease('${spec.releasePrefix}$libraryTag');
+      published = await _findRelease(spec.releasePrefix, libraryTag);
     } on _NoManifest {
       throw SemanticNotPublishedException(version);
     }
-    if (release == null) throw SemanticNotPublishedException(version);
+    if (published == null) throw SemanticNotPublishedException(version);
+    final release = published.release;
+    // The vectors' own library tag, older than [libraryTag] on a fallback.
+    final dataTag = published.libraryTag;
+    if (await _driveBeats(mirrorDir, published, version, spec) != null) {
+      await _commitCatalog(mirrorDir);
+      return;
+    }
     final _Remote remote;
     try {
       remote = await _remote(
         release,
-        libraryTag: libraryTag,
-        version: version,
+        libraryTag: dataTag,
+        version: published.version,
         spec: spec,
         isCancelled: isCancelled,
       );
     } on SemanticEngineIncompatibleException catch (fault) {
+      if (published.version != version) {
+        throw SemanticNotPublishedException(version);
+      }
       await _recordIncompatible(mirrorDir, release, fault);
       rethrow;
+    } on FormatException catch (error) {
+      if (published.version == version || error is _HttpFailure) rethrow;
+      throw SemanticNotPublishedException(version);
     }
     _cancel(isCancelled);
     final previous = await _readDrive(mirrorDir);
     final old = previous.meta;
     final sameAssets =
         old != null &&
-        old.libraryTag == libraryTag &&
+        old.libraryTag == dataTag &&
         old.releasePrefix == spec.releasePrefix &&
         old.identityDigest == remote.identityDigest &&
         old.base.sha256 == remote.manifestSha256;
     final isolated =
         previous.fileExists &&
         !sameAssets &&
-        (old == null || old.libraryTag == libraryTag);
+        (old == null || old.libraryTag == dataTag);
     final meta = _Meta(
       releasePrefix: spec.releasePrefix,
-      libraryTag: libraryTag,
-      libraryVersion: version,
+      libraryTag: dataTag,
+      libraryVersion: published.version,
       base: remote.manifest,
       identityDigest: remote.identityDigest,
       vectorsFolder: sameAssets
@@ -608,13 +759,13 @@ class SemanticSearchAssets {
           ? 'vectors-${Sha256Stream.ofBytes(utf8.encode('${spec.folder}|${remote.manifestSha256}'))}'
           : 'vectors',
     );
-    final generation = p.join(mirrorDir, libraryTag);
+    final generation = p.join(mirrorDir, dataTag);
     final reused = <String, ({String source, int size})>{};
     final downloadModels = <SemanticAsset>[];
     for (final file in spec.files) {
       final source = await reusableModelSource(
         mirrorDir: mirrorDir,
-        libraryTag: libraryTag,
+        libraryTag: dataTag,
         file: file,
         spec: spec,
         isCancelled: isCancelled,
@@ -716,12 +867,12 @@ class SemanticSearchAssets {
                       in verifying.entries)
                     assembly
                         ? strings.exportAssembling(
-                            libraryTag,
+                            dataTag,
                             p.basename(key),
                             value,
                           )
                         : strings.exportVerifying(
-                            libraryTag,
+                            dataTag,
                             p.basename(key),
                             value,
                           ),
@@ -779,7 +930,7 @@ class SemanticSearchAssets {
       } on FileSystemException {
         // Current readers use the committed plan even if the index is locked.
       }
-      await pruneOldGenerations(mirrorDir, libraryTag);
+      await pruneOldGenerations(mirrorDir, dataTag);
       await _pruneUnplanned(p.join(generation, meta.vectorsFolder), {
         remote.manifestName,
         for (final file in remote.files) file.name,
@@ -1156,7 +1307,7 @@ class SemanticSearchAssets {
     try {
       final meta = (await _readDrive(mirrorDir, requireRead: requireRead)).meta;
       if (meta == null ||
-          meta.libraryVersion != version ||
+          meta.libraryVersion > version ||
           meta.releasePrefix != spec.releasePrefix) {
         return null;
       }
@@ -1319,7 +1470,7 @@ class SemanticSearchAssets {
         inUse ? SmartSearchReason.driveEmpty : SmartSearchReason.none,
       );
     }
-    if (meta.libraryVersion != libraryVersion) {
+    if (meta.libraryVersion > libraryVersion) {
       return status(
         SmartSearchState.driveNotMatching,
         SmartSearchReason.driveOlderVersion,
@@ -1353,11 +1504,11 @@ class SemanticSearchAssets {
     final present = <SmartSearchPart>{};
     final vectorsCurrent =
         live != null &&
-        live.windows &&
-        live.familyId == spec.familyId &&
-        live.identityDigest == meta.identityDigest &&
-        (live.libraryVersion > meta.libraryVersion ||
-            (live.libraryVersion == meta.libraryVersion &&
+        (_newerInstalled(live, spec, meta, libraryVersion) ||
+            (live.windows &&
+                live.familyId == spec.familyId &&
+                live.identityDigest == meta.identityDigest &&
+                live.libraryVersion == meta.libraryVersion &&
                 live.libraryReleaseTag == meta.libraryTag));
     (vectorsCurrent ? present : missing).add(SmartSearchPart.vectors);
     var modelOk = SemanticCatalogHandoff(dbPath).isReady(catalog!);
@@ -1400,6 +1551,7 @@ class SemanticSearchAssets {
         missing: missing,
         present: present,
         otzariaCanUpdate:
+            meta.libraryVersion == libraryVersion &&
             missing.length == 1 &&
             missing.contains(SmartSearchPart.vectors) &&
             live != null &&
@@ -1954,11 +2106,20 @@ class SemanticSearchAssets {
     );
     SemanticVectorsEngine? engine;
     try {
+      // An older drive set never replaces a newer one that still verifies.
+      final keep = await _keepsInstalled(
+        vectorsDir,
+        spec,
+        meta,
+        libraryVersion,
+        work.path,
+      );
+      _cancel(isCancelled);
       final parted = unit.files.length > 1
           ? unit.files
           : const <SemanticAsset>[];
-      _ensureSpace(vectorsDir, unit.segmentSize);
-      if (parted.isNotEmpty) {
+      if (!keep) _ensureSpace(vectorsDir, unit.segmentSize);
+      if (!keep && parted.isNotEmpty) {
         _ensureSpace(
           Directory.systemTemp.path,
           parted.fold(0, (size, file) => size + file.size),
@@ -1983,6 +2144,7 @@ class SemanticSearchAssets {
       final base = unit.files.singleOrNull;
       // Reserve space for the live files too: temp can share their volume.
       final stageBase =
+          !keep &&
           base != null &&
           base.name.endsWith('.oxv.zst') &&
           await _canStageBase(
@@ -1992,7 +2154,9 @@ class SemanticSearchAssets {
                 unit.segmentSize +
                 spec.files.fold(0, (size, f) => size + f.size),
           );
-      final segment = unit.files.length == 1
+      final segment = keep
+          ? ''
+          : unit.files.length == 1
           ? await timedInstallStage(
               'semantic.prepare ${unit.files.single.name}',
               () => _prepareSingleSegment(
@@ -2039,14 +2203,15 @@ class SemanticSearchAssets {
       await File(
         p.join(p.dirname(dbPath), spec.folder, '.otzaria-semantic'),
       ).writeAsString('');
-      engine = await _openEngine(work.path);
-      final manifestJson = await File(
-        p.join(vectorsSourceDir, unit.manifest.name),
-      ).readAsString();
       await beforeActivate?.call();
       _cancel(isCancelled);
       final catalog = SemanticCatalogStore(mirrorDir).load()!;
       await SemanticCatalogHandoff(dbPath).prepare(catalog);
+      if (keep) return false;
+      engine = await _openEngine(work.path);
+      final manifestJson = await File(
+        p.join(vectorsSourceDir, unit.manifest.name),
+      ).readAsString();
       _ensureSpace(vectorsDir, unit.segmentSize);
       // Before the engine call: a crash after it must not leave an unmarked
       // windows set, which Otzaria would treat as the old family.
@@ -2088,6 +2253,36 @@ class SemanticSearchAssets {
       throwStorageAware(error, stack, vectorsDir);
     } finally {
       await disposeSemanticEngineWork(engine, work);
+    }
+  }
+
+  Future<bool> _keepsInstalled(
+    String vectorsDir,
+    SemanticModelSpec spec,
+    _Meta meta,
+    int libraryVersion,
+    String workDir,
+  ) async {
+    final live = (await readInstalledSets(vectorsDir)).firstOrNull;
+    if (live == null || !_newerInstalled(live, spec, meta, libraryVersion)) {
+      return false;
+    }
+    final engine = await _openEngine(workDir);
+    try {
+      await engine.verify(vectorsDir);
+      return true;
+    } on SemanticError catch (error) {
+      // Only damage gives way: a busy or failing engine proves nothing.
+      if (!const {
+        SemanticErrorKind.artifactCorrupt,
+        SemanticErrorKind.artifactMissing,
+        SemanticErrorKind.artifactIncompatible,
+      }.contains(error.kind)) {
+        rethrow;
+      }
+      return false;
+    } finally {
+      engine.dispose();
     }
   }
 

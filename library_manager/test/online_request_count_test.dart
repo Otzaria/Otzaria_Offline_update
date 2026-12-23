@@ -1154,7 +1154,8 @@ void main() {
         );
 
         expect(outcome.upToDate, isTrue);
-        expect(github.count(_libraryReleasesPath), 1);
+        // The second one looks for an older set, as this version has none.
+        expect(github.count(_libraryReleasesPath), 2);
         expect(
           github.requests.where(
             (u) =>
