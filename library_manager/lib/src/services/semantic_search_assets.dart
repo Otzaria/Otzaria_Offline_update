@@ -228,12 +228,7 @@ class SemanticSearchAssets {
     } on _NoManifest catch (error) {
       unfinished = error;
     }
-    _Published? older;
-    try {
-      older = await _olderRelease(prefix, version);
-    } on Exception {
-      // Best effort: a failed list leaves the answer at "not published".
-    }
+    final older = await _olderRelease(prefix, version);
     if (older == null && unfinished != null) throw unfinished;
     return older;
   }
@@ -241,6 +236,7 @@ class SemanticSearchAssets {
   static const _releasePages = 3;
 
   Future<_Published?> _olderRelease(String prefix, int before) async {
+    final found = <({Map release, String libraryTag, int version})>[];
     for (var page = 1; page <= _releasePages; page++) {
       final response = await githubGet(
         _client,
@@ -263,7 +259,6 @@ class SemanticSearchAssets {
         );
       }
       if (releases is! List) _invalid();
-      final found = <({Map release, String libraryTag, int version})>[];
       for (final release in releases) {
         if (release is! Map || release['draft'] == true) continue;
         final tag = release['tag_name'];
@@ -274,19 +269,22 @@ class SemanticSearchAssets {
         if (release['assets'] is! List) continue;
         found.add((release: release, libraryTag: libraryTag, version: version));
       }
-      found.sort((a, b) => b.version.compareTo(a.version));
-      for (final entry in found) {
-        try {
-          return (
-            release: _releaseOf(entry.release, '$prefix${entry.libraryTag}'),
-            libraryTag: entry.libraryTag,
-            version: entry.version,
-          );
-        } on FormatException {
-          continue;
-        }
+      if (releases.length < 100) break;
+    }
+    found.sort((a, b) {
+      final version = b.version.compareTo(a.version);
+      return version != 0 ? version : b.libraryTag.compareTo(a.libraryTag);
+    });
+    for (final entry in found) {
+      try {
+        return (
+          release: _releaseOf(entry.release, '$prefix${entry.libraryTag}'),
+          libraryTag: entry.libraryTag,
+          version: entry.version,
+        );
+      } on FormatException {
+        continue;
       }
-      if (releases.length < 100) return null;
     }
     return null;
   }
@@ -2146,6 +2144,7 @@ class SemanticSearchAssets {
       final base = unit.files.singleOrNull;
       // Reserve space for the live files too: temp can share their volume.
       final stageBase =
+          !keep &&
           base != null &&
           base.name.endsWith('.oxv.zst') &&
           await _canStageBase(
@@ -2204,15 +2203,15 @@ class SemanticSearchAssets {
       await File(
         p.join(p.dirname(dbPath), spec.folder, '.otzaria-semantic'),
       ).writeAsString('');
-      engine = await _openEngine(work.path);
-      final manifestJson = await File(
-        p.join(vectorsSourceDir, unit.manifest.name),
-      ).readAsString();
       await beforeActivate?.call();
       _cancel(isCancelled);
       final catalog = SemanticCatalogStore(mirrorDir).load()!;
       await SemanticCatalogHandoff(dbPath).prepare(catalog);
       if (keep) return false;
+      engine = await _openEngine(work.path);
+      final manifestJson = await File(
+        p.join(vectorsSourceDir, unit.manifest.name),
+      ).readAsString();
       _ensureSpace(vectorsDir, unit.segmentSize);
       // Before the engine call: a crash after it must not leave an unmarked
       // windows set, which Otzaria would treat as the old family.

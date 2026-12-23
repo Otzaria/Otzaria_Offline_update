@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_search_engine/otzaria_search_engine.dart'
     show SemanticError, SemanticErrorKind;
@@ -15,11 +18,15 @@ void main() {
   late String vectors;
   late FakeVectorsGithub github;
   late FakeVectorsEngine engine;
+  var engineOpens = 0;
 
-  SemanticSearchAssets assets() {
+  SemanticSearchAssets assets({http.Client? client}) {
     final value = SemanticSearchAssets(
-      httpClient: github.client,
-      engineFactory: (_) async => engine,
+      httpClient: client ?? github.client,
+      engineFactory: (_) async {
+        engineOpens++;
+        return engine;
+      },
       removableProbe: (_) => false,
     );
     addTearDown(value.dispose);
@@ -52,6 +59,7 @@ void main() {
     await storeCatalog(mirror);
     github = FakeVectorsGithub();
     engine = FakeVectorsEngine(present: false);
+    engineOpens = 0;
   });
   tearDown(() async => temporary.delete(recursive: true));
 
@@ -96,6 +104,38 @@ void main() {
     expect(await assets().mirroredVersion(mirror), 30);
   });
 
+  test('finds the newest older version across release pages', () async {
+    github
+      ..base(28)
+      ..base(29);
+    final pages = <String?>[];
+    final client = MockClient((request) async {
+      final response = await github.client.get(request.url);
+      if (request.url.pathSegments.last != 'releases') return response;
+      pages.add(request.url.queryParameters['page']);
+      final releases = jsonDecode(response.body) as List;
+      return http.Response(
+        jsonEncode(
+          pages.length == 1
+              ? [
+                  releases.first,
+                  ...List.filled(99, {'tag_name': 'other'}),
+                ]
+              : [releases.last],
+        ),
+        200,
+      );
+    });
+    addTearDown(client.close);
+
+    await assets(
+      client: client,
+    ).sync(mirrorDir: mirror, libraryTag: libraryTagOf(30));
+
+    expect(await assets().mirroredVersion(mirror), 29);
+    expect(pages, ['1', '2']);
+  });
+
   test('installs an older set over an even older one', () async {
     github.base(29);
     await sync(30);
@@ -120,6 +160,7 @@ void main() {
     );
     expect(await install(30), isFalse);
     expect(engine.installs, isEmpty);
+    expect(engineOpens, 1);
   });
 
   test('repairs a newer set that no longer verifies', () async {
@@ -209,16 +250,20 @@ void main() {
     await expectLater(sync(30), throwsA(isA<SemanticNotPublishedException>()));
   });
 
-  test('a failed release list reads as not published', () async {
-    github.failingTags.add('releases');
-    final peek = assets();
+  test(
+    'a failed release list cannot prove that nothing was published',
+    () async {
+      github.failingTags.add('releases');
+      final peek = assets();
 
-    expect(
-      await peek.peekPending(mirrorDir: mirror, libraryTag: libraryTagOf(30)),
-      isFalse,
-    );
-    expect(peek.peekedNotPublished, 30);
-  });
+      await expectLater(
+        peek.peekPending(mirrorDir: mirror, libraryTag: libraryTagOf(30)),
+        throwsFormatException,
+      );
+      expect(peek.peekedNotPublished, isNull);
+      await expectLater(sync(30), throwsFormatException);
+    },
+  );
 
   test('a set newer than the library stays unmatched', () async {
     github.base(30);
