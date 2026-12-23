@@ -1142,6 +1142,28 @@ void main() {
   });
 
   group('דגלי משימה ארוכה', () {
+    test('Defender work guards exit and sleep until it finishes', () {
+      final sleep = SleepInhibitor(acquire: () => () {});
+      final s = session(sleep: sleep);
+      for (final setBusy in <void Function(bool)>[
+        (busy) => s.defender.isApplying = busy,
+        (busy) => s.defender.isScanning = busy,
+        (busy) => s.defender.isStartingService = busy,
+        (busy) => s.defender.isRemoving = busy,
+      ]) {
+        setBusy(true);
+        s.defender.notifyListeners();
+        expect(s.longTaskRunning, isTrue);
+        expect(s.exitWouldInterrupt, isTrue);
+        expect(sleep.isActive, isTrue);
+        setBusy(false);
+        s.defender.notifyListeners();
+        expect(s.longTaskRunning, isFalse);
+        expect(s.exitWouldInterrupt, isFalse);
+        expect(sleep.isActive, isFalse);
+      }
+    });
+
     test(
         'עדכון ספרייה והתקנת אוצריא חוסמים יציאה ומסירת תוספים — '
         'לא את סנכרון המראה ולא שליחת דיווחים', () {

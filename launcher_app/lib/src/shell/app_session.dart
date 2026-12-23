@@ -1255,7 +1255,12 @@ class AppSession extends ChangeNotifier {
   bool get longTaskRunning => _downloads.isDownloading || _otherLongTask;
 
   bool get _otherLongTask =>
-      _otherLongTaskBesidesDelivery || _plugins.isUpdatingAll;
+      _otherLongTaskBesidesDelivery ||
+      _plugins.isUpdatingAll ||
+      _defender.isApplying ||
+      _defender.isScanning ||
+      _defender.isStartingService ||
+      _defender.isRemoving;
 
   /// בלי מסירת התוספים לאוצריא: שם העבודה בתהליך אחר והמשגר רק ממתין, ולכן
   /// אין סיבה להוריד את עדיפות הממשק שלו.

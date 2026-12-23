@@ -437,6 +437,27 @@ void main() {
       expect(kinds(p1), [DefenderStepKind.full, DefenderStepKind.delta]);
     });
 
+    test('current signatures still need the newer engine', () async {
+      final built = await planFor(
+        version: deltaVersion,
+        base: '1.465.0.0',
+        engineVersion: '1.1.26100.1',
+      );
+      expect(kinds(built), [DefenderStepKind.full, DefenderStepKind.delta]);
+      expect(await build().apply(built), isA<DefenderUpdated>());
+      expect(mEngine, engine);
+    });
+
+    test('a newer installed signature set is never downgraded for the engine',
+        () async {
+      final built = await planFor(
+        version: '1.465.99.0',
+        base: '1.465.0.0',
+        engineVersion: '1.1.26100.1',
+      );
+      expect(built.isCurrent, isTrue);
+    });
+
     test('אותו בסיס וגרסה ישנה יותר — עדכון יומי בלבד', () async {
       final p1 = await planFor(
         version: '1.465.10.0',

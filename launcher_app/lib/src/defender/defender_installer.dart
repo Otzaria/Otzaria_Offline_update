@@ -109,7 +109,13 @@ class DefenderApplyPlan {
     final delta = package.delta;
     final best = package.newestVersion;
     final installed = machine?.signatureVersion;
-    if (installed != null && compareDefenderVersions(installed, best) >= 0) {
+    final engine = machine?.engineVersion;
+    final engineWanted = package.engineVersion;
+    final needsEngine = engineWanted != null &&
+        (engine == null || compareDefenderVersions(engine, engineWanted) < 0);
+    if (installed != null &&
+        (compareDefenderVersions(installed, best) > 0 ||
+            (compareDefenderVersions(installed, best) == 0 && !needsEngine))) {
       return DefenderApplyPlan(
         steps: const [],
         package: package,
@@ -137,14 +143,10 @@ class DefenderApplyPlan {
             sourcePath: deltaPath,
           );
     final base = machine?.effectiveBase;
-    final engine = machine?.engineVersion;
-    final engineWanted = package.engineVersion;
     final needsFull = installed == null ||
         base == null ||
         compareDefenderVersions(base, package.baseVersion) < 0 ||
-        (engineWanted != null &&
-            (engine == null ||
-                compareDefenderVersions(engine, engineWanted) < 0));
+        needsEngine;
     // עדכון יומי לבדו לא יחול על מחשב שצריך את החבילה המלאה.
     final steps = needsFull && fullStep == null
         ? const <DefenderPlanStep>[]
