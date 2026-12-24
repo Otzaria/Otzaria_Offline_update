@@ -50,6 +50,7 @@ class SemanticCatalogStore {
     http.Client? client,
     Uri? url,
     this.timeout = const Duration(seconds: 30),
+    this.takesKeyed = false,
   }) : _client = client,
        url = url ?? Uri.parse(kSemanticCatalogUrl);
 
@@ -63,10 +64,16 @@ class SemanticCatalogStore {
   final Duration timeout;
   final http.Client? _client;
 
+  /// Beside a library the file is Otzaria's own, of either kind. On the drive
+  /// a keyed one, which an earlier tool stored, counts as none.
+  final bool takesKeyed;
+
   String get path => p.join(directory, fileName);
 
   /// A catalogue file is there, whether or not it is valid.
-  bool get exists => File(path).existsSync();
+  bool get exists => File(path).existsSync() && (takesKeyed || !holdsKeyed);
+
+  bool get holdsKeyed => _readCache()?.catalog.preferred?.isKeyed ?? false;
 
   /// `null` when there is no stored catalogue or it no longer parses.
   SemanticModelCatalog? load() => _loadCache()?.catalog;
@@ -79,6 +86,12 @@ class SemanticCatalogStore {
   };
 
   _CatalogCache? _loadCache() {
+    final cache = _readCache();
+    final keyed = cache?.catalog.preferred?.isKeyed ?? false;
+    return keyed && !takesKeyed ? null : cache;
+  }
+
+  _CatalogCache? _readCache() {
     try {
       final file = File(path);
       if (file.lengthSync() > _cacheMaxBytes) return null;

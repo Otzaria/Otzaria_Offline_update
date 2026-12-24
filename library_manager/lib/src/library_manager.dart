@@ -844,6 +844,7 @@ class LibraryManager {
               removableProbe: _removableProbe,
               writeProbe: _writeProbe,
               mirrorReadOnly: mirrorReadOnly,
+              onLog: _log,
               onCatalogIssue: (issue) {
                 if (issue == SemanticCatalogIssue.noRecommendation) return;
                 onCompanionWarning?.call(
@@ -1514,7 +1515,7 @@ class LibraryManager {
     }
     final semantic =
         semanticAssetsFactory?.call(_scheduler) ??
-        SemanticSearchAssets(mirrorReadOnly: mirrorReadOnly);
+        SemanticSearchAssets(mirrorReadOnly: mirrorReadOnly, onLog: _log);
     try {
       final pending = await semantic.peekSets(
         appTags: await _mirroredAppTags?.call() ?? const {},

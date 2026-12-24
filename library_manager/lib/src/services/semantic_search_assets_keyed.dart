@@ -181,8 +181,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
   static const _maxDeltas = 8;
 
   /// [sync] for each kind of vectors the Otzaria releases in [appTags] read.
-  /// [knownApps] keeps their catalogues between calls; [libraryTags] are the
-  /// drive's library releases, as its index lists them.
+  /// [knownApps] keeps their catalogues between calls.
   Future<void> syncSets({
     required Set<String> appTags,
     required Map<String, KeyedApp?> knownApps,
@@ -215,9 +214,11 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
       }
     }
     if (sets.keyed.isNotEmpty) {
+      final segmentsUnread = !sets.segments && sets.unread == null;
       await _syncKeyed(
         mirrorDir: keyedDir,
         segmentsDir: mirrorDir,
+        segmentsUnread: segmentsUnread,
         libraryTag: libraryTag,
         apps: sets.keyed,
         libraryTags: await libraryTags(),
@@ -228,9 +229,9 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
         ),
         isCancelled: isCancelled,
       );
-      if (!sets.segments) await _dropSegmentsSet(mirrorDir);
+      if (segmentsUnread) await _dropSegmentsSet(mirrorDir);
     }
-    if (segmentsFailure case (final error, final stack)?) {
+    if (segmentsFailure ?? sets.unread case (final error, final stack)?) {
       Error.throwWithStackTrace(error, stack);
     }
   }
@@ -253,25 +254,30 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
       _peekedIncompatibility = null;
       _peekedNotPublished = null;
     }
-    if (sets.keyed.isEmpty) return pending;
-    final bytes = await _keyedPendingBytes(
-      keyedDir,
-      libraryTag,
-      sets.keyed,
-      libraryTags,
-    );
-    if (bytes == null) {
-      if (!pending) _peekedNotPublished ??= _version(libraryTag);
-      return pending;
+    if (sets.keyed.isNotEmpty) {
+      final bytes = await _keyedPendingBytes(
+        keyedDir,
+        libraryTag,
+        sets.keyed,
+        libraryTags,
+      );
+      if (bytes != null) {
+        _peekedPendingBytes = (_peekedPendingBytes ?? 0) + bytes;
+        pending = pending || bytes > 0;
+      } else if (!pending) {
+        _peekedNotPublished ??= _version(libraryTag);
+      }
     }
-    _peekedPendingBytes = (_peekedPendingBytes ?? 0) + bytes;
-    return pending || bytes > 0;
+    if (sets.unread case (final error, final stack)? when !pending) {
+      Error.throwWithStackTrace(error, stack);
+    }
+    return pending;
   }
 
-  /// Which vectors the releases in [tags] read, each by the catalogue of its
-  /// own build. An unanswered tag follows the drive's record, and without one
-  /// the segment vectors.
-  Future<({bool segments, List<KeyedApp> keyed})> _setsOf(
+  /// Which vectors the releases in [tags] read, by the catalogue of each one's
+  /// build. `unread`: why one is in neither, for after the others are served.
+  Future<({bool segments, List<KeyedApp> keyed, (Object, StackTrace)? unread})>
+  _setsOf(
     Set<String> tags,
     Map<String, KeyedApp?> known,
     String keyedDir,
@@ -280,6 +286,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     final wanted = tags.isEmpty ? {...?record?.apps.keys} : tags;
     var segments = wanted.isEmpty;
     final keyed = <KeyedApp>[];
+    (Object, StackTrace)? unread;
     for (final tag in wanted) {
       KeyedApp? app;
       if (known.containsKey(tag)) {
@@ -287,12 +294,13 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
       } else {
         try {
           app = known[tag] = await _appCatalog(tag);
-        } on Exception catch (error) {
-          // A catalogue that came but cannot be read is newer than this tool.
-          if (error is FormatException && error is! _HttpFailure) rethrow;
-          if (record != null) {
-            app = _recordedApp(keyedDir, record, tag);
-            if (app == null) rethrow;
+        } on Exception catch (error, stack) {
+          app = record == null ? null : _recordedApp(keyedDir, record, tag);
+          // One that came is of a newer format, never of today's vectors.
+          final came = error is FormatException && error is! _HttpFailure;
+          if (app == null && (came || record != null)) {
+            unread ??= (error, stack);
+            continue;
           }
         }
       }
@@ -302,12 +310,11 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
         keyed.add(app);
       }
     }
-    return (segments: segments, keyed: keyed);
+    return (segments: segments, keyed: keyed, unread: unread);
   }
 
-  /// The keyed set the Otzaria release [tag] reads: Otzaria asks for the
-  /// catalogue of its build commit by the first 12 digits. `null`: that build
-  /// has no catalogue, or one of segment vectors.
+  /// The keyed set the Otzaria release [tag] reads, by the catalogue of its
+  /// build commit; `null` when it has none there, or one of segment vectors.
   Future<KeyedApp?> _appCatalog(String tag) async {
     final response = await githubGet(
       _client,
@@ -327,7 +334,14 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     }
     // The tag can move after the build; the release keeps the commit it built.
     final commit = release is Map ? release['target_commitish'] : null;
-    if (commit is! String || !_commit.hasMatch(commit)) return null;
+    if (commit is! String || !_commit.hasMatch(commit)) {
+      _onLog?.call(
+        'smart search: Otzaria $tag names "$commit", not a build commit; '
+        'it gets the segment vectors',
+      );
+      return null;
+    }
+    // Otzaria asks by the first 12 digits.
     final url =
         'https://raw.githubusercontent.com/Otzaria/otzaria/'
         '${commit.substring(0, 12)}/assets/semantic/catalog.json';
@@ -339,7 +353,15 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     );
     if (body.statusCode == 404) return null;
     if (body.statusCode != 200) _httpFailure(body.statusCode);
-    return _keyedAppOf(tag, url, utf8.decode(body.bodyBytes));
+    final String catalog;
+    try {
+      catalog = utf8.decode(body.bodyBytes);
+      jsonDecode(catalog);
+    } on FormatException catch (error) {
+      // A web page in its place, from a filter or a portal, is no answer.
+      throw _HttpFailure(error.message);
+    }
+    return _keyedAppOf(tag, url, catalog);
   }
 
   static KeyedApp? _keyedAppOf(String tag, String url, String catalogJson) {
@@ -546,6 +568,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
   Future<void> _syncKeyed({
     required String mirrorDir,
     required String segmentsDir,
+    required bool segmentsUnread,
     required String libraryTag,
     required List<KeyedApp> apps,
     required List<String> libraryTags,
@@ -556,7 +579,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     if (_mirrorReadOnly) return;
     onStage?.call(AppL10n.strings.libraryDomain.semanticDownloading);
     final bases = <_KeyedRemote>[];
-    var deltas = <_KeyedRemote>[];
+    final deltas = <_KeyedRemote>[];
     for (final spec in _specsOf(apps)) {
       final base = await _keyedRemote(
         spec,
@@ -619,17 +642,33 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
       onBytesProgress: onBytesProgress,
       isCancelled: isCancelled,
     );
-    try {
+    // The engine installs the base where the deltas are missing.
+    Future<List<_KeyedRemote>> fetchFitting() async {
+      final all = [...bases, ...deltas];
       try {
-        await fetch([...bases, ...deltas]);
+        await fetch(all);
+        return all;
       } on StorageFullException {
-        // The engine installs the base where the deltas are missing.
         if (deltas.isEmpty) rethrow;
-        deltas = [];
         await fetch(bases);
+        return bases;
+      }
+    }
+
+    try {
+      List<_KeyedRemote> releases;
+      try {
+        releases = await fetchFitting();
+      } on StorageFullException catch (full) {
+        if (!segmentsUnread || !await _fitsInPlaceOf(segmentsDir, full)) {
+          rethrow;
+        }
+        SemanticSearchAssets._cancel(isCancelled);
+        _onLog?.call('smart search: the unread vectors go first, for room');
+        await _dropSegmentVectors(segmentsDir);
+        releases = await fetchFitting();
       }
       SemanticSearchAssets._cancel(isCancelled);
-      final releases = [...bases, ...deltas];
       for (final r in releases) {
         await File(
           p.join(mirrorDir, r.folder, r.manifest.name),
@@ -719,16 +758,44 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
         return null;
       }
       if (release == null) return null;
-      if (await _holdsKeyed(keyedDir, record, release)) continue;
+      final held = await _holdsKeyed(keyedDir, record, release);
+      if (held && !await _hasNewDelta(record!, spec, libraryTag)) continue;
       final base = await _keyedRemote(spec, libraryTag);
       if (base == null) return null;
       final deltas = await _keyedDeltas(base, spec, await libraryTags(), null);
-      for (final r in [base, ...deltas]) {
-        bytes += r.manifest.size;
-        bytes += r.files.fold<int>(0, (sum, file) => sum + file.size);
+      var missing = 0;
+      for (final r in [if (!held) base, ...deltas]) {
+        if (held && record!.releases.any((h) => h.folder == r.folder)) continue;
+        missing += r.manifest.size;
+        missing += r.files.fold<int>(0, (sum, file) => sum + file.size);
       }
+      // A delta [sync] would leave out for lack of room is no news. Half more
+      // covers what joining a file's parts takes.
+      if (held &&
+          DiskSpaceProbe.lacksSpace(
+            _freeBytesFor(keyedDir),
+            missing + missing ~/ 2,
+          )) {
+        continue;
+      }
+      bytes += missing;
     }
     return bytes;
+  }
+
+  /// A base is published some minutes before the delta that leads to it.
+  Future<bool> _hasNewDelta(
+    KeyedMirrorRecord record,
+    SemanticModelSpec spec,
+    String libraryTag,
+  ) async {
+    final tag = '${spec.releasePrefix}delta-$libraryTag';
+    if (record.releases.any((r) => r.tag == tag)) return false;
+    try {
+      return await _fetchRelease(tag) != null;
+    } on _NoManifest {
+      return false;
+    }
   }
 
   Future<bool> _holdsKeyed(
@@ -744,7 +811,11 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     }
     for (final asset in held.assets) {
       final path = p.join(keyedDir, held.folder, asset.name);
-      if (release.assets[asset.name]?['size'] != asset.size ||
+      final published = release.assets[asset.name];
+      final digest = published?['digest'];
+      if (published?['size'] != asset.size ||
+          (digest is String &&
+              digest.toLowerCase() != 'sha256:${asset.sha256}') ||
           await _heldLength(path, asset.size) != asset.size) {
         return false;
       }
@@ -752,7 +823,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     return true;
   }
 
-  /// Deletes what [record] does not list; every `.lock` stays.
+  /// Deletes what [record] does not list.
   Future<void> _pruneKeyed(String mirrorDir, KeyedMirrorRecord record) async {
     final keep = {
       KeyedMirrorRecord.fileName,
@@ -769,7 +840,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
         continue;
       }
       final path = p.split(p.relative(entry.path, from: mirrorDir)).join('/');
-      if (keep.contains(path) || path.toLowerCase().endsWith('.lock')) continue;
+      if (SemanticSearchAssets._kept(path, keep)) continue;
       try {
         await entry.delete();
       } on FileSystemException {
@@ -787,21 +858,65 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     }
   }
 
-  /// No Otzaria on the drive reads the segment set any more. Its catalogue
-  /// and plan go first, so a stop midway leaves no half set in use.
+  /// No Otzaria on the drive reads the segment set any more.
   Future<void> _dropSegmentsSet(String mirrorDir) async {
     try {
       if (!await Directory(mirrorDir).exists()) return;
-      for (final name in [
-        SemanticSearchAssets.manifestFileName,
-        SemanticCatalogStore.fileName,
-      ]) {
-        final file = File(p.join(mirrorDir, name));
-        if (await file.exists()) await file.delete();
-      }
+      await _dropSegmentVectors(mirrorDir);
       await _pruneGeneration(Directory(mirrorDir));
     } on FileSystemException {
       return;
     }
+  }
+
+  /// Leaves the model, which the next set may use. The catalogue and the plan
+  /// go first, so a stop midway leaves no half set in use.
+  Future<void> _dropSegmentVectors(String mirrorDir) async {
+    for (final name in [
+      SemanticSearchAssets.manifestFileName,
+      SemanticCatalogStore.fileName,
+    ]) {
+      final file = File(p.join(mirrorDir, name));
+      if (await file.exists()) await file.delete();
+    }
+    for (final folder in await _segmentVectors(mirrorDir)) {
+      await _pruneGeneration(folder);
+    }
+  }
+
+  /// The vectors folders of the segment set, of every library version.
+  Future<List<Directory>> _segmentVectors(String mirrorDir) async => [
+    if (await Directory(mirrorDir).exists())
+      await for (final tag in Directory(mirrorDir).list(followLinks: false))
+        if (tag is Directory &&
+            SemanticSearchAssets._libraryTag.hasMatch(p.basename(tag.path)))
+          await for (final entry in tag.list(followLinks: false))
+            if (entry is Directory &&
+                SemanticSearchAssets._vectorsFolder.hasMatch(
+                  p.basename(entry.path),
+                ))
+              entry,
+  ];
+
+  /// What [full] measured would fit once the segment vectors are gone.
+  Future<bool> _fitsInPlaceOf(
+    String segmentsDir,
+    StorageFullException full,
+  ) async {
+    final free = full.freeBytes;
+    final needed = full.neededBytes;
+    if (free == null || needed == null) return false;
+    var freed = 0;
+    for (final folder in await _segmentVectors(segmentsDir)) {
+      await for (final entry in folder.list(
+        recursive: true,
+        followLinks: false,
+      )) {
+        if (entry is File && p.extension(entry.path).toLowerCase() != '.lock') {
+          freed += await entry.length();
+        }
+      }
+    }
+    return freed > 0 && !DiskSpaceProbe.lacksSpace(free + freed, needed);
   }
 }

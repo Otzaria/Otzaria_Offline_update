@@ -83,7 +83,8 @@ class SemanticCatalogProfile {
 
   /// The vectors are an IVF index with key files, for Otzaria's own engine to
   /// install; any other set is one of `.oxv` segments.
-  bool get isKeyed => vectorReleasePrefix.endsWith('-keyed-');
+  bool get isKeyed => vectorReleasePrefix.endsWith(keyedEnd);
+  static const keyedEnd = '-keyed-';
 
   /// The model folder beside the DB, as Otzaria names it.
   String get folder => 'semantic-catalog-$id';

@@ -4,9 +4,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:path/path.dart' as p;
 
-/// The mirror as the engine of the new Otzaria reads it, rule by rule.
-/// `ffi.rs`: SeforimSearchEngine 759e988 `engine/src/ffi.rs`; the rest:
-/// SeforimSemanticSearch 53fe8226 `crates/api/src/`.
+/// The mirror as the new Otzaria's engine reads it: SeforimSearchEngine 759e988
+/// `engine/src/ffi.rs`, SeforimSemanticSearch 53fe8226 `crates/api/src/`.
 class EngineMirrorReader {
   /// ffi.rs:1713-1752.
   factory EngineMirrorReader(String root) {

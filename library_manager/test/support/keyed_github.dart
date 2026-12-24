@@ -11,6 +11,10 @@ String hashOf(List<int> bytes) => sha256.convert(bytes).toString();
 /// GitHub after the keyed vectors are published: Otzaria releases with their
 /// builds' catalogues, and SeforimLibrary's keyed bases and deltas.
 class KeyedGithub {
+  KeyedGithub({this.tagOf = libraryTagOf});
+
+  /// The tag of a library version.
+  final String Function(int) tagOf;
   final model = FixtureModel('k', '-keyed-');
   final requests = <String>[];
 
@@ -51,7 +55,7 @@ class KeyedGithub {
     final stem = 'otzaria-vectors-aaaaaaaa-v$v-base';
     final rotation = bytes(64, v + seed);
     _publish(
-      baseTag(v),
+      '${model.prefix}${tagOf(v)}',
       stem,
       to: v,
       index: {
@@ -77,7 +81,7 @@ class KeyedGithub {
   }) {
     final stem = 'otzaria-vectors-aaaaaaaa-v$from-v$to';
     _publish(
-      deltaTag(to),
+      '${model.prefix}delta-${tagOf(to)}',
       stem,
       to: to,
       from: from,
@@ -121,7 +125,7 @@ class KeyedGithub {
         'identityDigest': identity,
         'fromLibraryVersion': from ?? 0,
         'toLibraryVersion': to,
-        'libraryReleaseTag': libraryTagOf(to),
+        'libraryReleaseTag': tagOf(to),
         'segment': {'sha256': '0' * 64, 'size': 1},
         'files': [
           for (final MapEntry(:key, :value) in index.entries)
@@ -166,6 +170,21 @@ class KeyedGithub {
 
   /// The release as published, for a test to damage.
   Map<String, Object?> release(String tag) => _releases[tag]!;
+
+  /// Puts [bytes] in place of the published [name], with its hash.
+  void replaceAsset(String tag, String name, List<int> bytes) {
+    final asset = (release(tag)['assets']! as List).cast<Map>().firstWhere(
+      (a) => a['name'] == name,
+    );
+    final old = hashOf(answers[asset['browser_download_url']]! as List<int>);
+    asset['size'] = bytes.length;
+    asset['digest'] = 'sha256:${hashOf(bytes)}';
+    release(tag)['body'] = (release(tag)['body']! as String).replaceAll(
+      old,
+      hashOf(bytes),
+    );
+    answers[asset['browser_download_url'] as String] = bytes;
+  }
 
   void removeAsset(String tag, String name) => (release(tag)['assets']! as List)
       .removeWhere((a) => (a as Map)['name'] == name);

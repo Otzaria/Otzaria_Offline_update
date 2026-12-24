@@ -50,6 +50,7 @@ class SemanticSearchAssets {
     bool mirrorReadOnly = false,
     @visibleForTesting Uri? catalogUrl,
     void Function(SemanticCatalogIssue issue)? onCatalogIssue,
+    void Function(String message)? onLog,
   }) : _injectedClient = httpClient,
        _nativeLibrary = nativeLibrary,
        _scheduler = scheduler ?? DownloadScheduler(),
@@ -60,6 +61,7 @@ class SemanticSearchAssets {
        _engineFactory = engineFactory,
        _catalogUrl = catalogUrl,
        _onCatalogIssue = onCatalogIssue,
+       _onLog = onLog,
        _ownsClient = httpClient == null;
 
   final http.Client? _injectedClient;
@@ -80,6 +82,7 @@ class SemanticSearchAssets {
   final SemanticEngineFactory? _engineFactory;
   final Uri? _catalogUrl;
   final void Function(SemanticCatalogIssue issue)? _onCatalogIssue;
+  final void Function(String message)? _onLog;
   bool _catalogRefreshed = false;
   SemanticModelCatalog? _candidate;
 
@@ -707,6 +710,13 @@ class SemanticSearchAssets {
   }) async {
     _cancel(isCancelled);
     final version = _version(libraryTag);
+    if (!_mirrorReadOnly && _catalogStore(mirrorDir).holdsKeyed) {
+      try {
+        await _dropSegmentVectors(mirrorDir);
+      } on FileSystemException {
+        // Room is all it gives: the sync below replaces what stays.
+      }
+    }
     final spec = await _specAfterRefresh(mirrorDir);
     _cancel(isCancelled);
     if (spec == null) {
@@ -843,8 +853,7 @@ class SemanticSearchAssets {
       ).list(followLinks: false)) {
         final name = p.basename(entry.path);
         final oldVectors =
-            name != meta.vectorsFolder &&
-            RegExp(r'^vectors(-[0-9a-f]{64})?$').hasMatch(name);
+            name != meta.vectorsFolder && _vectorsFolder.hasMatch(name);
         final oldModel = name != spec.folder && modelFolders.contains(name);
         if (entry is Directory && (oldVectors || oldModel)) {
           try {
@@ -1162,6 +1171,7 @@ class SemanticSearchAssets {
       : null;
 
   static final _libraryTag = RegExp(r'^v(\d+)-[A-Za-z0-9._+-]+$');
+  static final _vectorsFolder = RegExp(r'^vectors(-[0-9a-f]{64})?$');
 
   static int? _tagVersion(Object? tag) => tag is String
       ? int.tryParse(_libraryTag.firstMatch(tag)?.group(1) ?? '')
@@ -1242,11 +1252,12 @@ class SemanticSearchAssets {
         value['libraryVersion'] != top['libraryVersion'] ||
         prefix is! String ||
         !RegExp(r'^vectors-[a-z0-9][a-z0-9-]*-$').hasMatch(prefix) ||
+        prefix.endsWith(SemanticCatalogProfile.keyedEnd) ||
         digest is! String ||
         !_sha(digest) ||
         base == null ||
         vectorsFolder is! String ||
-        !RegExp(r'^vectors(-[0-9a-f]{64})?$').hasMatch(vectorsFolder)) {
+        !_vectorsFolder.hasMatch(vectorsFolder)) {
       return null;
     }
     return _Meta(
@@ -1608,24 +1619,23 @@ class SemanticSearchAssets {
     );
   }
 
-  /// Deletes what a previous plan for the same tag left in [dir]; the files
-  /// of [keep], their download sidecars and every `.lock` stay.
   static final _sidecar = RegExp(r'^(resume|segments|seg-\d+)$');
 
+  /// [path] is one of [keep], a download sidecar of one, or a `.lock`.
+  static bool _kept(String path, Set<String> keep) =>
+      p.extension(path).toLowerCase() == '.lock' ||
+      keep.any(
+        (k) =>
+            path == k ||
+            (path.startsWith('$k.') &&
+                _sidecar.hasMatch(path.substring(k.length + 1))),
+      );
+
+  /// Deletes what a previous plan for the same tag left in [dir].
   Future<void> _pruneUnplanned(String dir, Set<String> keep) async {
     try {
       await for (final entry in Directory(dir).list(followLinks: false)) {
-        final name = p.basename(entry.path);
-        if (entry is! File ||
-            p.extension(name).toLowerCase() == '.lock' ||
-            keep.any(
-              (k) =>
-                  name == k ||
-                  (name.startsWith('$k.') &&
-                      _sidecar.hasMatch(name.substring(k.length + 1))),
-            )) {
-          continue;
-        }
+        if (entry is! File || _kept(p.basename(entry.path), keep)) continue;
         try {
           await entry.delete();
         } on FileSystemException {

@@ -1222,9 +1222,9 @@ release for the library tag, the newest older one is used; its tag is the vector
 Otzaria release's build commit, never a switch or a version number.**
 A `-keyed-` prefix there means that Otzaria's engine installs the set itself
 from `otzaria-mirror-api.json`: this tool downloads and lists it, and never
-puts `.oxv` vectors into such an app. `KeyedVectorsMirror`, `KeyedMirrorRecord`.
-The old set goes only when no carried app reads it. The engine's rules, with
-their Rust lines: `test/support/engine_mirror_reader.dart`.
+puts `.oxv` vectors into such an app (`KeyedVectorsMirror`). The old set goes only
+when no carried app reads it, and before the new one only if that is what makes
+room. The engine's rules, by Rust line: `test/support/engine_mirror_reader.dart`.
 
 **A markerless model folder may be repaired only when its pinned identity
 and file names are recognized.**
