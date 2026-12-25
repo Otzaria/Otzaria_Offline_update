@@ -104,12 +104,13 @@ void main() {
     List<String>? log,
     void Function(int, int?)? onBytes,
     bool Function()? isCancelled,
+    Map<String, KeyedApp?>? known,
   }) async {
     final semantic = assets(client: client, free: free, log: log);
     try {
       await semantic.syncSets(
         appTags: apps,
-        knownApps: {},
+        knownApps: known ?? {},
         mirrorDir: segments,
         keyedDir: keyed,
         libraryTag: libraryTagOf(version),
@@ -128,11 +129,12 @@ void main() {
     Set<String> apps = const {newApp},
     http.Client? client,
     int? Function(String)? free,
+    Map<String, KeyedApp?>? known,
   }) async {
     final semantic = assets(client: client, free: free);
     final pending = await semantic.peekSets(
       appTags: apps,
-      knownApps: {},
+      knownApps: known ?? {},
       mirrorDir: segments,
       keyedDir: keyed,
       libraryTag: libraryTagOf(version),
@@ -846,13 +848,14 @@ void main() {
       expect(after.files.where((f) => f.contains('keyed')), isEmpty);
       // The files come down in parallel, in no fixed order.
       const steps = 3;
-      expect(after.requests.take(2 + steps), [
+      expect(after.requests.take(3 + steps), [
         KeyedGithub.appUrl(oldApp),
         KeyedGithub.catalogUrl(oldCommit),
+        KeyedGithub.catalogApiUrl(oldCommit),
         ...before.requests.take(steps),
       ]);
       expect(
-        after.requests.skip(2 + steps),
+        after.requests.skip(3 + steps),
         unorderedEquals(before.requests.skip(steps)),
       );
     });
@@ -866,15 +869,26 @@ void main() {
       expect(drive.files, contains(endsWith(baseSegmentName(45))));
     });
 
-    for (final (what, urls, answer) in <(String, List<String>, Object)>[
-      ('an error', [KeyedGithub.appUrl(newApp)], 503),
-      ('a rate limit', [KeyedGithub.appUrl(newApp)], 403),
-      ('a timeout', [KeyedGithub.appUrl(newApp)], TimeoutException('')),
-      ('an error for its catalogue', [catalogUrl, catalogApiUrl], 503),
+    final page = utf8.encode('<html>blocked</html>');
+    final refusal = utf8.encode('{"error":"blocked"}');
+    for (final (what, answers) in <(String, Map<String, Object>)>[
+      ('an error', {KeyedGithub.appUrl(newApp): 503}),
+      ('a rate limit', {KeyedGithub.appUrl(newApp): 403}),
+      ('a timeout', {KeyedGithub.appUrl(newApp): TimeoutException('')}),
+      ('a filter\'s JSON', {KeyedGithub.appUrl(newApp): refusal}),
+      ('an error for its catalogue', {catalogUrl: 503, catalogApiUrl: 503}),
+      ('a page for its catalogue', {catalogUrl: page, catalogApiUrl: page}),
       (
-        'a page in place of its catalogue',
-        [catalogUrl, catalogApiUrl],
-        utf8.encode('<html>blocked</html>'),
+        'a filter\'s JSON for its catalogue',
+        {catalogUrl: refusal, catalogApiUrl: refusal},
+      ),
+      (
+        'a 404 for its catalogue and an error from the API',
+        {catalogUrl: 404, catalogApiUrl: 503},
+      ),
+      (
+        'a 404 for its catalogue and a filter\'s JSON from the API',
+        {catalogUrl: 404, catalogApiUrl: refusal},
       ),
     ]) {
       test('an app that gets $what brings and deletes nothing, and the next '
@@ -884,7 +898,7 @@ void main() {
         await leftover.create(recursive: true);
         github.base(45);
         final whole = {...github.answers};
-        github.answers.addAll({for (final url in urls) url: answer});
+        github.answers.addAll(answers);
         final requests = <String>[];
         final both = _Joined(github, segmentsGithub, requests);
 
@@ -906,7 +920,9 @@ void main() {
     for (final (what, answer) in <(String, Object)>[
       ('an error', 503),
       ('a filter\'s refusal', 418),
-      ('a filter\'s page', utf8.encode('<html>blocked</html>')),
+      ('a filter\'s 404', 404),
+      ('a filter\'s page', page),
+      ('a filter\'s JSON', refusal),
       ('a timeout', TimeoutException('')),
       ('no connection', const SocketException('refused')),
     ]) {
@@ -929,35 +945,44 @@ void main() {
       });
     }
 
-    test('a catalogue that came, or is not there, is not asked for '
-        'again', () async {
+    test('a catalogue that came is not asked of the API, and one that is not '
+        'there is asked of it once a run', () async {
       await library([45]);
       github
         ..app(oldApp, oldCommit)
         ..base(45);
       final requests = <String>[];
+      final both = _Joined(github, segmentsGithub, requests);
+      const apps = {newApp, oldApp};
+      final known = <String, KeyedApp?>{};
 
-      await sync(
-        45,
-        apps: {newApp, oldApp},
-        client: _Joined(github, segmentsGithub, requests),
-      );
+      await peek(45, apps: apps, client: both, known: known);
+      await sync(45, apps: apps, client: both, known: known);
 
-      expect(requests, contains(catalogUrl));
-      expect(requests, contains(KeyedGithub.catalogUrl(oldCommit)));
-      expect(requests.where((r) => r.contains('/contents/')), isEmpty);
+      expect(requests.where((r) => r.contains('/Otzaria/otzaria/')), [
+        KeyedGithub.appUrl(newApp),
+        catalogUrl,
+        KeyedGithub.appUrl(oldApp),
+        KeyedGithub.catalogUrl(oldCommit),
+        KeyedGithub.catalogApiUrl(oldCommit),
+        kSemanticCatalogUrl,
+        kSemanticCatalogUrl,
+      ]);
     });
 
-    test('a cancel does not go on to the API', () async {
-      github.answers[catalogUrl] = 503;
+    for (final answer in <Object>[503, 404, refusal]) {
+      test('a cancel does not go on to the API after '
+          '${answer is int ? answer : 'a filter\'s JSON'}', () async {
+        github.answers[catalogUrl] = answer;
 
-      await expectLater(
-        sync(45, isCancelled: () => github.requests.contains(catalogUrl)),
-        throwsA(isA<PatchDownloadCancelled>()),
-      );
+        await expectLater(
+          sync(45, isCancelled: () => github.requests.contains(catalogUrl)),
+          throwsA(isA<PatchDownloadCancelled>()),
+        );
 
-      expect(github.requests.last, catalogUrl);
-    });
+        expect(github.requests.last, catalogUrl);
+      });
+    }
 
     test('an unanswered app stops only its own vectors', () async {
       github

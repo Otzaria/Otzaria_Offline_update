@@ -340,7 +340,12 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     }
     // The tag can move after the build; the release keeps the commit it built.
     final commit = release is Map ? release['target_commitish'] : null;
-    if (commit is! String || !_commit.hasMatch(commit)) {
+    if (commit is! String) {
+      throw _HttpFailure(
+        AppL10n.strings.libraryDomain.companionAssetMissingInRelease(_name),
+      );
+    }
+    if (!_commit.hasMatch(commit)) {
       _onLog?.call(
         'smart search: Otzaria $tag names "$commit", not a build commit; '
         'it gets the segment vectors',
@@ -351,22 +356,24 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     final url =
         'https://raw.githubusercontent.com/Otzaria/otzaria/'
         '${commit.substring(0, 12)}/assets/semantic/catalog.json';
-    String? catalog;
     try {
-      catalog = await _catalogText(url, githubUserAgentHeaders);
+      final catalog = await _catalogText(url, githubUserAgentHeaders);
+      if (catalog != null) return _keyedAppOf(tag, url, catalog);
     } on Exception {
-      SemanticSearchAssets._cancel(isCancelled);
-      // Some content filters block the raw host and leave the API open.
-      catalog = await _catalogText(
-        'https://api.github.com/repos/Otzaria/otzaria/contents/'
-        'assets/semantic/catalog.json?ref=$commit',
-        {...githubApiHeaders, 'Accept': 'application/vnd.github.raw+json'},
-      );
+      // The API is asked below.
     }
+    SemanticSearchAssets._cancel(isCancelled);
+    // A content filter may answer for the raw host, with a 404 too, and leave
+    // the API open: only the API's 404 means that there is no catalogue.
+    final catalog = await _catalogText(
+      'https://api.github.com/repos/Otzaria/otzaria/contents/'
+      'assets/semantic/catalog.json?ref=$commit',
+      {...githubApiHeaders, 'Accept': 'application/vnd.github.raw+json'},
+    );
     return catalog == null ? null : _keyedAppOf(tag, url, catalog);
   }
 
-  /// The catalogue at [url]; `null` when there is none.
+  /// The JSON at [url]; `null` for a 404.
   Future<String?> _catalogText(String url, Map<String, String> headers) async {
     final body = await githubGet(
       _client,
