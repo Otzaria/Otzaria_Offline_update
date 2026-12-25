@@ -129,6 +129,7 @@ class MirrorApiIndexWriter {
   static const String changesSourceKey = 'changesNotes';
   static const String semanticSourceKey = 'semanticManifest';
   static const String semanticFolder = 'semantic';
+  static const String keyedSourceKey = 'keyedVectors';
   static const String talmudRepositorySlug = 'Otzaria/otzaria-library';
   static const String catalogRepositorySlug = 'Otzaria/otzar-HB_catalog';
   static const String dictionaryRepositorySlug = 'Otzaria/SeforimMagicIndexer';
@@ -165,6 +166,20 @@ class MirrorApiIndexWriter {
   static String _semanticSourcePath(String mirrorRoot) =>
       p.join(mirrorRoot, semanticFolder, SemanticSearchAssets.manifestFileName);
 
+  static File _keyedSourceFile(String mirrorRoot) => File(
+    p.join(
+      mirrorRoot,
+      KeyedMirrorRecord.folderName,
+      KeyedMirrorRecord.fileName,
+    ),
+  );
+
+  static Future<List<int>?> _keyedSource(String root) => _optionalSource(
+    root,
+    _keyedSourceFile(root),
+    validate: KeyedMirrorRecord.fromJson,
+  );
+
   static MirrorApiSource _fingerprint(String key, List<int> bytes) =>
       MirrorApiSource(
         key: key,
@@ -198,6 +213,8 @@ class MirrorApiIndexWriter {
               )
               case final bytes?)
             semanticSourceKey: _fingerprint(semanticSourceKey, bytes),
+          if (await _keyedSource(mirrorRoot) case final bytes?)
+            keyedSourceKey: _fingerprint(keyedSourceKey, bytes),
           ...await _changesSource(mirrorRoot),
         };
         if (recorded.length != current.length) return false;
@@ -340,10 +357,24 @@ class MirrorApiIndexWriter {
       final companions = await companionsDerived();
       final notes = await _changesDerived();
       final semantic = await semanticDerived();
+      final keyed = await keyedDerived();
       await _write(
-        [_withVectors(library, semantic.vectors), ...companions.repositories],
-        files: [...companions.files, ...notes.files, ...semantic.files],
-        sources: [...companions.sources, ...notes.sources, ...semantic.sources],
+        [
+          _withVectors(library, [...semantic.vectors, ...keyed.vectors]),
+          ...companions.repositories,
+        ],
+        files: [
+          ...companions.files,
+          ...notes.files,
+          ...semantic.files,
+          ...keyed.files,
+        ],
+        sources: [
+          ...companions.sources,
+          ...notes.sources,
+          ...semantic.sources,
+          ...keyed.sources,
+        ],
       );
     } catch (_) {
       await _deleteQuietly(File(_indexPath));
@@ -918,6 +949,88 @@ class MirrorApiIndexWriter {
       prerelease: false,
       publishedAt: null,
       assets: out,
+    );
+  }
+
+  /// The vectors a new Otzaria installs by itself: each release whole or not
+  /// at all, and the catalogue and model by address, for a first install.
+  Future<MirrorApiDerived> keyedDerived() async {
+    final bytes = await _keyedSource(mirrorRoot);
+    if (bytes == null) {
+      if (await _keyedSourceFile(mirrorRoot).exists()) {
+        onLog?.call('mirror API index: semantic-keyed.json left out');
+      }
+      return const MirrorApiDerived();
+    }
+    final record = KeyedMirrorRecord.fromJson(
+      jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>,
+    );
+    const folder = KeyedMirrorRecord.folderName;
+    final files = <MirrorApiFile>[];
+    for (final file in record.files) {
+      final path = '$folder/${file.path}';
+      if (!path.split('/').every(_isSafeSegment) ||
+          !await _hasSize(path, file.size)) {
+        _drop('vectors', file.path, 'missing or not ${file.size} bytes');
+        continue;
+      }
+      files.add(
+        MirrorApiFile(
+          url: file.url,
+          path: path,
+          size: file.size,
+          sha256: file.sha256,
+        ),
+      );
+    }
+    return MirrorApiDerived(
+      vectors: [
+        for (final release in record.releases)
+          if (await _keyedRelease(release) case final made?)
+            (libraryTag: release.libraryTag, release: made),
+      ],
+      files: files,
+      sources: [_fingerprint(keyedSourceKey, bytes)],
+    );
+  }
+
+  Future<MirrorApiRelease?> _keyedRelease(KeyedMirrorRelease release) async {
+    final dir = '${KeyedMirrorRecord.folderName}/${release.folder}';
+    for (final asset in release.assets) {
+      if (!_isSafeSegment(release.folder) || !_isSafeSegment(asset.name)) {
+        return _drop(release.tag, asset.name, 'unsafe file name');
+      }
+      if (!await _hasSize('$dir/${asset.name}', asset.size)) {
+        return _drop(
+          release.tag,
+          asset.name,
+          'missing or not ${asset.size} bytes',
+        );
+      }
+    }
+    final manifest = release.assets.first;
+    if (manifest.size > _maxVectorsManifestBytes ||
+        sha256
+                .convert(
+                  await _mirrorFile('$dir/${manifest.name}').readAsBytes(),
+                )
+                .toString() !=
+            manifest.sha256) {
+      return _drop(release.tag, manifest.name, 'does not match the record');
+    }
+    return MirrorApiRelease(
+      tag: release.tag,
+      prerelease: false,
+      publishedAt: null,
+      assets: [
+        for (final asset in release.assets)
+          MirrorApiAsset(
+            name: asset.name,
+            size: asset.size,
+            path: '$dir/${asset.name}',
+            sha256: asset.sha256,
+          ),
+      ],
     );
   }
 

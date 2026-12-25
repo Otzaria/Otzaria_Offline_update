@@ -1218,6 +1218,16 @@ base per library tag, and `pruneOldGenerations` keeps only the current tag. With
 release for the library tag, the newest older one is used; its tag is the vectors'.
 `semantic_catalog_download_test.dart`.
 
+**Which vectors a drive carries follows the catalogue at each carried
+Otzaria release's build commit, never a switch or a version number.**
+A `-keyed-` prefix there means that Otzaria's engine installs the set itself
+from `otzaria-mirror-api.json`: this tool downloads and lists it, and never
+puts `.oxv` vectors into such an app (`KeyedVectorsMirror`). The old set goes only
+when no carried app reads it, and before the new one only if that is what makes
+room. A failed lookup (503, 403, a filter's page, or its 404 for the raw host: only
+the API's 404 means "no catalogue") is unknown, never "the old set": it moves
+nothing and is reported. Engine rules: `test/support/engine_mirror_reader.dart`.
+
 **A markerless model folder may be repaired only when its pinned identity
 and file names are recognized.**
 Issue #136 (2026-10-28) got stuck before repair because a known partial model

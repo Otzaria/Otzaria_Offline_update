@@ -6,6 +6,11 @@ import 'package:crypto/crypto.dart';
 const kSemanticCatalogUrl =
     'https://raw.githubusercontent.com/Otzaria/otzaria/dev/assets/semantic/catalog.json';
 
+/// The last catalogue that names segment (`.oxv`) vectors, read in place of the
+/// live one once that recommends a keyed set, which these drives cannot install.
+const kSemanticSegmentsCatalogUrl =
+    'https://raw.githubusercontent.com/Otzaria/otzaria/b5142f4ce70295c15bf6c0160532c5edaa0e9f71/assets/semantic/catalog.json';
+
 const kSemanticCatalogMaxBytes = 262144;
 
 /// Model families Otzaria bundles with fixed install paths; a catalogue
@@ -75,6 +80,11 @@ class SemanticCatalogProfile {
   final SemanticCatalogFile identity;
   final SemanticCatalogFile license;
   final SemanticCatalogFile? notice;
+
+  /// The vectors are an IVF index with key files, for Otzaria's own engine to
+  /// install; any other set is one of `.oxv` segments.
+  bool get isKeyed => vectorReleasePrefix.endsWith(keyedEnd);
+  static const keyedEnd = '-keyed-';
 
   /// The model folder beside the DB, as Otzaria names it.
   String get folder => 'semantic-catalog-$id';

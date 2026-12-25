@@ -42,7 +42,10 @@ void main() {
 
   String catalogExecutable() => p.join(tempDir.path, 'app', 'otzaria');
 
-  Future<void> writeCatalogBundle({bool supported = true}) async {
+  Future<void> writeCatalogBundle({
+    bool supported = true,
+    bool keyed = false,
+  }) async {
     final root = semanticCatalogAssetsRoot(
       catalogExecutable(),
       operatingSystem: 'linux',
@@ -62,7 +65,9 @@ void main() {
     ).create(recursive: true);
     await File(
       p.join(root, 'assets', 'semantic', 'catalog.json'),
-    ).writeAsString(fixtureModel.catalogJson());
+    ).writeAsString(
+      (keyed ? FixtureModel('k', '-keyed-') : fixtureModel).catalogJson(),
+    );
   }
 
   tearDown(() async {
@@ -1980,6 +1985,94 @@ void main() {
         });
       });
     }
+  });
+
+  group('an Otzaria that installs keyed vectors by itself', () {
+    /// Its vectors on the drive, beside (or without) today's set.
+    Future<LibraryUpdateCheckResult> checkWith({
+      required bool keyedApp,
+      required bool segmentsOnDrive,
+    }) async {
+      await writeCatalogBundle(keyed: keyedApp);
+      await installExistingDb(30, appliedTag: 'v30');
+      await writeMirror(tag: 'v30', compressedDb: Uint8List.fromList([1]));
+      if (segmentsOnDrive) {
+        final github = FakeVectorsGithub()..base(30);
+        addTearDown(github.client.close);
+        final online = SemanticSearchAssets(httpClient: github.client);
+        addTearDown(online.dispose);
+        await online.sync(
+          mirrorDir: p.join(dataDir, 'mirror', 'semantic'),
+          libraryTag: libraryTagOf(30),
+        );
+      }
+      final record = File(
+        p.join(
+          dataDir,
+          'mirror',
+          KeyedMirrorRecord.folderName,
+          KeyedMirrorRecord.fileName,
+        ),
+      );
+      await record.create(recursive: true);
+      await record.writeAsString(
+        jsonEncode(
+          const KeyedMirrorRecord(
+            apps: {'1.0.0': 'https://example.com/catalog.json'},
+            files: [],
+            releases: [],
+          ).toJson(),
+        ),
+      );
+      late LibraryUpdateCheckResult result;
+      await _withoutNetwork((_) async {
+        final manager = LibraryManager(
+          dataDir: dataDir,
+          operatingSystem: 'linux',
+          processGuard: const _NeverRunningGuard(),
+          environment: hermeticEnvironment(),
+          settingsReader: _CountingSettingsReader(
+            settings: const OtzariaSettings(
+              searchFeedbackConsent: 'granted',
+              searchFeedbackConsentVersion: 1,
+              semanticDataEnabled: true,
+            ),
+          ),
+          otzariaAppVersion: () async => '0.9.98.2',
+          otzariaLaunchPath: () async => catalogExecutable(),
+          semanticAssetsFactory: (_) => SemanticSearchAssets(),
+        );
+        addTearDown(manager.dispose);
+        result = await manager.checkForUpdate();
+      });
+      return result;
+    }
+
+    test('is offered no segment vectors, even with a set for them', () async {
+      final result = await checkWith(keyedApp: true, segmentsOnDrive: true);
+      expect(result.semanticState, SmartSearchState.notInUse);
+      expect(result.semanticPending, isFalse);
+      expect(result.semanticIncompatibility, isNull);
+    });
+
+    test(
+      'a drive with its vectors alone asks today\'s Otzaria to update',
+      () async {
+        final result = await checkWith(keyedApp: false, segmentsOnDrive: false);
+        expect(result.semanticState, SmartSearchState.unsupported);
+        expect(result.semanticPending, isFalse);
+        expect(
+          result.semanticIncompatibility?.reason,
+          SemanticIncompatibilityReason.updateOtzaria,
+        );
+      },
+    );
+
+    test('today\'s set on the same drive still installs', () async {
+      final result = await checkWith(keyedApp: false, segmentsOnDrive: true);
+      expect(result.semanticPending, isTrue);
+      expect(result.semanticIncompatibility, isNull);
+    });
   });
 
   group('an Otzaria that updates smart search from the drive itself', () {

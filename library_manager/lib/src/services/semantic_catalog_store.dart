@@ -50,6 +50,7 @@ class SemanticCatalogStore {
     http.Client? client,
     Uri? url,
     this.timeout = const Duration(seconds: 30),
+    this.takesKeyed = false,
   }) : _client = client,
        url = url ?? Uri.parse(kSemanticCatalogUrl);
 
@@ -63,10 +64,16 @@ class SemanticCatalogStore {
   final Duration timeout;
   final http.Client? _client;
 
+  /// Beside a library the file is Otzaria's own, of either kind. On the drive
+  /// a keyed one, which an earlier tool stored, counts as none.
+  final bool takesKeyed;
+
   String get path => p.join(directory, fileName);
 
   /// A catalogue file is there, whether or not it is valid.
-  bool get exists => File(path).existsSync();
+  bool get exists => File(path).existsSync() && (takesKeyed || !holdsKeyed);
+
+  bool get holdsKeyed => _readCache()?.catalog.preferred?.isKeyed ?? false;
 
   /// `null` when there is no stored catalogue or it no longer parses.
   SemanticModelCatalog? load() => _loadCache()?.catalog;
@@ -79,6 +86,12 @@ class SemanticCatalogStore {
   };
 
   _CatalogCache? _loadCache() {
+    final cache = _readCache();
+    final keyed = cache?.catalog.preferred?.isKeyed ?? false;
+    return keyed && !takesKeyed ? null : cache;
+  }
+
+  _CatalogCache? _readCache() {
     try {
       final file = File(path);
       if (file.lengthSync() > _cacheMaxBytes) return null;
@@ -163,25 +176,12 @@ class SemanticCatalogStore {
   Future<SemanticCatalogFetch> fetch() async {
     final client = _client ?? http.Client();
     try {
-      final String body;
-      try {
-        final bytes = await _read(client);
-        if (bytes == null) {
-          return const SemanticCatalogFetch(SemanticCatalogRefresh.unreachable);
-        }
-        final text = utf8.decode(bytes);
-        body = text.startsWith('﻿') ? text.substring(1) : text;
-      } on FormatException {
-        return const SemanticCatalogFetch(SemanticCatalogRefresh.invalid);
-      } on Object {
-        return const SemanticCatalogFetch(SemanticCatalogRefresh.unreachable);
+      var answer = await _answer(client, url);
+      if (answer.candidate?.preferred?.isKeyed ?? false) {
+        answer = await _answer(client, Uri.parse(kSemanticSegmentsCatalogUrl));
       }
-      final SemanticModelCatalog fetched;
-      try {
-        fetched = SemanticModelCatalog.parse(body);
-      } on Object {
-        return const SemanticCatalogFetch(SemanticCatalogRefresh.invalid);
-      }
+      final fetched = answer.candidate;
+      if (fetched == null) return answer;
       final cache = _loadCache();
       final stored = cache?.catalog;
       if (stored != null) {
@@ -207,9 +207,33 @@ class SemanticCatalogStore {
     }
   }
 
+  /// The catalogue at [url], or why there is none.
+  Future<SemanticCatalogFetch> _answer(http.Client client, Uri url) async {
+    final List<int>? bytes;
+    try {
+      bytes = await _read(client, url);
+    } on Object {
+      return const SemanticCatalogFetch(SemanticCatalogRefresh.unreachable);
+    }
+    if (bytes == null) {
+      return const SemanticCatalogFetch(SemanticCatalogRefresh.unreachable);
+    }
+    try {
+      final text = utf8.decode(bytes);
+      return SemanticCatalogFetch(
+        SemanticCatalogRefresh.updated,
+        SemanticModelCatalog.parse(
+          text.startsWith('\ufeff') ? text.substring(1) : text,
+        ),
+      );
+    } on Object {
+      return const SemanticCatalogFetch(SemanticCatalogRefresh.invalid);
+    }
+  }
+
   /// The body, or `null` for a status other than 200 or a body over the limit;
   /// an oversized body is abandoned as soon as it shows.
-  Future<List<int>?> _read(http.Client client) async {
+  Future<List<int>?> _read(http.Client client, Uri url) async {
     final response = await client
         .send(http.Request('GET', url))
         .timeout(timeout);

@@ -22,6 +22,12 @@ void main() {
   });
   tearDown(() async => temp.delete(recursive: true));
 
+  Future<bool?> reads(String? launchPath) async =>
+      (await bundledSemanticCatalog(
+        launchPath,
+        operatingSystem: 'linux',
+      )).reads;
+
   Future<void> manifest(Map<String, Object> assets) async {
     final encoded = const StandardMessageCodec().encodeMessage(assets)!;
     await File(p.join(root, 'AssetManifest.bin')).writeAsBytes(
@@ -37,7 +43,26 @@ void main() {
           {'asset': asset},
         ],
       });
-      expect(await readsSemanticCatalog(exe, operatingSystem: 'linux'), isTrue);
+      expect(await reads(exe), isTrue);
+    },
+  );
+
+  test(
+    'a bundled catalogue tells whether Otzaria installs a keyed set',
+    () async {
+      await manifest({
+        asset: [
+          {'asset': asset},
+        ],
+      });
+      Future<bool> keyed() async =>
+          (await bundledSemanticCatalog(exe, operatingSystem: 'linux')).keyed;
+      expect(await keyed(), isFalse);
+      await File(
+        p.join(root, asset),
+      ).writeAsString(FixtureModel('a', '-keyed-').catalogJson());
+      expect(await keyed(), isTrue);
+      expect(await reads(exe), isTrue);
     },
   );
 
@@ -47,21 +72,21 @@ void main() {
         {'asset': 'assets/old.json'},
       ],
     });
-    expect(await readsSemanticCatalog(exe, operatingSystem: 'linux'), isFalse);
+    expect(await reads(exe), isFalse);
   });
 
   test('missing or damaged bundle metadata is unproven', () async {
-    expect(await readsSemanticCatalog(exe, operatingSystem: 'linux'), isNull);
+    expect(await reads(exe), isNull);
     await File(p.join(root, 'AssetManifest.bin')).writeAsBytes([255]);
-    expect(await readsSemanticCatalog(exe, operatingSystem: 'linux'), isNull);
+    expect(await reads(exe), isNull);
     await manifest({
       asset: [
         {'asset': asset},
       ],
     });
     await File(p.join(root, asset)).writeAsString('{}');
-    expect(await readsSemanticCatalog(exe, operatingSystem: 'linux'), isNull);
-    expect(await readsSemanticCatalog(null), isNull);
+    expect(await reads(exe), isNull);
+    expect(await reads(null), isNull);
   });
 
   test('bundle paths follow the target platform', () {

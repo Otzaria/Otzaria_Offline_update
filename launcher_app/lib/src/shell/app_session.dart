@@ -126,6 +126,7 @@ class AppSession extends ChangeNotifier {
       otzariaLaunchPath: () async => _otzaria.launchPath,
       otzariaAppVersion: () async => _otzaria.currentVersion,
       mirroredReadableDbSchema: () => _otzaria.mirroredReadableDbSchema(),
+      mirroredAppTags: () => _otzaria.mirroredAppTags(),
       mirroredOtzariaUpdate: () async =>
           _otzaria.status == OtzariaModuleStatus.updateAvailable
               ? _otzaria.latestVersion
@@ -1567,6 +1568,7 @@ class AppSession extends ChangeNotifier {
           _library.mirrorDir,
           _library.companionsMirrorDir,
           _library.semanticMirrorDir,
+          _library.keyedVectorsMirrorDir,
         ],
         MirrorComponent.plugins: _plugins.mirrorDirs,
         MirrorComponent.defender: _defender.mirrorDirs,

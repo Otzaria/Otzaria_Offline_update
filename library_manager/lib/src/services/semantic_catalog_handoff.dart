@@ -11,7 +11,7 @@ import 'semantic_model_catalog.dart';
 /// Otzaria needs the descriptor beside its DB before a new family goes live.
 class SemanticCatalogHandoff {
   SemanticCatalogHandoff(String dbPath)
-    : _store = SemanticCatalogStore(p.dirname(dbPath));
+    : _store = SemanticCatalogStore(p.dirname(dbPath), takesKeyed: true);
 
   final SemanticCatalogStore _store;
 

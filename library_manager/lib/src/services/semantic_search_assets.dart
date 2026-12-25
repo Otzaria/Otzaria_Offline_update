@@ -23,6 +23,7 @@ import 'storage_guard.dart';
 export 'semantic_status.dart';
 export 'semantic_vectors_plan.dart';
 
+part 'semantic_search_assets_keyed.dart';
 part 'semantic_search_assets_model.dart';
 part 'semantic_search_assets_release.dart';
 part 'semantic_search_assets_native_engine.dart';
@@ -49,6 +50,7 @@ class SemanticSearchAssets {
     bool mirrorReadOnly = false,
     @visibleForTesting Uri? catalogUrl,
     void Function(SemanticCatalogIssue issue)? onCatalogIssue,
+    void Function(String message)? onLog,
   }) : _injectedClient = httpClient,
        _nativeLibrary = nativeLibrary,
        _scheduler = scheduler ?? DownloadScheduler(),
@@ -59,6 +61,7 @@ class SemanticSearchAssets {
        _engineFactory = engineFactory,
        _catalogUrl = catalogUrl,
        _onCatalogIssue = onCatalogIssue,
+       _onLog = onLog,
        _ownsClient = httpClient == null;
 
   final http.Client? _injectedClient;
@@ -79,6 +82,7 @@ class SemanticSearchAssets {
   final SemanticEngineFactory? _engineFactory;
   final Uri? _catalogUrl;
   final void Function(SemanticCatalogIssue issue)? _onCatalogIssue;
+  final void Function(String message)? _onLog;
   bool _catalogRefreshed = false;
   SemanticModelCatalog? _candidate;
 
@@ -126,7 +130,9 @@ class SemanticSearchAssets {
     return uri;
   }
 
-  String _publishedManifestSha(Map asset, Object? releaseBody) {
+  /// The SHA-256 published for [asset], in the notes after its name or as its
+  /// `digest`; [lone] also takes the only hash of notes that do not name it.
+  String _publishedSha(Map asset, Object? releaseBody, {bool lone = false}) {
     final name = asset['name'] as String;
     final body = releaseBody is String ? releaseBody.toLowerCase() : '';
     final at = body.indexOf(name.toLowerCase());
@@ -135,7 +141,7 @@ class SemanticSearchAssets {
     final after = at >= 0
         ? hashes.firstMatch(body.substring(at + name.length))?.group(0)
         : null;
-    final notes = after ?? (all.length == 1 ? all.single : null);
+    final notes = after ?? (lone && all.length == 1 ? all.single : null);
     final assetDigest = asset['digest'];
     final digest = assetDigest is String && assetDigest.startsWith('sha256:')
         ? assetDigest.substring(7).toLowerCase()
@@ -211,7 +217,8 @@ class SemanticSearchAssets {
       releaseTag: releaseTag,
       assets: assets,
       manifest: manifest,
-      digest: _publishedManifestSha(manifest, release['body']),
+      digest: _publishedSha(manifest, release['body'], lone: true),
+      notes: release['body'],
     );
   }
 
@@ -338,14 +345,11 @@ class SemanticSearchAssets {
     return asset;
   }
 
-  /// Downloads and verifies the manifest of [release].
-  Future<_Remote> _remote(
-    _Release release, {
-    required String libraryTag,
-    required int version,
-    required SemanticModelSpec spec,
+  /// The manifest of [release] as published, checked against its SHA-256.
+  Future<({List<int> bytes, String digest})> _manifestOf(
+    _Release release, [
     bool Function()? isCancelled,
-  }) async {
+  ]) async {
     _cancel(isCancelled);
     final manifestAsset = release.manifest;
     final response = await githubGet(
@@ -368,6 +372,18 @@ class SemanticSearchAssets {
     if (release.digest != digest) {
       _invalid();
     }
+    return (bytes: bytes, digest: digest);
+  }
+
+  /// Downloads and verifies the manifest of [release].
+  Future<_Remote> _remote(
+    _Release release, {
+    required String libraryTag,
+    required int version,
+    required SemanticModelSpec spec,
+    bool Function()? isCancelled,
+  }) async {
+    final (:bytes, :digest) = await _manifestOf(release, isCancelled);
     // The bytes are the published ones now, so any fault below is the release's.
     try {
       return _remoteOf(release, bytes, digest, libraryTag, version, spec);
@@ -694,6 +710,13 @@ class SemanticSearchAssets {
   }) async {
     _cancel(isCancelled);
     final version = _version(libraryTag);
+    if (!_mirrorReadOnly && _catalogStore(mirrorDir).holdsKeyed) {
+      try {
+        await _dropSegmentVectors(mirrorDir);
+      } on FileSystemException {
+        // Room is all it gives: the sync below replaces what stays.
+      }
+    }
     final spec = await _specAfterRefresh(mirrorDir);
     _cancel(isCancelled);
     if (spec == null) {
@@ -779,14 +802,7 @@ class SemanticSearchAssets {
         downloadModels.add(file);
       }
     }
-    final progress = ByteProgressAggregator(
-      totalBytes: [
-        ...downloadModels,
-        ...remote.files,
-      ].fold<int>(0, (sum, file) => sum + file.size),
-      onProgress: onBytesProgress,
-    );
-    final jobs = <({SemanticAsset file, String url, String dest})>[
+    final jobs = <_DownloadJob>[
       for (final file in downloadModels)
         (
           file: file,
@@ -800,6 +816,74 @@ class SemanticSearchAssets {
           dest: p.join(generation, meta.vectorsFolder, file.name),
         ),
     ]..sort((a, b) => b.file.size.compareTo(a.file.size));
+    try {
+      await _fetchFiles(
+        mirrorDir: mirrorDir,
+        label: dataTag,
+        jobs: jobs,
+        reused: reused,
+        manifestBytes: remote.manifestBytes.length,
+        onStage: onStage,
+        onBytesProgress: onBytesProgress,
+        isCancelled: isCancelled,
+      );
+      _cancel(isCancelled);
+      await File(
+        p.join(generation, meta.vectorsFolder, remote.manifestName),
+      ).writeAsBytes(remote.manifestBytes, flush: true);
+      _cancel(isCancelled);
+      await _commitCatalog(mirrorDir, meta: meta);
+      // The cache publishes catalogue and plan together; this is a legacy index.
+      try {
+        await writeStringAtomically(
+          p.join(mirrorDir, manifestFileName),
+          jsonEncode(_mirrorJson(meta)),
+        );
+      } on FileSystemException {
+        // Current readers use the committed plan even if the index is locked.
+      }
+      await pruneOldGenerations(mirrorDir, dataTag);
+      await _pruneUnplanned(p.join(generation, meta.vectorsFolder), {
+        remote.manifestName,
+        for (final file in remote.files) file.name,
+      });
+      final modelFolders = SemanticCatalogStore(mirrorDir).modelFolders;
+      await for (final entry in Directory(
+        generation,
+      ).list(followLinks: false)) {
+        final name = p.basename(entry.path);
+        final oldVectors =
+            name != meta.vectorsFolder && _vectorsFolder.hasMatch(name);
+        final oldModel = name != spec.folder && modelFolders.contains(name);
+        if (entry is Directory && (oldVectors || oldModel)) {
+          try {
+            await _pruneGeneration(entry);
+          } on FileSystemException {
+            continue;
+          }
+        }
+      }
+    } on FileSystemException catch (error, stack) {
+      throwStorageAware(error, stack, mirrorDir);
+    }
+  }
+
+  /// Copies [reused] and downloads [jobs] into the mirror; refuses before the
+  /// first write when the drive is known to lack room.
+  Future<void> _fetchFiles({
+    required String mirrorDir,
+    required String label,
+    required List<_DownloadJob> jobs,
+    required Map<String, ({String source, int size})> reused,
+    required int manifestBytes,
+    void Function(String)? onStage,
+    void Function(int, int?)? onBytesProgress,
+    bool Function()? isCancelled,
+  }) async {
+    final progress = ByteProgressAggregator(
+      totalBytes: jobs.fold<int>(0, (sum, job) => sum + job.file.size),
+      onProgress: onBytesProgress,
+    );
     final slots = <ByteProgressSlot>[];
     for (final job in jobs) {
       final existing = await _completeLength(job.dest, job.file.size);
@@ -829,15 +913,17 @@ class SemanticSearchAssets {
         mirrorDir: mirrorDir,
         jobs: jobs,
         reused: reused,
-        manifestBytes: remote.manifestBytes.length,
+        manifestBytes: manifestBytes,
         downloaders: downloaders,
       );
       progress.announce();
       _cancel(isCancelled);
-      await Directory(p.join(generation, spec.folder)).create(recursive: true);
-      await Directory(
-        p.join(generation, meta.vectorsFolder),
-      ).create(recursive: true);
+      for (final dir in {
+        for (final job in jobs) p.dirname(job.dest),
+        for (final target in reused.keys) p.dirname(target),
+      }) {
+        await Directory(dir).create(recursive: true);
+      }
       for (final entry in reused.entries) {
         final target = entry.key;
         if (p.equals(entry.value.source, target)) continue;
@@ -867,12 +953,12 @@ class SemanticSearchAssets {
                       in verifying.entries)
                     assembly
                         ? strings.exportAssembling(
-                            dataTag,
+                            label,
                             p.basename(key),
                             value,
                           )
                         : strings.exportVerifying(
-                            dataTag,
+                            label,
                             p.basename(key),
                             value,
                           ),
@@ -915,45 +1001,6 @@ class SemanticSearchAssets {
             }
           },
       ]);
-      _cancel(isCancelled);
-      await File(
-        p.join(generation, meta.vectorsFolder, remote.manifestName),
-      ).writeAsBytes(remote.manifestBytes, flush: true);
-      _cancel(isCancelled);
-      await _commitCatalog(mirrorDir, meta: meta);
-      // The cache publishes catalogue and plan together; this is a legacy index.
-      try {
-        await writeStringAtomically(
-          p.join(mirrorDir, manifestFileName),
-          jsonEncode(_mirrorJson(meta)),
-        );
-      } on FileSystemException {
-        // Current readers use the committed plan even if the index is locked.
-      }
-      await pruneOldGenerations(mirrorDir, dataTag);
-      await _pruneUnplanned(p.join(generation, meta.vectorsFolder), {
-        remote.manifestName,
-        for (final file in remote.files) file.name,
-      });
-      final modelFolders = SemanticCatalogStore(mirrorDir).modelFolders;
-      await for (final entry in Directory(
-        generation,
-      ).list(followLinks: false)) {
-        final name = p.basename(entry.path);
-        final oldVectors =
-            name != meta.vectorsFolder &&
-            RegExp(r'^vectors(-[0-9a-f]{64})?$').hasMatch(name);
-        final oldModel = name != spec.folder && modelFolders.contains(name);
-        if (entry is Directory && (oldVectors || oldModel)) {
-          try {
-            await _pruneGeneration(entry);
-          } on FileSystemException {
-            continue;
-          }
-        }
-      }
-    } on FileSystemException catch (error, stack) {
-      throwStorageAware(error, stack, mirrorDir);
     } finally {
       for (final downloader in downloaders) {
         downloader.dispose();
@@ -1124,6 +1171,7 @@ class SemanticSearchAssets {
       : null;
 
   static final _libraryTag = RegExp(r'^v(\d+)-[A-Za-z0-9._+-]+$');
+  static final _vectorsFolder = RegExp(r'^vectors(-[0-9a-f]{64})?$');
 
   static int? _tagVersion(Object? tag) => tag is String
       ? int.tryParse(_libraryTag.firstMatch(tag)?.group(1) ?? '')
@@ -1204,11 +1252,12 @@ class SemanticSearchAssets {
         value['libraryVersion'] != top['libraryVersion'] ||
         prefix is! String ||
         !RegExp(r'^vectors-[a-z0-9][a-z0-9-]*-$').hasMatch(prefix) ||
+        prefix.endsWith(SemanticCatalogProfile.keyedEnd) ||
         digest is! String ||
         !_sha(digest) ||
         base == null ||
         vectorsFolder is! String ||
-        !RegExp(r'^vectors(-[0-9a-f]{64})?$').hasMatch(vectorsFolder)) {
+        !_vectorsFolder.hasMatch(vectorsFolder)) {
       return null;
     }
     return _Meta(
@@ -1570,24 +1619,23 @@ class SemanticSearchAssets {
     );
   }
 
-  /// Deletes what a previous plan for the same tag left in [dir]; the files
-  /// of [keep], their download sidecars and every `.lock` stay.
   static final _sidecar = RegExp(r'^(resume|segments|seg-\d+)$');
 
+  /// [path] is one of [keep], a download sidecar of one, or a `.lock`.
+  static bool _kept(String path, Set<String> keep) =>
+      p.extension(path).toLowerCase() == '.lock' ||
+      keep.any(
+        (k) =>
+            path == k ||
+            (path.startsWith('$k.') &&
+                _sidecar.hasMatch(path.substring(k.length + 1))),
+      );
+
+  /// Deletes what a previous plan for the same tag left in [dir].
   Future<void> _pruneUnplanned(String dir, Set<String> keep) async {
     try {
       await for (final entry in Directory(dir).list(followLinks: false)) {
-        final name = p.basename(entry.path);
-        if (entry is! File ||
-            p.extension(name).toLowerCase() == '.lock' ||
-            keep.any(
-              (k) =>
-                  name == k ||
-                  (name.startsWith('$k.') &&
-                      _sidecar.hasMatch(name.substring(k.length + 1))),
-            )) {
-          continue;
-        }
+        if (entry is! File || _kept(p.basename(entry.path), keep)) continue;
         try {
           await entry.delete();
         } on FileSystemException {
@@ -1621,7 +1669,7 @@ class SemanticSearchAssets {
   /// unknown free space never blocks.
   Future<void> _ensureMirrorSpace({
     required String mirrorDir,
-    required List<({SemanticAsset file, String url, String dest})> jobs,
+    required List<_DownloadJob> jobs,
     required Map<String, ({String source, int size})> reused,
     required int manifestBytes,
     required List<PatchDownloader> downloaders,

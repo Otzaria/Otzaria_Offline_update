@@ -94,6 +94,24 @@ void main() {
     },
   );
 
+  test('a newer keyed catalogue beside the library is not replaced', () async {
+    await SemanticCatalogStore(p.dirname(db)).commit(
+      SemanticModelCatalog.parse(
+        FixtureModel('k', '-keyed-').catalogJson(revision: 3),
+      ),
+    );
+    final before = cache().readAsStringSync();
+
+    await expectLater(
+      SemanticCatalogHandoff(db).prepare(
+        SemanticModelCatalog.parse(fixtureModel.catalogJson(revision: 2)),
+      ),
+      throwsFormatException,
+    );
+
+    expect(cache().readAsStringSync(), before);
+  });
+
   test('an unwritable app catalogue prevents vector activation', () async {
     final previous = atomic.atomicTempPathFor;
     addTearDown(() => atomic.atomicTempPathFor = previous);
