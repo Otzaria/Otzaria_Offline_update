@@ -193,7 +193,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     void Function(int, int?)? onBytesProgress,
     bool Function()? isCancelled,
   }) async {
-    final sets = await _setsOf(appTags, knownApps, keyedDir);
+    final sets = await _setsOf(appTags, knownApps, keyedDir, isCancelled);
     var segmentBytes = 0;
     (Object, StackTrace)? segmentsFailure;
     if (sets.segments) {
@@ -281,8 +281,9 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
   _setsOf(
     Set<String> tags,
     Map<String, KeyedApp?> known,
-    String keyedDir,
-  ) async {
+    String keyedDir, [
+    bool Function()? isCancelled,
+  ]) async {
     final record = KeyedMirrorRecord.load(keyedDir);
     final wanted = tags.isEmpty ? {...?record?.apps.keys} : tags;
     var segments = wanted.isEmpty;
@@ -294,7 +295,9 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
         app = known[tag];
       } else {
         try {
-          app = known[tag] = await _appCatalog(tag);
+          app = known[tag] = await _appCatalog(tag, isCancelled);
+        } on PatchDownloadCancelled {
+          rethrow;
         } on Exception catch (error, stack) {
           app = record == null ? null : _recordedApp(keyedDir, record, tag);
           // Unread is never "today's vectors": a guess costs gigabytes.
@@ -315,7 +318,10 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
 
   /// The keyed set the Otzaria release [tag] reads, by the catalogue of its
   /// build commit; `null` when it has none there, or one of segment vectors.
-  Future<KeyedApp?> _appCatalog(String tag) async {
+  Future<KeyedApp?> _appCatalog(
+    String tag,
+    bool Function()? isCancelled,
+  ) async {
     final response = await githubGet(
       _client,
       Uri.parse(
@@ -345,23 +351,39 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     final url =
         'https://raw.githubusercontent.com/Otzaria/otzaria/'
         '${commit.substring(0, 12)}/assets/semantic/catalog.json';
+    String? catalog;
+    try {
+      catalog = await _catalogText(url, githubUserAgentHeaders);
+    } on Exception {
+      SemanticSearchAssets._cancel(isCancelled);
+      // Some content filters block the raw host and leave the API open.
+      catalog = await _catalogText(
+        'https://api.github.com/repos/Otzaria/otzaria/contents/'
+        'assets/semantic/catalog.json?ref=$commit',
+        {...githubApiHeaders, 'Accept': 'application/vnd.github.raw+json'},
+      );
+    }
+    return catalog == null ? null : _keyedAppOf(tag, url, catalog);
+  }
+
+  /// The catalogue at [url]; `null` when there is none.
+  Future<String?> _catalogText(String url, Map<String, String> headers) async {
     final body = await githubGet(
       _client,
       Uri.parse(url),
       timeout: timeout,
-      headers: githubUserAgentHeaders,
+      headers: headers,
     );
     if (body.statusCode == 404) return null;
     if (body.statusCode != 200) _httpFailure(body.statusCode);
-    final String catalog;
     try {
-      catalog = utf8.decode(body.bodyBytes);
+      final catalog = utf8.decode(body.bodyBytes);
       jsonDecode(catalog);
+      return catalog;
     } on FormatException catch (error) {
       // A web page in its place, from a filter or a portal, is no answer.
       throw _HttpFailure(error.message);
     }
-    return _keyedAppOf(tag, url, catalog);
   }
 
   static KeyedApp? _keyedAppOf(String tag, String url, String catalogJson) {

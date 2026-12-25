@@ -28,6 +28,11 @@ class KeyedGithub {
       'https://raw.githubusercontent.com/Otzaria/otzaria/'
       '${commit.substring(0, 12)}/assets/semantic/catalog.json';
 
+  /// The same catalogue through GitHub's API.
+  static String catalogApiUrl(String commit) =>
+      'https://api.github.com/repos/Otzaria/otzaria/contents/'
+      'assets/semantic/catalog.json?ref=$commit';
+
   static String appUrl(String tag) =>
       'https://api.github.com/repos/Otzaria/otzaria/releases/tags/'
       '${Uri.encodeComponent(tag)}';
@@ -37,7 +42,10 @@ class KeyedGithub {
     answers[appUrl(tag)] = utf8.encode(
       jsonEncode({'tag_name': tag, 'target_commitish': commit}),
     );
-    if (catalog != null) answers[catalogUrl(commit)] = utf8.encode(catalog);
+    if (catalog != null) {
+      answers[catalogUrl(commit)] = utf8.encode(catalog);
+      answers[catalogApiUrl(commit)] = utf8.encode(catalog);
+    }
     for (final MapEntry(:key, :value) in model.bytes.entries) {
       answers['${model.baseUrl}/$key'] = value;
     }
@@ -202,6 +210,11 @@ class KeyedGithub {
       return release == null
           ? http.Response('{"message":"Not Found"}', 404)
           : http.Response(jsonEncode(release), 200);
+    }
+    // Without this header the API wraps the file in JSON.
+    if (url.contains('/contents/') &&
+        request.headers['Accept'] != 'application/vnd.github.raw+json') {
+      return http.Response('{"encoding":"base64"}', 200);
     }
     return switch (answers[url]) {
       final List<int> bytes => http.Response.bytes(bytes, 200),

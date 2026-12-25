@@ -25,6 +25,7 @@ void main() {
   final newCommit = 'ab' * 20;
   final oldCommit = 'cd' * 20;
   final catalogUrl = KeyedGithub.catalogUrl(newCommit);
+  final catalogApiUrl = KeyedGithub.catalogApiUrl(newCommit);
 
   late Directory temp;
   late String root;
@@ -865,14 +866,14 @@ void main() {
       expect(drive.files, contains(endsWith(baseSegmentName(45))));
     });
 
-    for (final (what, url, answer) in <(String, String, Object)>[
-      ('an error', KeyedGithub.appUrl(newApp), 503),
-      ('a rate limit', KeyedGithub.appUrl(newApp), 403),
-      ('a timeout', KeyedGithub.appUrl(newApp), TimeoutException('')),
-      ('an error for its catalogue', catalogUrl, 503),
+    for (final (what, urls, answer) in <(String, List<String>, Object)>[
+      ('an error', [KeyedGithub.appUrl(newApp)], 503),
+      ('a rate limit', [KeyedGithub.appUrl(newApp)], 403),
+      ('a timeout', [KeyedGithub.appUrl(newApp)], TimeoutException('')),
+      ('an error for its catalogue', [catalogUrl, catalogApiUrl], 503),
       (
         'a page in place of its catalogue',
-        catalogUrl,
+        [catalogUrl, catalogApiUrl],
         utf8.encode('<html>blocked</html>'),
       ),
     ]) {
@@ -882,8 +883,8 @@ void main() {
         final leftover = drive('semantic/${libraryTagOf(44)}/vectors/a.oxv');
         await leftover.create(recursive: true);
         github.base(45);
-        final whole = github.answers[url]!;
-        github.answers[url] = answer;
+        final whole = {...github.answers};
+        github.answers.addAll({for (final url in urls) url: answer});
         final requests = <String>[];
         final both = _Joined(github, segmentsGithub, requests);
 
@@ -894,13 +895,69 @@ void main() {
         expect(filesIn(segments), hasLength(1));
         expect(requests.where((r) => r.contains('SeforimLibrary')), isEmpty);
 
-        github.answers[url] = whole;
+        github.answers.addAll(whole);
         await sync(45, client: both);
 
         expect(install(45), [KeyedGithub.baseTag(45)]);
         expect(filesIn(segments), isEmpty);
       });
     }
+
+    for (final (what, answer) in <(String, Object)>[
+      ('an error', 503),
+      ('a filter\'s refusal', 418),
+      ('a filter\'s page', utf8.encode('<html>blocked</html>')),
+      ('a timeout', TimeoutException('')),
+      ('no connection', const SocketException('refused')),
+    ]) {
+      test('a catalogue that gets $what is read through the API', () async {
+        await library([45]);
+        github
+          ..app(oldApp, oldCommit)
+          ..base(45)
+          ..answers[catalogUrl] = answer
+          ..answers[KeyedGithub.catalogUrl(oldCommit)] = answer;
+
+        await sync(45);
+        expect(install(45), [KeyedGithub.baseTag(45)]);
+        expect(filesIn(segments), isEmpty);
+
+        // A build with no catalogue there reads today's vectors.
+        final both = _Joined(github, segmentsGithub, []);
+        await sync(45, apps: {oldApp}, client: both);
+        expect(filesIn(segments), contains(endsWith(baseSegmentName(45))));
+      });
+    }
+
+    test('a catalogue that came, or is not there, is not asked for '
+        'again', () async {
+      await library([45]);
+      github
+        ..app(oldApp, oldCommit)
+        ..base(45);
+      final requests = <String>[];
+
+      await sync(
+        45,
+        apps: {newApp, oldApp},
+        client: _Joined(github, segmentsGithub, requests),
+      );
+
+      expect(requests, contains(catalogUrl));
+      expect(requests, contains(KeyedGithub.catalogUrl(oldCommit)));
+      expect(requests.where((r) => r.contains('/contents/')), isEmpty);
+    });
+
+    test('a cancel does not go on to the API', () async {
+      github.answers[catalogUrl] = 503;
+
+      await expectLater(
+        sync(45, isCancelled: () => github.requests.contains(catalogUrl)),
+        throwsA(isA<PatchDownloadCancelled>()),
+      );
+
+      expect(github.requests.last, catalogUrl);
+    });
 
     test('an unanswered app stops only its own vectors', () async {
       github
