@@ -1021,6 +1021,59 @@ void main() {
       expect(install(45), [KeyedGithub.baseTag(45)]);
     });
 
+    test('an app whose release is gone keeps the set the drive recorded, and '
+        'with no record gets today\'s vectors', () async {
+      await library([45, 44]);
+      github
+        ..base(44)
+        ..base(45);
+      await sync(44);
+      github.answers[KeyedGithub.appUrl(newApp)] = 404;
+      final requests = <String>[];
+      final both = _Joined(github, segmentsGithub, requests);
+      final known = <String, KeyedApp?>{};
+
+      expect((await peek(45, client: both, known: known)).pending, isTrue);
+      await sync(45, client: both, known: known);
+
+      expect(install(45), [KeyedGithub.baseTag(45)]);
+      expect(filesIn(segments), isEmpty);
+      expect(requests, isNot(contains(kSemanticCatalogUrl)));
+      expect(
+        requests.where((r) => r == KeyedGithub.appUrl(newApp)),
+        hasLength(1),
+      );
+
+      await Directory(keyed).delete(recursive: true);
+      await sync(45, client: both);
+      expect(filesIn(segments), contains(endsWith(baseSegmentName(45))));
+      expect(filesIn(keyed), isEmpty);
+    });
+
+    for (final (what, answers) in <(String, Map<String, Object>)>[
+      ('no catalogue', {catalogUrl: 404, catalogApiUrl: 404}),
+      (
+        'a branch for its build',
+        {
+          KeyedGithub.appUrl(newApp): utf8.encode(
+            jsonEncode({'tag_name': newApp, 'target_commitish': 'dev'}),
+          ),
+        },
+      ),
+    ]) {
+      test('a recorded app whose release has $what gets today\'s '
+          'vectors', () async {
+        await library([45]);
+        github.base(45);
+        await sync(45);
+        github.answers.addAll(answers);
+
+        await sync(45, client: _Joined(github, segmentsGithub, []));
+
+        expect(filesIn(segments), contains(endsWith(baseSegmentName(45))));
+      });
+    }
+
     test('while an app is unanswered, a recorded set of another model '
         'stays', () async {
       await library([45, 44]);

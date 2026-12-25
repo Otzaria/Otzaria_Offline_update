@@ -295,11 +295,15 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
         app = known[tag];
       } else {
         try {
-          app = known[tag] = await _appCatalog(tag, isCancelled);
+          app = known[tag] = await _appCatalog(
+            tag,
+            () => _recordedApp(keyedDir, record, tag),
+            isCancelled,
+          );
         } on PatchDownloadCancelled {
           rethrow;
         } on Exception catch (error, stack) {
-          app = record == null ? null : _recordedApp(keyedDir, record, tag);
+          app = _recordedApp(keyedDir, record, tag);
           // Unread is never "today's vectors": a guess costs gigabytes.
           if (app == null) {
             unread ??= (error, stack);
@@ -316,10 +320,11 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     return (segments: segments, keyed: keyed, unread: unread);
   }
 
-  /// The keyed set the Otzaria release [tag] reads, by the catalogue of its
-  /// build commit; `null` when it has none there, or one of segment vectors.
+  /// The keyed set the Otzaria release [tag] reads, by its build's catalogue;
+  /// `null` when that names none. [recorded] answers for a release that is gone.
   Future<KeyedApp?> _appCatalog(
     String tag,
+    KeyedApp? Function() recorded,
     bool Function()? isCancelled,
   ) async {
     final response = await githubGet(
@@ -330,7 +335,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
       ),
       timeout: timeout,
     );
-    if (response.statusCode == 404) return null;
+    if (response.statusCode == 404) return recorded();
     if (response.statusCode != 200) _httpFailure(response.statusCode);
     final Object? release;
     try {
@@ -407,11 +412,11 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
 
   static KeyedApp? _recordedApp(
     String keyedDir,
-    KeyedMirrorRecord record,
+    KeyedMirrorRecord? record,
     String tag,
   ) {
-    final url = record.apps[tag];
-    final file = record.files.where((f) => f.url == url).firstOrNull;
+    final url = record?.apps[tag];
+    final file = record?.files.where((f) => f.url == url).firstOrNull;
     if (url == null || file == null) return null;
     try {
       return _keyedAppOf(
