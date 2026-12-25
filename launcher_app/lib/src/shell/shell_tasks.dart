@@ -42,6 +42,7 @@ class DownloadFailure {
     this.needed,
     this.free,
     this.dir,
+    this.path,
     this.errno,
     this.tool,
     this.message,
@@ -64,7 +65,8 @@ class DownloadFailure {
   final String? free;
   final String? dir;
 
-  /// ב-[DownloadFailureKind.driveDamaged]: הקוד והכלי כפי שהמערכת דיווחה.
+  /// ב-[DownloadFailureKind.driveDamaged]: הנתיב, הקוד והכלי שהמערכת דיווחה.
+  final String? path;
   final int? errno;
   final DriveCheckTool? tool;
 }

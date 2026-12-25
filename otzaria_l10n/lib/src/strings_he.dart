@@ -153,6 +153,9 @@ class _Common extends CommonStrings {
       'קובץ בכונן פגום ואינו קריא${_heCode(errno)} — כשל בכונן או במערכת '
       'הקבצים, לא ברשת. ${_heCheck(tool)}, ואם השגיאה חוזרת — החלף כונן; מה שכבר ירד תקין נשמר.';
   @override
+  String storageDamagedPath(String path) =>
+      'הנתיב שהמערכת דיווחה: ${_ltr(path)}';
+  @override
   String get failureNetwork =>
       'החיבור לרשת נותק או שאינו יציב. בדוק את החיבור ונסה שוב — מה שכבר ירד '
       'נשמר.';

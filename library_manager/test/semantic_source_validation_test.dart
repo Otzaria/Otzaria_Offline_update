@@ -266,6 +266,33 @@ void main() {
     );
   });
 
+  for (final kind in ['manifest', 'vectors', 'model']) {
+    test(
+      'assess names a damaged drive when the $kind file is unreadable',
+      () async {
+        final source = sources[kind]!;
+        final failure = FileSystemException(
+          'length failed',
+          source.path,
+          OSError('damaged media', Platform.isWindows ? 1392 : 5),
+        );
+        final status = await IOOverrides.runZoned(
+          () =>
+              assets.assess(mirrorDir: mirror, dbPath: db, libraryVersion: 30),
+          createFile: (path) {
+            final real = Zone.root.run(() => File(path));
+            return path == source.path
+                ? _UnreadableFile(real, failure, 'length')
+                : real;
+          },
+        );
+        expect(status.state, SmartSearchState.unverified);
+        expect(status.error, isA<StorageCorruptException>());
+        expect(status.message, contains(source.path));
+      },
+    );
+  }
+
   test('a damaged copy on this computer leaves the drive file alone', () async {
     final source = sources['model']!;
     final target = p.join(p.dirname(db), fixtureModel.folder, 'model.onnx');

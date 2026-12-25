@@ -30,6 +30,7 @@ void main() {
     final failure = classify(text);
     expect(failure.kind, DownloadFailureKind.driveDamaged);
     expect(failure.dir, r'E:\mirror\library\assets');
+    expect(failure.path, path);
     expect(failure.tool, DriveCheckTool.forPlatform());
   });
 

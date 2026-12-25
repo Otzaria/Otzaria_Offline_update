@@ -130,6 +130,8 @@ class SmartSearchStatus {
   /// A user-facing sentence for the states that need one; `null` when
   /// [state] says it all.
   String? get message {
+    // A damaged drive: downloading again cannot help until it is repaired.
+    if (error case final StorageCorruptException damaged) return '$damaged';
     final strings = AppL10n.strings.libraryDomain;
     return switch (reason) {
       SmartSearchReason.driveOtherGeneration ||

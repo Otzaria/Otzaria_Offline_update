@@ -1139,7 +1139,9 @@ class SemanticSearchAssets {
   /// What `semantic.json` says. [foreign] marks a readable document whose
   /// records are of an earlier format: they are ignored and left in place.
   /// [complete] false is a document this tool could not read, not "no file".
-  Future<({_Meta? meta, bool fileExists, bool complete, bool foreign})>
+  Future<
+    ({_Meta? meta, bool fileExists, bool complete, bool foreign, Object? error})
+  >
   _readDrive(String mirrorDir, {bool requireRead = false}) async {
     final published = SemanticCatalogStore(mirrorDir).mirrorManifest;
     final file = File(p.join(mirrorDir, manifestFileName));
@@ -1151,20 +1153,28 @@ class SemanticSearchAssets {
       exists = true;
     }
     if (!exists) {
-      return (meta: null, fileExists: false, complete: true, foreign: false);
+      return (
+        meta: null,
+        fileExists: false,
+        complete: true,
+        foreign: false,
+        error: null,
+      );
     }
-    const unreadable = (
+    ({_Meta? meta, bool fileExists, bool complete, bool foreign, Object? error})
+    unreadable(Object error) => (
       meta: null,
       fileExists: true,
       complete: false,
       foreign: false,
+      error: error,
     );
     try {
       final value = published ?? jsonDecode(await file.readAsString());
       if (value is! Map<String, dynamic> ||
           value['libraryVersion'] is! int ||
           _tagVersion(value['libraryTag']) != value['libraryVersion']) {
-        return unreadable;
+        return unreadable(const FormatException('semantic.json: bad header'));
       }
       final raw = value['plans'];
       if (raw is List) {
@@ -1177,17 +1187,24 @@ class SemanticSearchAssets {
                 fileExists: true,
                 complete: true,
                 foreign: false,
+                error: null,
               );
             }
           }
         }
       }
-      return (meta: null, fileExists: true, complete: true, foreign: true);
-    } on FileSystemException {
+      return (
+        meta: null,
+        fileExists: true,
+        complete: true,
+        foreign: true,
+        error: null,
+      );
+    } on FileSystemException catch (error) {
       if (requireRead) rethrow;
-      return unreadable;
-    } on FormatException {
-      return unreadable;
+      return unreadable(storageCorruptFromUpstream(error) ?? error);
+    } on FormatException catch (error) {
+      return unreadable(error);
     }
   }
 
@@ -1285,9 +1302,13 @@ class SemanticSearchAssets {
     int version,
     SemanticModelSpec spec, {
     bool reportIncompatible = false,
+    bool reportDamaged = false,
   }) async {
     try {
       return await _loadSource(mirrorDir, version, spec, requireRead: false);
+    } on StorageCorruptException {
+      if (reportDamaged) rethrow;
+      return null;
     } on IOException {
       return null;
     } on FormatException {
@@ -1418,6 +1439,7 @@ class SemanticSearchAssets {
       SmartSearchState state,
       SmartSearchReason reason, {
       _Meta? meta,
+      Object? error,
       Set<SmartSearchPart> missing = const {},
       Set<SmartSearchPart> present = const {},
       Object? incompatibility,
@@ -1425,6 +1447,7 @@ class SemanticSearchAssets {
     }) => SmartSearchStatus(
       state: state,
       reason: reason,
+      error: error,
       missing: missing,
       present: present,
       incompatibility: incompatibility,
@@ -1453,6 +1476,7 @@ class SemanticSearchAssets {
         return status(
           SmartSearchState.unverified,
           SmartSearchReason.driveUnreadable,
+          error: drive.error,
         );
       }
       if (meta != null || drive.foreign) {
@@ -1484,6 +1508,14 @@ class SemanticSearchAssets {
         libraryVersion,
         spec,
         reportIncompatible: true,
+        reportDamaged: true,
+      );
+    } on StorageCorruptException catch (damaged) {
+      return status(
+        SmartSearchState.unverified,
+        SmartSearchReason.driveUnreadable,
+        meta: meta,
+        error: damaged,
       );
     } on SemanticEngineIncompatibleException catch (fault) {
       return status(
