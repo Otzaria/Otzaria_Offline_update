@@ -153,6 +153,9 @@ class _Common extends CommonStrings {
       'drive or file system fault, not the network. ${_enCheck(tool)}, and if the error returns, '
       'replace the drive; what already arrived intact is kept.';
   @override
+  String storageDamagedPath(String path) =>
+      'Path reported by the system: $path';
+  @override
   String get failureNetwork =>
       'The network connection dropped or is unstable. Check the connection '
       'and try again — what already arrived is kept.';

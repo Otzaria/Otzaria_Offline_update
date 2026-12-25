@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:library_manager/src/services/atomic_file.dart' as atomic;
 import 'package:library_manager/src/services/semantic_catalog_store.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
+import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart'
     show DownloadScheduler;
@@ -568,6 +569,40 @@ void main() {
       expect(status.state, SmartSearchState.unverified);
       expect(status.reason, SmartSearchReason.checkFailed);
     });
+  });
+
+  test('an unreadable semantic.json keeps its cause for the log', () async {
+    await storeCatalog(mirror);
+    File(p.join(mirror, 'semantic.json')).writeAsStringSync('{broken');
+    final status = await assets().assess(
+      mirrorDir: mirror,
+      dbPath: dbPath,
+      libraryVersion: version,
+    );
+    expect(status.reason, SmartSearchReason.driveUnreadable);
+    expect(status.error, isA<FormatException>());
+  });
+
+  test('a damaged file asks for a drive check, not another download', () {
+    const reason = SmartSearchReason.driveUnreadable;
+    final path = p.join('mirror', 'semantic.json');
+    final status = SmartSearchStatus(
+      state: SmartSearchState.unverified,
+      reason: reason,
+      error: StorageCorruptException(dir: 'mirror', path: path),
+    );
+    expect(status.message, contains(path));
+    expect(
+      status.message,
+      isNot(AppL10n.strings.libraryDomain.semanticStatusDriveUnreadable),
+    );
+    expect(
+      const SmartSearchStatus(
+        state: SmartSearchState.unverified,
+        reason: reason,
+      ).message,
+      AppL10n.strings.libraryDomain.semanticStatusDriveUnreadable,
+    );
   });
 
   group('records of the earlier generations', () {

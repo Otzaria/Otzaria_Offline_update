@@ -92,6 +92,7 @@ abstract class CommonStrings {
   /// קובץ פגום ואינו קריא (1392 ב-Windows): כשל כונן, לא מחסור במקום ולא רשת.
   String storageDamagedNoDetails(String dir, DriveCheckTool tool, int? errno);
   String storageDamagedUnknownDir(DriveCheckTool tool, int? errno);
+  String storageDamagedPath(String path);
 
   /// כשלי רשת וקבצים שאינם מחסור במקום או כונן פגום: סיבה ופעולה, לא חריגה.
   String get failureNetwork;

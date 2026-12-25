@@ -91,6 +91,14 @@ typedef _HandoffState = (
   String?,
 );
 
+/// For the log: the system's own error, without the file's content.
+String _semanticCause(Object? error) => switch (error) {
+      null => '',
+      StorageCorruptException(:final cause?) => ' error=$cause',
+      FormatException(:final message) => ' error=$message',
+      _ => ' error=$error',
+    };
+
 class LibraryModuleController extends ChangeNotifier
     with DisposeGuard, ProgressNotifier {
   LibraryModuleController({
@@ -1152,7 +1160,8 @@ class LibraryModuleController extends ChangeNotifier
       _lastCheck = check;
       if (check.semanticStatus case final s? when !check.semanticAllClear) {
         AppLogger.maybeInstance?.info(
-          'חיפוש חכם בכונן: מצב=${s.state.name} סיבה=${s.reason.name}',
+          'חיפוש חכם בכונן: מצב=${s.state.name} סיבה=${s.reason.name}'
+          '${_semanticCause(s.error)}',
         );
       }
       isFreshInstall = check.isFreshInstall;

@@ -105,6 +105,7 @@ DownloadFailure classifyDownloadFailure({
       components: failed,
       details: details,
       dir: damaged.dir,
+      path: damaged.path,
       errno: damaged.errno,
       tool: damaged.tool,
     );
