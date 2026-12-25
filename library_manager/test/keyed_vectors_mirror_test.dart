@@ -1,7 +1,9 @@
+import 'dart:async' show TimeoutException;
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:library_manager/src/services/mirror_api_index.dart';
 import 'package:library_manager/src/services/semantic_catalog_store.dart';
 import 'package:library_manager/src/services/semantic_model_catalog.dart';
@@ -598,6 +600,21 @@ void main() {
       );
     });
 
+    test('it stays as it is while another app gets no answer', () async {
+      await library([45]);
+      await oldSet(45);
+      github
+        ..base(45)
+        ..answers[KeyedGithub.appUrl(oldApp)] = 503;
+      final before = filesIn(segments);
+
+      await expectLater(sync(45, apps: {newApp, oldApp}), throwsException);
+
+      expect(filesIn(segments), before);
+      expect(install(45), [KeyedGithub.baseTag(45)]);
+      expect(github.requests, isNot(contains(kSemanticCatalogUrl)));
+    });
+
     group('and has no room for a second one:', () {
       int sizeOf(Iterable<String> files) =>
           files.fold(0, (sum, f) => sum + drive('semantic/$f').lengthSync());
@@ -848,18 +865,117 @@ void main() {
       expect(drive.files, contains(endsWith(baseSegmentName(45))));
     });
 
-    test('an app GitHub does not answer for gets today\'s vectors, or what '
-        'the drive recorded for it', () async {
-      github.answers[KeyedGithub.appUrl(newApp)] = 503;
-      final drive = await drive45({newApp});
-      expect(drive.files.where((f) => f.contains('keyed')), isEmpty);
+    for (final (what, url, answer) in <(String, String, Object)>[
+      ('an error', KeyedGithub.appUrl(newApp), 503),
+      ('a rate limit', KeyedGithub.appUrl(newApp), 403),
+      ('a timeout', KeyedGithub.appUrl(newApp), TimeoutException('')),
+      ('an error for its catalogue', catalogUrl, 503),
+      (
+        'a page in place of its catalogue',
+        catalogUrl,
+        utf8.encode('<html>blocked</html>'),
+      ),
+    ]) {
+      test('an app that gets $what brings and deletes nothing, and the next '
+          'download brings its set', () async {
+        await library([45]);
+        final leftover = drive('semantic/${libraryTagOf(44)}/vectors/a.oxv');
+        await leftover.create(recursive: true);
+        github.base(45);
+        final whole = github.answers[url]!;
+        github.answers[url] = answer;
+        final requests = <String>[];
+        final both = _Joined(github, segmentsGithub, requests);
 
+        await expectLater(sync(45, client: both), throwsException);
+        await expectLater(peek(45, client: both), throwsException);
+
+        expect(filesIn(keyed), isEmpty);
+        expect(filesIn(segments), hasLength(1));
+        expect(requests.where((r) => r.contains('SeforimLibrary')), isEmpty);
+
+        github.answers[url] = whole;
+        await sync(45, client: both);
+
+        expect(install(45), [KeyedGithub.baseTag(45)]);
+        expect(filesIn(segments), isEmpty);
+      });
+    }
+
+    test('an unanswered app stops only its own vectors', () async {
       github
-        ..app(newApp, newCommit, catalog: github.model.catalogJson())
-        ..base(45);
+        ..app(oldApp, oldCommit)
+        ..base(45)
+        ..answers[KeyedGithub.appUrl(newApp)] = 503;
+      const apps = {oldApp, newApp};
+      final both = _Joined(github, segmentsGithub, []);
+      await library([45]);
+
+      await expectLater(sync(45, apps: apps, client: both), throwsException);
+
+      final segmentFiles = filesIn(segments);
+      expect(segmentFiles, contains(endsWith(baseSegmentName(45))));
+      expect(filesIn(keyed), isEmpty);
+
+      github.app(newApp, newCommit, catalog: github.model.catalogJson());
+      await sync(45, apps: apps, client: both);
+
+      expect(filesIn(segments), segmentFiles);
+      expect(install(45), [KeyedGithub.baseTag(45)]);
+    });
+
+    test('offline, an app the drive recorded keeps its set', () async {
+      await library([45]);
+      github.base(45);
       await sync(45);
+      final before = filesIn(keyed);
+
       github.answers[KeyedGithub.appUrl(newApp)] = 503;
       expect((await peek(45)).pending, isFalse);
+
+      final offline = MockClient((_) => throw const SocketException('offline'));
+      await expectLater(sync(45, client: offline), throwsException);
+      expect(filesIn(keyed), before);
+      expect(install(45), [KeyedGithub.baseTag(45)]);
+    });
+
+    test('while an app is unanswered, a recorded set of another model '
+        'stays', () async {
+      await library([45, 44]);
+      github
+        ..base(44)
+        ..base(45);
+      await sync(44);
+      const other = 'other/keys.oka';
+      await drive('semantic-keyed/$other').create(recursive: true);
+      final file = drive('semantic-keyed/${KeyedMirrorRecord.fileName}');
+      final json = jsonDecode(file.readAsStringSync()) as Map;
+      (json['releases'] as List).add({
+        'tag': 'vectors-fake-m-keyed-${libraryTagOf(44)}',
+        'libraryTag': libraryTagOf(44),
+        'folder': 'other',
+        'assets': [
+          {'name': 'keys.oka', 'size': 0, 'sha256': hashOf(const [])},
+        ],
+      });
+      (json['apps'] as Map)[oldApp] = KeyedGithub.catalogUrl(oldCommit);
+      await file.writeAsString(jsonEncode(json));
+      github.answers[KeyedGithub.appUrl(oldApp)] = 503;
+      const apps = {newApp, oldApp};
+
+      await expectLater(sync(45, apps: apps), throwsException);
+
+      expect(install(45), [KeyedGithub.baseTag(45)]);
+      expect(filesIn(keyed), contains(other));
+      expect(
+        filesIn(keyed),
+        isNot(contains(startsWith('${libraryTagOf(44)}-'))),
+      );
+      expect(KeyedMirrorRecord.load(keyed)!.apps.keys, containsAll(apps));
+
+      github.app(oldApp, newCommit);
+      await sync(45, apps: apps);
+      expect(filesIn(keyed), isNot(contains(other)));
     });
 
     test('an unanswered app the drive recorded keeps its keyed vectors, and '
@@ -908,14 +1024,6 @@ void main() {
         peek(45, apps: apps, client: both),
         throwsFormatException,
       );
-    });
-
-    test('a page in place of a catalogue is no answer', () async {
-      github.app(oldApp, oldCommit, catalog: '<html>blocked</html>');
-
-      final drive = await drive45({oldApp});
-
-      expect(drive.files, contains(endsWith(baseSegmentName(45))));
     });
 
     test('a release that names no commit gets today\'s vectors, and one line '

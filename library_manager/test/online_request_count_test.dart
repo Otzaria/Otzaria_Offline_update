@@ -574,6 +574,52 @@ void main() {
       });
     });
 
+    test('an unanswered Otzaria release is a warning beside a whole library, '
+        'and the next download brings its vectors', () async {
+      const app = '1.0.0+900';
+      final vectors = KeyedGithub(tagOf: (v) => 'v$v-20261011');
+      vectors
+        ..base(2)
+        ..answers[KeyedGithub.appUrl(app)] = 503;
+      await online(() async {
+        final warnings = <String>[];
+        final manager = LibraryManager(
+          dataDir: dataDir,
+          mirroredAppTags: () async => {app},
+          semanticAssetsFactory: (scheduler) => SemanticSearchAssets(
+            scheduler: scheduler,
+            httpClient: vectors.client,
+            freeBytesFor: (_) => null,
+          ),
+        );
+        addTearDown(manager.dispose);
+        Future<void> download() => manager.downloadToMirror(
+          includeSemanticSearch: true,
+          onCompanionWarning: (name, _) => warnings.add(name),
+        );
+
+        await download();
+
+        expect(warnings, [AppL10n.strings.libraryDomain.companionSemanticName]);
+        expect(
+          File(p.join(manager.mirrorDir, 'releases.json')).existsSync(),
+          isTrue,
+        );
+        expect(Directory(manager.semanticMirrorDir).existsSync(), isFalse);
+        expect(Directory(manager.keyedVectorsMirrorDir).existsSync(), isFalse);
+
+        warnings.clear();
+        vectors.app(app, 'ab' * 20, catalog: vectors.model.catalogJson());
+        await download();
+
+        expect(warnings, isEmpty);
+        expect(
+          KeyedMirrorRecord.load(manager.keyedVectorsMirrorDir)!.apps.keys,
+          [app],
+        );
+      });
+    });
+
     test('download progress finishes with a known total after a smart-search '
         'warning before its first report', () async {
       await online(() async {

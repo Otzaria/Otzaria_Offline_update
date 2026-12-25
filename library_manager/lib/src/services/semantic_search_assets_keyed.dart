@@ -219,6 +219,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
         mirrorDir: keyedDir,
         segmentsDir: mirrorDir,
         segmentsUnread: segmentsUnread,
+        keepRecorded: sets.unread != null,
         libraryTag: libraryTag,
         apps: sets.keyed,
         libraryTags: await libraryTags(),
@@ -296,9 +297,8 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
           app = known[tag] = await _appCatalog(tag);
         } on Exception catch (error, stack) {
           app = record == null ? null : _recordedApp(keyedDir, record, tag);
-          // One that came is of a newer format, never of today's vectors.
-          final came = error is FormatException && error is! _HttpFailure;
-          if (app == null && (came || record != null)) {
+          // Unread is never "today's vectors": a guess costs gigabytes.
+          if (app == null) {
             unread ??= (error, stack);
             continue;
           }
@@ -569,6 +569,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     required String mirrorDir,
     required String segmentsDir,
     required bool segmentsUnread,
+    required bool keepRecorded,
     required String libraryTag,
     required List<KeyedApp> apps,
     required List<String> libraryTags,
@@ -680,9 +681,12 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
         ).writeAsBytes(bytes, flush: true);
       }
       SemanticSearchAssets._cancel(isCancelled);
+      // The app left unread may use a set that this run does not replace.
+      final kept = keepRecorded ? KeyedMirrorRecord.load(mirrorDir) : null;
+      final replaced = [for (final spec in _specsOf(apps)) spec.releasePrefix];
       final record = KeyedMirrorRecord(
-        apps: {for (final app in apps) app.tag: app.catalogUrl},
-        files: [...catalogues.keys, ...models.keys],
+        apps: {...?kept?.apps, for (final app in apps) app.tag: app.catalogUrl},
+        files: {...?kept?.files, ...catalogues.keys, ...models.keys}.toList(),
         releases: [
           for (final r in releases)
             (
@@ -691,6 +695,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
               folder: r.folder,
               assets: [r.manifest, ...r.files],
             ),
+          ...?kept?.releases.where((r) => !replaced.any(r.tag.startsWith)),
         ],
       );
       await writeStringAtomically(

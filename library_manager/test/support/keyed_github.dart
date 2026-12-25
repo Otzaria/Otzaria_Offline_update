@@ -18,7 +18,7 @@ class KeyedGithub {
   final model = FixtureModel('k', '-keyed-');
   final requests = <String>[];
 
-  /// Answers by address; an `int` is a status.
+  /// Answers by address; an `int` is a status, an [Exception] is thrown.
   final answers = <String, Object>{};
   final _releases = <String, Map<String, Object?>>{};
 
@@ -206,6 +206,7 @@ class KeyedGithub {
     return switch (answers[url]) {
       final List<int> bytes => http.Response.bytes(bytes, 200),
       final int status => http.Response('', status),
+      final Exception failure => throw failure,
       _ => http.Response('', 404),
     };
   });
