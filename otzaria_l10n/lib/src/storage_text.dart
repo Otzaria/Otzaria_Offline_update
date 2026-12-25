@@ -73,7 +73,11 @@ int? _errnoWhere(String text, bool Function(int errno) match) {
   return found;
 }
 
-final _errorPath = RegExp(r"path = '([^']*)'");
+// נתיב עשוי להכיל גרש, ולכן הגרש הסוגר הוא זה שלפני OS Error או סוף השורה.
+final _errorPath = RegExp(
+  r"path = '(.*?)'(?= \(OS Error|\r?$)",
+  multiLine: true,
+);
 
 /// המתאם היחיד לכשלי אחסון ש-`seforim_library_updater` מגיש כטקסט בלבד (בלי
 /// `cause`): `StateError` "אין מספיק מקום" ו-errno בתוך הודעת חריג. אחרת `null`.
@@ -120,8 +124,10 @@ StorageCorruptException? storageCorruptFromUpstream(
   if (isStorageCorrupt(error, windows: windows)) {
     final path = error is FileSystemException ? error.path : null;
     final os = error is FileSystemException ? error.osError : error;
+    final dir = _dirOf(path ?? '');
     return StorageCorruptException(
-      dir: _dirOf(path ?? ''),
+      dir: dir,
+      path: dir == null ? null : path,
       cause: error,
       errno: os is OSError ? os.errorCode : null,
       tool: tool,
@@ -133,8 +139,11 @@ StorageCorruptException? storageCorruptFromUpstream(
     (e) => isStorageCorruptErrno(e, windows: windows),
   );
   if (errno != null) {
+    final path = _errorPath.firstMatch(text)?.group(1) ?? '';
+    final dir = _dirOf(path);
     return StorageCorruptException(
-      dir: _dirOf(_errorPath.firstMatch(text)?.group(1) ?? ''),
+      dir: dir,
+      path: dir == null ? null : path,
       cause: error,
       errno: errno,
       tool: tool,
