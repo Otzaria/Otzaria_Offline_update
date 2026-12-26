@@ -346,6 +346,8 @@ class OtzariaManager {
     return best;
   }
 
+  Future<Set<String>> mirroredAppTags() => _mirror.tagNames();
+
   Future<OtzariaLatestRelease> peekOnlineRelease() async {
     final online = await _releaseClient.fetchLatestRelease();
     return OtzariaLatestRelease(

@@ -22,6 +22,7 @@ export 'src/services/semantic_search_assets.dart'
     show
         SemanticEngineIncompatibleException,
         SemanticModelSpec,
+        SemanticNotPublishedException,
         SmartSearchInstallOutcome,
         SmartSearchPart,
         SmartSearchReason,

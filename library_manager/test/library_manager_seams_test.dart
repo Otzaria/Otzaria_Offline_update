@@ -7,10 +7,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:library_manager/library_manager.dart';
 import 'package:library_manager/src/services/recent_library_releases_client.dart';
+import 'package:library_manager/src/services/semantic_model_catalog.dart';
+import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/biographies_fixture.dart';
+import 'support/keyed_github.dart';
+import 'support/semantic_fixtures.dart';
 
 class _FakeGuard extends OtzariaProcessGuard {
   _FakeGuard({required this.running});
@@ -154,6 +158,41 @@ void main() {
       expect(await library.peekPendingSemanticSearch(), isFalse);
       expect(requests, hasLength(2));
     });
+
+    test(
+      'the smart-search peek follows the Otzaria the drive carries',
+      () async {
+        const app = '1.0.0+900';
+        final commit = 'ab' * 20;
+        final github = KeyedGithub()
+          ..app(app, commit, catalog: KeyedGithub().model.catalogJson())
+          ..base(30);
+        releases = [
+          _release(libraryTagOf(30), ['seforim.db.zst']),
+        ];
+        final library = LibraryManager(
+          dataDir: p.join(temporary.path, 'drive'),
+          environment: const {},
+          processGuard: _FakeGuard(running: false),
+          releaseClient: client,
+          mirroredAppTags: () async => {app},
+          semanticAssetsFactory: (_) =>
+              SemanticSearchAssets(httpClient: github.client),
+        );
+        addTearDown(library.dispose);
+
+        expect(await library.peekPendingSemanticSearch(), isTrue);
+        expect(github.requests.take(2), [
+          KeyedGithub.appUrl(app),
+          KeyedGithub.catalogUrl(commit),
+        ]);
+        expect(github.requests, isNot(contains(kSemanticCatalogUrl)));
+
+        github.requests.clear();
+        expect(await library.peekPendingSemanticSearch(), isTrue);
+        expect(github.requests, isNot(contains(KeyedGithub.appUrl(app))));
+      },
+    );
 
     test('a failed peek forgets the previous tag', () async {
       releases = [

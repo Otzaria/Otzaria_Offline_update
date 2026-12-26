@@ -287,6 +287,8 @@ class OtzariaModuleController extends ChangeNotifier
   Future<int?> mirroredReadableDbSchema() =>
       _manager.mirroredReadableDbSchema();
 
+  Future<Set<String>> mirroredAppTags() => _manager.mirroredAppTags();
+
   Future<void> download({bool Function()? isCancelled}) async {
     downloadStatus = OtzariaDownloadStatus.downloading;
     downloadReceived = null;

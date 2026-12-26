@@ -723,6 +723,44 @@ void main() {
       controller.forgetDownloadFailures();
       expect(controller.hasOnlineUpdate, isTrue);
     });
+
+    for (final allChecksFail in [false, true]) {
+      test(
+          'חיפוש חכם שלא ירד נאמר גם כשהבדיקה שאחרי ההורדה נכשלת '
+          '(${allChecksFail ? 'כל הבדיקה' : 'רק שלו'})', () async {
+        controller.dispose();
+        final name = AppL10n.strings.libraryDomain.companionSemanticName;
+        final manager = _DownloadManager(tempDir.path, const {})
+          ..semanticFails = true
+          ..versionFails = allChecksFail;
+        controller = LibraryModuleController(
+          dataDir: tempDir.path,
+          manager: manager,
+        )..targetVersion = 30;
+
+        // ירד או טרם פורסם, ורק הבדיקה נכשלה: אין כשל לדווח עליו.
+        for (final warning in [null, const SemanticNotPublishedException(30)]) {
+          manager.semanticWarning = warning;
+          await controller.download(includeSemanticSearch: true);
+          expect(controller.hasDownloadFailures, isFalse);
+        }
+
+        manager.semanticWarning = StateError('HTTP 403');
+        await controller.download(includeSemanticSearch: true);
+
+        expect(controller.downloadStatus, MirrorDownloadStatus.done);
+        expect(controller.hasDownloadFailures, isTrue);
+        expect(controller.failedDownloadNames, name);
+        expect(controller.shouldOfferSemanticDownload, isTrue);
+
+        manager
+          ..semanticFails = false
+          ..versionFails = false
+          ..semanticWarning = null;
+        await controller.download(includeSemanticSearch: true);
+        expect(controller.hasDownloadFailures, isFalse);
+      });
+    }
   });
 
   group('העדפת החיפוש החכם', () {
@@ -2076,6 +2114,8 @@ class _DownloadManager extends LibraryManager {
   Future<bool> isReadableMirrorCurrent() async => settled;
   bool semanticPending = false;
   bool semanticFails = false;
+  bool versionFails = false;
+  Object? semanticWarning;
   int semanticPeeks = 0;
   int? bound;
   int? semanticBytes;
@@ -2106,7 +2146,8 @@ class _DownloadManager extends LibraryManager {
       const LibraryUpdateCheckResult(dbPath: null);
 
   @override
-  Future<int> peekLatestOnlineVersion() async => 30;
+  Future<int> peekLatestOnlineVersion() async =>
+      versionFails ? throw StateError('version down') : 30;
 
   @override
   Future<Set<CompanionAsset>> peekPendingCompanions() async =>
@@ -2131,6 +2172,12 @@ class _DownloadManager extends LibraryManager {
     void Function(String warning)? onWarning,
     bool Function()? isCancelled,
   }) async {
+    if (semanticWarning case final error?) {
+      onCompanionWarning?.call(
+        AppL10n.strings.libraryDomain.companionSemanticName,
+        error,
+      );
+    }
     downloaded = true;
     passedReadableSchema = readableDbSchema;
     return outcome;

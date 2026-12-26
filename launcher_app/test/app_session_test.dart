@@ -3590,6 +3590,10 @@ void main() {
           s.downloadMirrorDirs[MirrorComponent.defender],
           [p.join(tempDir.path, 'mirror', 'defender')],
         );
+        expect(
+          s.downloadMirrorDirs[MirrorComponent.library],
+          contains(p.join(tempDir.path, 'mirror', 'semantic-keyed')),
+        );
         await settings.update(settings.settings.copyWith(
           syncApp: false,
           syncLibrary: false,

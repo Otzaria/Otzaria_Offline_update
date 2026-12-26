@@ -583,6 +583,27 @@ void main() {
         expect(downloads, 2);
       });
 
+      test('tagNames lists the release of every platform', () async {
+        final windows = await on(OtzariaTargetPlatform.windows);
+        expect(await windows.tagNames(), isEmpty);
+        await windows.sync();
+        releases.insert(
+          0,
+          releaseJson(
+            '0.9.98',
+            prerelease: false,
+            publishedAt: '2026-01-03T00:00:00Z',
+            withMac: true,
+          ),
+        );
+        addTearDown(() => releases.removeAt(0));
+        final mac = await on(OtzariaTargetPlatform.macos);
+        await mac.sync();
+
+        expect(await windows.tagNames(), {'0.9.96', '0.9.98'});
+        expect(await mac.tagNames(), {'0.9.96', '0.9.98'});
+      });
+
       test("each platform keeps the other one's installers", () async {
         final windows = await on(OtzariaTargetPlatform.windows);
         final mac = await on(OtzariaTargetPlatform.macos);
