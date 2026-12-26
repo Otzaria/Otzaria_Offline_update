@@ -101,6 +101,7 @@ class LibraryModuleController extends ChangeNotifier
     Future<String?> Function()? otzariaAppVersion,
     Future<String?> Function()? mirroredOtzariaUpdate,
     Future<int?> Function()? mirroredReadableDbSchema,
+    Future<Set<String>> Function()? mirroredAppTags,
     OtzariaInstanceLock? instanceLock,
     bool mirrorReadOnly = false,
     OtzariaLibraryHandoffPort? otzariaHandoff,
@@ -118,6 +119,7 @@ class LibraryModuleController extends ChangeNotifier
               otzariaLaunchPath: otzariaLaunchPath,
               otzariaAppVersion: otzariaAppVersion,
               mirroredReadableDbSchema: mirroredReadableDbSchema,
+             mirroredAppTags: mirroredAppTags,
               instanceLock: instanceLock,
               mirrorReadOnly: mirrorReadOnly,
               partsScratchReserveBytes: partsScratchReserveBytes,
@@ -371,6 +373,8 @@ class LibraryModuleController extends ChangeNotifier
   String get companionsMirrorDir => _manager.companionsMirrorDir;
 
   String get semanticMirrorDir => _manager.semanticMirrorDir;
+
+  String get keyedVectorsMirrorDir => _manager.keyedVectorsMirrorDir;
 
   bool semanticPending = false;
   bool semanticConsentGranted = false;
@@ -635,15 +639,22 @@ class LibraryModuleController extends ChangeNotifier
   Set<CompanionAsset> get _stillFailed =>
       failedCompanions.intersection(onlinePendingCompanions);
 
+  bool get _semanticCheckFailed =>
+      (onlineCheckError ?? onlineSemanticCheckError) != null;
+
+  /// בדיקה שנכשלה אינה מגלה שכבר ירד.
+  bool get _semanticStillFailed =>
+      semanticDownloadFailed &&
+      (onlineSemanticPending ||
+          _semanticDownloadNeeded ||
+          _semanticCheckFailed);
+
   bool get hasDownloadFailures =>
-      _stillFailed.isNotEmpty ||
-      (semanticDownloadFailed &&
-          (onlineSemanticPending || _semanticDownloadNeeded));
+      _stillFailed.isNotEmpty || _semanticStillFailed;
 
   String get failedDownloadNames => [
         if (_stillFailed.isNotEmpty) _companionNames(_stillFailed),
-        if (semanticDownloadFailed &&
-            (onlineSemanticPending || _semanticDownloadNeeded))
+        if (_semanticStillFailed)
           AppL10n.strings.libraryDomain.companionSemanticName,
       ].join(', ');
 
@@ -915,6 +926,7 @@ class LibraryModuleController extends ChangeNotifier
 
     StorageFullException? warnedStorageFull;
     StorageCorruptException? warnedDamaged;
+    var semanticWarned = false;
     try {
       int? readableDbSchema;
       if (_mirroredReadableDbSchema case final readSchema?) {
@@ -957,6 +969,8 @@ class LibraryModuleController extends ChangeNotifier
           // כונן מלא אינו כשל נקודתי: הוא משתק את כל הכתיבות שאחריו.
           warnedStorageFull ??= findStorageFull(error);
           warnedDamaged ??= findStorageCorrupt(error);
+          semanticWarned |= error is! SemanticNotPublishedException &&
+              name == AppL10n.strings.libraryDomain.companionSemanticName;
         },
         isCancelled: isCancelled,
       );
@@ -988,8 +1002,9 @@ class LibraryModuleController extends ChangeNotifier
         await checkOnline();
         failedCompanions = {...onlinePendingCompanions};
         if (includeSemanticSearch) {
-          semanticDownloadFailed =
-              onlineSemanticPending || _semanticDownloadNeeded;
+          semanticDownloadFailed = onlineSemanticPending ||
+              _semanticDownloadNeeded ||
+              (semanticWarned && _semanticCheckFailed);
         }
         notifyListeners();
       }
