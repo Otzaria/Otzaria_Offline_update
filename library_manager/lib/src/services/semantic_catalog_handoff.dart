@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:collection/collection.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 
@@ -36,11 +35,11 @@ class SemanticCatalogHandoff {
         return false;
       }
       final profiles = (jsonDecode(catalog.rawJson) as Map)['profiles'] as List;
-      final expected = profiles.firstWhere(
-        (raw) => raw is Map && raw['id'] == preferred.id,
+      final expected = profiles.cast<Map<String, dynamic>>().firstWhere(
+        (raw) => raw['id'] == preferred.id,
       );
-      return (cache['history'] as List).any(
-        (entry) => const DeepCollectionEquality().equals(entry, expected),
+      return (cache['history'] as List).cast<Map<String, dynamic>>().any(
+        (entry) => isSameCatalogModel(entry, expected),
       );
     } on Object {
       return false;

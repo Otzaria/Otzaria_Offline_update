@@ -100,6 +100,52 @@ void main() {
       });
     }
 
+    String at(String baseUrl) {
+      final json = _json();
+      _profile(json)['baseUrl'] = baseUrl;
+      return _encode(json);
+    }
+
+    test('accepts a model in the current and in the archived repository', () {
+      for (final repository in [
+        'SeforimSemanticSearch',
+        'otzaria-semantic-search',
+      ]) {
+        final url =
+            'https://github.com/Otzaria/$repository/releases/download/model-x';
+        expect(SemanticModelCatalog.parse(at(url)).preferred!.baseUrl, url);
+      }
+    });
+
+    const releases = 'Otzaria/SeforimSemanticSearch/releases/download';
+    for (final url in [
+      'http://github.com/$releases/x',
+      'https://github.com:444/$releases/x',
+      'https://user@github.com/$releases/x',
+      'https://github.com.example.com/$releases/x',
+      'https://www.github.com/$releases/x',
+      'https://github.com/$releases/x?a=1',
+      'https://github.com/$releases/x#a',
+      'https://github.com/$releases/x/',
+      'https://github.com/$releases/latest',
+      'https://github.com/$releases',
+      'https://github.com/$releases/..',
+      'https://github.com/Otzaria/SeforimSemanticSearch/releases/latest/x',
+      'https://github.com/Otzaria/SeforimSemanticSearch2/releases/download/x',
+      'https://github.com/Otzaria/seforimsemanticsearch/releases/download/x',
+      'https://github.com/Otzaria/SeforimSearchEngine/releases/download/x',
+      'https://github.com/0tzaria/SeforimSemanticSearch/releases/download/x',
+      'https://github.com/SeforimSemanticSearch/Otzaria/releases/download/x',
+      'https://github.com/Otzaria%2FSeforimSemanticSearch/a/releases/download/x',
+    ]) {
+      test('rejects a model at $url', () {
+        expect(
+          () => SemanticModelCatalog.parse(at(url)),
+          throwsFormatException,
+        );
+      });
+    }
+
     Map<String, dynamic> withIdentity(
       void Function(Map<String, dynamic>) edit,
     ) {
@@ -377,6 +423,75 @@ void main() {
         );
       },
     );
+
+    const movedUrl =
+        'https://github.com/Otzaria/SeforimSemanticSearch/releases/download/model-daas-p256-e4l8-v2';
+
+    test('a model whose address alone moved replaces the stored one', () async {
+      await store(() => _fixture).refresh();
+      final json = _json()..['revision'] = 3;
+      _profile(json)['baseUrl'] = movedUrl;
+      expect(
+        await store(() => _encode(json)).refresh(),
+        SemanticCatalogRefresh.updated,
+      );
+      final stored = store(() => '');
+      expect(stored.load()!.preferred!.baseUrl, movedUrl);
+      expect(stored.modelFolders, hasLength(1));
+
+      // Back to the archived address, as a machine with an older app may be.
+      expect(
+        await store(() => _encode(_json()..['revision'] = 4)).refresh(),
+        SemanticCatalogRefresh.updated,
+      );
+    });
+
+    test('the vectors prefix may move too, the revision must rise', () async {
+      await store(() => _fixture).refresh();
+      final json = _json();
+      _profile(json)
+        ..['baseUrl'] = movedUrl
+        ..['vectorReleasePrefix'] = 'vectors-daas-p256-other-';
+      expect(
+        await store(() => _encode(json)).refresh(),
+        SemanticCatalogRefresh.invalid,
+      );
+      expect(
+        await store(() => _encode(json..['revision'] = 3)).refresh(),
+        SemanticCatalogRefresh.updated,
+      );
+    });
+
+    for (final entry in <String, void Function(Map<String, dynamic>)>{
+      'a hash': (profile) => (profile['license'] as Map)['sha256'] = 'a' * 64,
+      'a size': (profile) => (profile['license'] as Map)['size'] = 1,
+      'a file name': (profile) =>
+          (profile['notice'] as Map)['name'] = 'NOTICE.txt',
+      'a dropped file': (profile) => profile.remove('notice'),
+      'the identity': (profile) {
+        final raw = (profile['identityJson'] as String).replaceFirst(
+          '"quantization": "fp32"',
+          '"quantization": "fp16"',
+        );
+        profile['identityJson'] = raw;
+        (profile['identity'] as Map)['sha256'] = sha256
+            .convert(utf8.encode(raw))
+            .toString();
+      },
+    }.entries) {
+      test('a moved address does not let ${entry.key} change', () async {
+        await store(() => _fixture).refresh();
+        final json = _json()..['revision'] = 3;
+        final profile = _profile(json)..['baseUrl'] = movedUrl;
+        entry.value(profile);
+        expect(SemanticModelCatalog.parse(_encode(json)).revision, 3);
+        expect(
+          await store(() => _encode(json)).refresh(),
+          SemanticCatalogRefresh.invalid,
+        );
+        expect(store(() => '').load()!.revision, 2);
+      });
+    }
 
     test('a higher revision replaces the stored one', () async {
       await store(() => _fixture).refresh();

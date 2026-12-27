@@ -94,6 +94,28 @@ void main() {
     },
   );
 
+  test('a model known from its previous address needs no repair', () async {
+    final archived = FixtureModel('a', '-windows-', 'otzaria-semantic-search');
+    await installModels(p.dirname(db), model: archived);
+    await writeInstalledSet(
+      p.join(temp.path, 'Otzaria', 'vectors'),
+      version: version,
+    );
+    final status = await assets().assess(
+      mirrorDir: mirror,
+      dbPath: db,
+      libraryVersion: version,
+    );
+    expect(status.missing, isEmpty);
+
+    final moved = SemanticModelCatalog.parse(
+      fixtureModel.catalogJson(revision: 2),
+    );
+    await SemanticCatalogHandoff(db).prepare(moved);
+    final stored = jsonDecode(cache().readAsStringSync()) as Map;
+    expect((stored['history'] as List).single, fixtureModel.profile());
+  });
+
   test('a newer keyed catalogue beside the library is not replaced', () async {
     await SemanticCatalogStore(p.dirname(db)).commit(
       SemanticModelCatalog.parse(

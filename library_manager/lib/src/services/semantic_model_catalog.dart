@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
 
 /// Where the catalogue lives; its `revision` is what moves, never the URL.
@@ -12,6 +13,13 @@ const kSemanticSegmentsCatalogUrl =
     'https://raw.githubusercontent.com/Otzaria/otzaria/b5142f4ce70295c15bf6c0160532c5edaa0e9f71/assets/semantic/catalog.json';
 
 const kSemanticCatalogMaxBytes = 262144;
+
+/// Where a model may be published. The second is archived, but catalogues
+/// already on drives, computers and in released Otzaria versions name it.
+const _modelReleases = {
+  'Otzaria/SeforimSemanticSearch/releases/download',
+  'Otzaria/otzaria-semantic-search/releases/download',
+};
 
 /// Model families Otzaria bundles with fixed install paths; a catalogue
 /// profile must never reuse one.
@@ -184,6 +192,15 @@ class SemanticCatalogProfile {
   }
 }
 
+/// Whether two catalogue entries describe one model. Where it and its vectors
+/// are published may move; its files, their hashes and its identity may not.
+bool isSameCatalogModel(Map<String, dynamic> a, Map<String, dynamic> b) {
+  Map<String, dynamic> model(Map<String, dynamic> entry) => {...entry}
+    ..remove('baseUrl')
+    ..remove('vectorReleasePrefix');
+  return const DeepCollectionEquality().equals(model(a), model(b));
+}
+
 class SemanticModelCatalog {
   const SemanticModelCatalog({
     required this.revision,
@@ -334,8 +351,7 @@ void _checkModelOrigin(Object? baseUrl) {
       uri.hasFragment ||
       uri.userInfo.isNotEmpty ||
       uri.pathSegments.length != 5 ||
-      uri.pathSegments.take(4).join('/') !=
-          'Otzaria/otzaria-semantic-search/releases/download' ||
+      !_modelReleases.contains(uri.pathSegments.take(4).join('/')) ||
       !RegExp(
         r'^[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}$',
       ).hasMatch(uri.pathSegments.last) ||

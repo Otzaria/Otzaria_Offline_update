@@ -633,7 +633,10 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     final models = _modelFiles(apps);
     final reused = <String, ({String source, int size})>{};
     final modelJobs = <_DownloadJob>[];
+    final planned = <(String, int, String)>{};
     for (final MapEntry(key: model, value: spec) in models.entries) {
+      // Two apps may name two addresses for the one file on the drive.
+      if (!planned.add((model.path, model.size, model.sha256))) continue;
       final dest = p.joinAll([mirrorDir, ...model.path.split('/')]);
       final file = (
         name: p.basename(dest),
@@ -778,9 +781,24 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     Future<List<String>> Function() libraryTags,
   ) async {
     final record = KeyedMirrorRecord.load(keyedDir);
+    final recorded = record?.files ?? const <KeyedMirrorFile>[];
+    final models = {
+      for (final f in _modelFiles(apps).keys) (f.path, f.size, f.sha256): f,
+    }.values;
     var bytes = 0;
-    for (final file in [..._modelFiles(apps).keys, ...apps.map(_catalogFile)]) {
-      if (!(record?.files.contains(file) ?? false) ||
+    for (final file in [
+      for (final model in models)
+        // Brought from another address, it is still the same file.
+        recorded.firstWhere(
+          (f) =>
+              f.path == model.path &&
+              f.size == model.size &&
+              f.sha256 == model.sha256,
+          orElse: () => model,
+        ),
+      ...apps.map(_catalogFile),
+    ]) {
+      if (!recorded.contains(file) ||
           await _heldLength(
                 p.joinAll([keyedDir, ...file.path.split('/')]),
                 file.size,
