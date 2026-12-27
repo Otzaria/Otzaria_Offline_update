@@ -566,6 +566,8 @@ class _Task extends TaskStrings {
   @override
   String libraryVersion(int version) => 'גרסה $version';
   @override
+  String get librarySmartSearch => 'קובצי החיפוש החכם';
+  @override
   String libraryDone(String detail) => 'הושלם · $detail';
   @override
   String get libraryWaitingClose => 'ממתין לסגירת אוצריא';
@@ -579,6 +581,12 @@ class _Task extends TaskStrings {
       'אוצריא מעדכנת את הספרייה מהכונן, בחלון משלה: אשר את העדכון שם, וההתקדמות מוצגת בו. אפשר לסגור את הכלי — העדכון באוצריא ימשיך.';
   @override
   String get libraryAlreadyCurrent => 'אוצריא דיווחה שהספרייה כבר מעודכנת';
+  @override
+  String get smartSearchNotInstalled =>
+      'אוצריא לא התקינה את קובצי החיפוש החכם שבכונן. הם יוצעו שוב כשיהיו בכונן קבצים חדשים, או אחרי עדכון של אוצריא.';
+  @override
+  String get smartSearchAfterAppOpens =>
+      'קובצי החיפוש החכם עוד לא הותקנו. פתח את אוצריא החדשה פעם אחת, ואז בדוק שוב כאן.';
   @override
   String get libraryCompletedUnverifiedNote =>
       'אוצריא עדכנה את הספרייה לגרסת ביניים שלא אומתה במלואה, אחרי שסירבת להורדה מלאה. מומלץ להוריד את הספרייה המלאה ולהתקין אותה.';
@@ -650,6 +658,7 @@ class _Task extends TaskStrings {
     required bool library,
     required bool plugins,
     bool libraryNote = false,
+    bool smartSearch = false,
   }) {
     if (firstInstall) {
       if (library && libraryNote) {
@@ -660,11 +669,15 @@ class _Task extends TaskStrings {
           : 'אוצריא מותקנת במחשב הזה. אפשר לנתק את הכונן.';
     }
     final done = app && library
-        ? 'התוכנה וספריית אוצריא עודכנו.'
+        ? smartSearch
+            ? 'תוכנת אוצריא עודכנה, וקובצי החיפוש החכם הותקנו.'
+            : 'התוכנה וספריית אוצריא עודכנו.'
         : app
             ? 'תוכנת אוצריא עודכנה.'
             : library
-                ? 'ספריית אוצריא עודכנה.'
+                ? smartSearch
+                    ? 'קובצי החיפוש החכם הותקנו.'
+                    : 'ספריית אוצריא עודכנה.'
                 : null;
     return [
       if (done != null) done,
@@ -872,6 +885,9 @@ class _Pages extends PageStrings {
   @override
   String libApplyEstimate(int lowMinutes, int highMinutes) =>
       'זמן העדכון הצפוי: ${_minutesRange(lowMinutes, highMinutes)}, לפי מהירות המחשב.';
+  @override
+  String get libSmartSearchPending =>
+      'בכונן יש קובצי חיפוש חכם שחסרים במחשב הזה. אוצריא תיפתח ותתקין אותם.';
   @override
   String get libFullUnavailable =>
       'אפשרי רק אחרי שעדכון רגיל נכשל, כשבכונן יש ספריית אוצריא מלאה.';

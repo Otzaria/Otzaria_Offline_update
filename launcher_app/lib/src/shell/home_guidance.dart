@@ -139,6 +139,7 @@ class GuidanceFacts {
     this.libraryStatus = LibraryStatusFact.upToDate,
     this.libraryFreshInstall = false,
     this.libraryAwaitsApp = false,
+    this.librarySmartSearchOnly = false,
     this.smartSearch = SmartSearchFact.clear,
     this.pluginsLoading = false,
     this.pluginUpdatesOnDrive = 0,
@@ -177,6 +178,9 @@ class GuidanceFacts {
   /// תוכנית הספרייה מוגבלת לאוצריא שמותקנת, ובכונן מתקין חדש יותר שיקרא
   /// אותה — הספרייה נבדקת מחדש רק אחרי שהתוכנה מותקנת.
   final bool libraryAwaitsApp;
+
+  /// בספרייה ממתינים רק קובצי החיפוש החכם — אחרי התוכנה, כמו בזרימה.
+  final bool librarySmartSearchOnly;
 
   /// מצב החיפוש החכם לפי הבדיקה המקומית; ברכיב שאינו מעודכן — `clear`.
   final SmartSearchFact smartSearch;
@@ -350,7 +354,7 @@ List<GuidanceItem> _hereItems(GuidanceFacts f) => updateHereStages(
       library: f.libraryStatus == LibraryStatusFact.updateAvailable ||
           libraryWaitsForApp(f),
       plugins: f.pluginUpdatesOnDrive > 0,
-      libraryAfterApp: libraryWaitsForApp(f),
+      libraryAfterApp: libraryWaitsForApp(f) || f.librarySmartSearchOnly,
     );
 
 /// מה יש ברשת שעוד אינו בכונן, בלי להתחשב בבחירה בהגדרות.

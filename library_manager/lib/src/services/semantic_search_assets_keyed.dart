@@ -127,7 +127,117 @@ class KeyedMirrorRecord {
       return null;
     }
   }
+
+  /// The vectors of library [version] for the model of [catalog]: what a
+  /// computer without them needs. `null` unless [keyedDir] holds every file.
+  Future<KeyedMirrorRelease?> completeBase(
+    String keyedDir,
+    SemanticCatalogProfile catalog,
+    int version,
+  ) async {
+    final base = releases
+        .where(
+          (r) =>
+              r.tag == '${catalog.vectorReleasePrefix}${r.libraryTag}' &&
+              SemanticSearchAssets._tagVersion(r.libraryTag) == version,
+        )
+        .firstOrNull;
+    if (base == null) return null;
+    final needed = {
+      for (final asset in base.assets)
+        '${base.folder}/${asset.name}': asset.size,
+    };
+    for (final file in catalog.files) {
+      final held = files
+          .where(
+            (f) =>
+                f.url == '${catalog.baseUrl}/${file.name}' &&
+                f.size == file.size &&
+                f.sha256 == file.sha256,
+          )
+          .firstOrNull;
+      if (held == null) return null;
+      needed[held.path] = held.size;
+    }
+    try {
+      for (final MapEntry(key: path, value: size) in needed.entries) {
+        final file = File(p.joinAll([keyedDir, ...path.split('/')]));
+        if (await file.length() != size) return null;
+      }
+    } on FileSystemException {
+      return null;
+    }
+    return base;
+  }
 }
+
+/// The library version of the set that Otzaria's engine keeps in [vectorsDir]:
+/// 0 for none, for the old engine's, and for one the engine found damaged and no
+/// longer opens; `null` when it cannot be read.
+Future<int?> installedKeyedVersion(String vectorsDir) async {
+  final List<int> pointer;
+  try {
+    pointer = await File(p.join(vectorsDir, 'CURRENT')).readAsBytes();
+  } on PathNotFoundException {
+    return 0;
+  } on FileSystemException {
+    return null;
+  }
+  try {
+    if (jsonDecode(utf8.decode(pointer)) case {
+      'generation': final int generation,
+      'set': final String path,
+      'set_sha256': final String digest,
+    } when _installedSet.hasMatch(path)) {
+      final bytes = await File(
+        p.joinAll([vectorsDir, ...path.split('/')]),
+      ).readAsBytes();
+      if (Sha256Stream.ofBytes(bytes) != digest) return null;
+      return switch (jsonDecode(utf8.decode(bytes))) {
+        {'format': 'otzaria-vector-set'} => 0,
+        {
+          'format': 'otzaria-keyed-set',
+          'format_version': 1,
+          'generation': final int own,
+          'library_version': final int version,
+          'segments': final List<Object?> segments,
+        }
+            when own == generation =>
+          await _anyCondemned(vectorsDir, segments) ? 0 : version,
+        _ => null,
+      };
+    }
+  } on FileSystemException {
+    return null;
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
+
+/// Whether the engine's scrub left a verdict against the bytes that one of
+/// [segments] names: the engine then falls back to the previous generation.
+Future<bool> _anyCondemned(String vectorsDir, List<Object?> segments) async {
+  for (final segment in segments) {
+    if (segment case {
+      'id': final String id,
+      'index': {'sha256': final String named},
+    }) {
+      final verdict = File(p.join(vectorsDir, 'segments', '$id.corrupt'));
+      try {
+        final found = jsonDecode(await verdict.readAsString());
+        if (found is! Map || found['sha256'] != named) return true;
+      } on PathNotFoundException {
+        continue;
+      } on Exception {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+final _installedSet = RegExp(r'^gen-[0-9]+/set\.json$');
 
 /// A published keyed release, held to the rules Otzaria's engine reads it by.
 class _KeyedRemote {

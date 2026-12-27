@@ -158,6 +158,12 @@ class LibraryModulePort
       _library.status == LibraryModuleStatus.updateAvailable;
 
   @override
+  bool get companionsOnly => _library.companionsOnly;
+
+  @override
+  bool get smartSearchOnly => _library.smartSearchOnly;
+
+  @override
   bool get awaitsAppUpdate => _library.awaitsOtzariaUpdate;
 
   @override

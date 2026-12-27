@@ -79,6 +79,8 @@ class _Library implements UpdateHereLibrary {
   bool canApplyFull = false;
   @override
   bool awaitsAppUpdate = false;
+  @override
+  bool smartSearchOnly = false;
 
   @override
   String? semanticNote;
@@ -1283,6 +1285,90 @@ void main() {
         await flow.run(onlyLibrary);
 
         expect(task()!.libraryDriveReleased, isFalse);
+      });
+    });
+
+    group('רק קובצי החיפוש החכם ממתינים', () {
+      setUp(() {
+        library.smartSearchOnly = true;
+        host.running = true;
+      });
+
+      test('אוצריא התקינה — שלב גמור, בלי גרסה, בלי סגירה', () async {
+        await flow.run(onlyLibrary);
+
+        expect(log, ['handoff']);
+        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
+        expect(task()!.librarySmartSearch, isTrue);
+        expect(task()!.libraryVersion, isNull);
+        expect(task()!.libraryNote, isNull);
+      });
+
+      test('לא הותקנו — דילוג עם הסיבה, בלי החלה מהכלי', () async {
+        library
+          ..handoff = LibraryHandoffEnd.smartSearchNotInstalled
+          ..applyNote = 'הסיבה של אוצריא';
+
+        await flow.run(onlyLibrary);
+
+        expect(log, ['handoff']);
+        expect(task()!.phase, UpdateHereTaskPhase.done);
+        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.skipped);
+        expect(task()!.libraryNote, 'הסיבה של אוצריא');
+      });
+
+      test('כבר אי אפשר למסור — דילוג, ואוצריא לא נסגרת לחינם', () async {
+        library.handOffCapable = false;
+
+        await flow.run(onlyLibrary);
+
+        expect(log, isEmpty);
+        expect(host.closes, 0);
+        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.skipped);
+      });
+
+      test('עם עדכון תוכנה — נמסרים אחריה, באותה הרצה', () async {
+        host.running = false;
+        app.onInstall = () => host.running = true;
+
+        await flow.run(const [GuidanceItem.library, GuidanceItem.app]);
+
+        expect(log, ['app', 'recheck', 'handoff']);
+        expect(task()!.stages, [GuidanceItem.app, GuidanceItem.library]);
+        expect(task()!.librarySmartSearch, isTrue);
+        expect(task()!.libraryVersion, isNull);
+        expect(host.closes, 0);
+      });
+
+      test('אוצריא החדשה עוד לא נפתחה — דילוג שאומר לפתוח אותה', () async {
+        host.running = false;
+        library
+          ..availableAfterRecheck = false
+          ..onRecheck = () => library.smartSearchOnly = false;
+
+        await flow.run(const [GuidanceItem.library, GuidanceItem.app]);
+
+        expect(log, ['app', 'recheck']);
+        expect(host.closes, 0);
+        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.skipped);
+        expect(
+          task()!.libraryNote,
+          AppL10n.strings.task.smartSearchAfterAppOpens,
+        );
+      });
+
+      test('אוצריא כבר עדכנה את המסד בעצמה — הכלי אינו מחיל לריק', () async {
+        library
+          ..smartSearchOnly = false
+          ..handoff = LibraryHandoffEnd.upToDate
+          ..availableAfterHandOff = true
+          ..onHandOff = () => library.smartSearchOnly = true;
+
+        await flow.run(onlyLibrary);
+
+        expect(log, ['handoff']);
+        expect(host.closes, 0);
+        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.skipped);
       });
     });
 

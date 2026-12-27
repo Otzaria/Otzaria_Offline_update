@@ -581,6 +581,8 @@ class _Task extends TaskStrings {
   @override
   String libraryVersion(int version) => 'Version $version';
   @override
+  String get librarySmartSearch => 'Smart-search files';
+  @override
   String libraryDone(String detail) => 'Done · $detail';
   @override
   String get libraryWaitingClose => 'Waiting for Otzaria to close';
@@ -596,6 +598,12 @@ class _Task extends TaskStrings {
   @override
   String get libraryAlreadyCurrent =>
       'Otzaria reported that the library is already up to date';
+  @override
+  String get smartSearchNotInstalled =>
+      'Otzaria did not install the smart-search files on the drive. They will be offered again when the drive has new files, or after Otzaria is updated.';
+  @override
+  String get smartSearchAfterAppOpens =>
+      'The smart-search files are not installed yet. Open the new Otzaria once, then check again here.';
   @override
   String get libraryCompletedUnverifiedNote =>
       'Otzaria updated the library to an intermediate version that was not fully verified, after you declined the full download. We recommend downloading and installing the full library.';
@@ -669,6 +677,7 @@ class _Task extends TaskStrings {
     required bool library,
     required bool plugins,
     bool libraryNote = false,
+    bool smartSearch = false,
   }) {
     if (firstInstall) {
       if (library && libraryNote) {
@@ -679,11 +688,15 @@ class _Task extends TaskStrings {
           : 'Otzaria is installed on this computer. You can disconnect the drive.';
     }
     final done = app && library
-        ? 'The app and the Otzaria library were updated.'
+        ? smartSearch
+            ? 'The Otzaria app was updated, and the smart-search files were installed.'
+            : 'The app and the Otzaria library were updated.'
         : app
             ? 'The Otzaria app was updated.'
             : library
-                ? 'The Otzaria library was updated.'
+                ? smartSearch
+                    ? 'The smart-search files were installed.'
+                    : 'The Otzaria library was updated.'
                 : null;
     return [
       if (done != null) done,
@@ -898,6 +911,9 @@ class _Pages extends PageStrings {
   @override
   String libApplyEstimate(int lowMinutes, int highMinutes) =>
       'Expected update time: ${_minutesRange(lowMinutes, highMinutes)}, depending on the computer.';
+  @override
+  String get libSmartSearchPending =>
+      'The drive has smart-search files that this computer is missing. Otzaria will open and install them.';
   @override
   String get libFullUnavailable =>
       'Possible only after a regular update failed, when the drive has a full library.';

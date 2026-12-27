@@ -11,15 +11,22 @@ enum SmartSearchState {
   unverified,
 }
 
+/// The drive's set that the installed Otzaria can install by itself. [id] names
+/// its files and the app: an answer Otzaria gave for it holds until one changes.
+typedef SmartSearchDriveSet = ({String id, bool installed});
+
 class SmartSearchStatus {
-  const SmartSearchStatus(this.state, {this.error});
+  const SmartSearchStatus(this.state, {this.error, this.driveSet});
 
   final SmartSearchState state;
   final Object? error;
+
+  /// `null` when there is nothing for Otzaria to take, or that is not certain.
+  final SmartSearchDriveSet? driveSet;
 
   /// The only state in which nothing remains to do.
   bool get allClear => state == SmartSearchState.notInUse;
 
   @override
-  String toString() => 'SmartSearchStatus(${state.name}, $error)';
+  String toString() => 'SmartSearchStatus(${state.name}, $error, $driveSet)';
 }

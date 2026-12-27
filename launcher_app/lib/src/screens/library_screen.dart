@@ -321,6 +321,12 @@ class LibraryScreen extends StatelessWidget {
         // הורדה של מסד שלם במקום קובצי עדכון היא הפרש של שלוש סדרי גודל,
         // ולכן הסיבה נאמרת ולא נשארת בלוג בלבד.
         if (c.updateRouteNote case final note?) Text(note, style: sub),
+        if (c.smartSearchPending)
+          Text(
+            key: ShellKeys.librarySmartSearchPending,
+            t.libSmartSearchPending,
+            style: sub,
+          ),
         if (canUpdate)
           if (c.applyEstimateFor() case final est?)
             Text(

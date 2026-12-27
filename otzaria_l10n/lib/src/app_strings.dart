@@ -327,6 +327,7 @@ abstract class TaskStrings {
   String get stopWaiting;
   String get libraryFull;
   String libraryVersion(int version);
+  String get librarySmartSearch;
   String libraryDone(String detail);
   String get libraryWaitingClose;
   String get librarySkipped;
@@ -335,6 +336,12 @@ abstract class TaskStrings {
   /// עדכון הספרייה שאוצריא מבצעת בעצמה מהכונן, בחלון שלה.
   String get libraryByOtzariaBody;
   String get libraryAlreadyCurrent;
+
+  /// אחרי מסירה שבה המתין רק החיפוש החכם; ההסבר של אוצריא בא אחריו.
+  String get smartSearchNotInstalled;
+
+  /// התוכנה הותקנה באותה הרצה, והחדשה עוד לא נפתחה.
+  String get smartSearchAfterAppOpens;
   String get libraryCompletedUnverifiedNote;
   String get libraryDeclinedTitle;
   String get libraryDeclinedBody;
@@ -367,12 +374,14 @@ abstract class TaskStrings {
 
   /// בנוי ממה שבאמת הושלם: [app], [library], [plugins] (נשלחו).
   /// [libraryNote] — הספרייה הותקנה, אבל יש הערה בשורה שלה.
+  /// [smartSearch] — מהספרייה הותקנו רק קובצי החיפוש החכם.
   String doneHereBody({
     required bool firstInstall,
     required bool app,
     required bool library,
     required bool plugins,
     bool libraryNote = false,
+    bool smartSearch = false,
   });
 
   /// אחרי "הפסק להמתין": לא ידוע אם ההתקנה הסתיימה.
@@ -483,6 +492,9 @@ abstract class PageStrings {
 
   /// האומדן שלפני הלחיצה על עדכון — כדי לדעת אם יש זמן.
   String libApplyEstimate(int lowMinutes, int highMinutes);
+
+  /// הספרייה מעודכנת, ומה שממתין בכונן הוא החיפוש החכם שלה.
+  String get libSmartSearchPending;
   String get libFullUnavailable;
   String get libPersonalReadOnly;
   String get libPersonalMirrorLocked;

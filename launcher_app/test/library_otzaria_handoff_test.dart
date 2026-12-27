@@ -9,6 +9,7 @@ import 'package:launcher_app/src/controllers/shell_module_ports.dart';
 import 'package:launcher_app/src/screens/library_screen.dart';
 import 'package:launcher_app/src/services/app_logger.dart';
 import 'package:launcher_app/src/services/library_handoff_store.dart';
+import 'package:launcher_app/src/shell/shell_keys.dart';
 import 'package:launcher_app/src/widgets/close_otzaria_button.dart';
 import 'package:library_manager/library_manager.dart';
 import 'package:otzaria_downloads/atomic_write_testing.dart';
@@ -64,6 +65,8 @@ class _Manager extends LibraryManager {
 
   bool otzariaFinishedUpdate = false;
   int target = 2;
+  SmartSearchDriveSet? driveSet;
+  Set<CompanionAsset> companions = const {};
 
   Completer<void>? indexGate;
   int indexChecks = 0;
@@ -90,7 +93,11 @@ class _Manager extends LibraryManager {
       ),
       latestVersion: target,
       latestContentTag: 'v$target',
-      semanticStatus: const SmartSearchStatus(SmartSearchState.notInUse),
+      pendingCompanions: companions,
+      semanticStatus: SmartSearchStatus(
+        SmartSearchState.notInUse,
+        driveSet: driveSet,
+      ),
       plan: dbUpdate && !done
           ? LibraryUpdatePlan.delta(
               localVersion: 1,
@@ -154,6 +161,7 @@ class _Otzaria implements OtzariaLibraryHandoffPort {
   LibraryMirrorUpdateReport? last;
   bool Function()? cancelProbe;
   Object? watchThrows;
+  void Function()? onWatch;
   Completer<void>? lastGate;
 
   @override
@@ -189,6 +197,7 @@ class _Otzaria implements OtzariaLibraryHandoffPort {
     }
     cancelProbe = isCancelled;
     if (watchThrows case final error?) throw error;
+    onWatch?.call();
     for (final report in reportsToSend) {
       onReport?.call(report);
       stagesSeen.add(controller.stageText ?? '');
@@ -225,8 +234,14 @@ void main() {
     expect(done(), isTrue);
   }
 
-  Future<void> build({bool fresh = false, bool dbUpdate = true}) async {
-    manager = _Manager(tempDir.path, fresh: fresh)..dbUpdate = dbUpdate;
+  Future<void> build({
+    bool fresh = false,
+    bool dbUpdate = true,
+    SmartSearchDriveSet? driveSet,
+  }) async {
+    manager = _Manager(tempDir.path, fresh: fresh)
+      ..dbUpdate = dbUpdate
+      ..driveSet = driveSet;
     controller = LibraryModuleController(
       dataDir: tempDir.path,
       manager: manager,
@@ -815,6 +830,256 @@ void main() {
         await LibraryModulePort(controller).handOffToOtzaria(),
         LibraryHandoffEnd.declined,
       );
+    });
+  });
+
+  group('המסד מעודכן, וקובצי החיפוש החכם שבכונן חסרים כאן', () {
+    const missing = (id: 'app files', installed: false);
+    const installed = (id: 'app files', installed: true);
+
+    Future<void> restart(SmartSearchDriveSet? driveSet) async {
+      controller.dispose();
+      await build(dbUpdate: false, driveSet: driveSet);
+    }
+
+    setUp(() => restart(missing));
+
+    void expectOffered() {
+      expect(controller.status, LibraryModuleStatus.updateAvailable);
+      expect(controller.smartSearchOnly, isTrue);
+      expect(controller.companionsOnly, isTrue);
+      expect(
+        controller.pendingCompanionNames,
+        AppL10n.strings.libraryDomain.companionSemanticName,
+      );
+    }
+
+    void expectSilent() {
+      expect(controller.status, LibraryModuleStatus.upToDate);
+      expect(controller.smartSearchPending, isFalse);
+      expect(controller.pendingCompanionNames, isEmpty);
+    }
+
+    test('מוצע, ונמסר לאוצריא', () async {
+      expectOffered();
+      expect(await controller.canUpdateViaOtzaria(), isTrue);
+    });
+
+    test('כבר מותקן, או שאין מסירה — לא מוצע', () async {
+      await restart(installed);
+      expectSilent();
+
+      await restart(missing);
+      for (final (block, release) in [
+        (() => otzaria.capable = false, () => otzaria.capable = true),
+        (
+          () => manager.activeDbMatches = false,
+          () => manager.activeDbMatches = true
+        ),
+        (() => manager.indexCurrent = false, () => manager.indexCurrent = true),
+      ]) {
+        block();
+        await controller.checkForUpdate();
+        expectSilent();
+        expect(await controller.canUpdateViaOtzaria(), isFalse);
+        release();
+        await controller.checkForUpdate();
+        expectOffered();
+      }
+    });
+
+    test('אוצריא התקינה: הסתיים, ואם הסט יוסר הוא יוצע שוב', () async {
+      otzaria
+        ..result = _final('up_to_date')
+        ..onWatch = () => manager.driveSet = installed;
+
+      expect(await controller.updateViaOtzaria(), LibraryHandoffEnd.completed);
+
+      expectSilent();
+      expect(manager.recorded, isEmpty);
+      expect(await store().load(), isNull);
+
+      await restart(missing);
+      expectOffered();
+    });
+
+    for (final outcome in [
+      'up_to_date',
+      'completed',
+      'failed',
+      'blocked',
+      'rejected',
+      'a_later_word',
+    ]) {
+      test('$outcome והסט עדיין חסר: נאמר פעם אחת, ולא מוצע שוב', () async {
+        otzaria.result = _final(outcome);
+
+        expect(
+          await controller.updateViaOtzaria(),
+          LibraryHandoffEnd.smartSearchNotInstalled,
+        );
+
+        expect(
+          controller.applyNote,
+          '${AppL10n.strings.task.smartSearchNotInstalled}\nהודעה של אוצריא',
+        );
+        expectSilent();
+        expect(manager.recorded, isEmpty);
+
+        await restart(missing);
+        expectSilent();
+        expect(await controller.canUpdateViaOtzaria(), isFalse);
+
+        // Another app, or other files on the drive.
+        await restart((id: 'other', installed: false));
+        expectOffered();
+      });
+    }
+
+    for (final outcome in ['declined', 'cancelled', 'busy', 'superseded']) {
+      test('$outcome אינו תשובה: מוצע שוב', () async {
+        otzaria.result = _final(outcome);
+        await controller.updateViaOtzaria();
+        expectOffered();
+      });
+    }
+
+    test('התשובה נקראת גם כשהכלי נסגר בינתיים', () async {
+      Future<void> answeredWhileClosed(SmartSearchDriveSet now) async {
+        await store().save(
+          PendingLibraryHandoff(
+            handoff: LibraryMirrorHandoff(
+              requestId: 'old',
+              handedOffAt: DateTime.now().toUtc(),
+              dataRoot: tempDir.path,
+            ),
+            dbPath: '/db/seforim.db',
+            smartSearchOffer: missing.id,
+          ),
+        );
+        otzaria.last = _report('up_to_date', final_: true);
+        await controller.reconcileOtzariaHandoff();
+        expect(await store().load(), isNull);
+        manager.driveSet = now;
+        await controller.checkForUpdate();
+        expectSilent();
+      }
+
+      await answeredWhileClosed(installed);
+      expect(await store().answeredSmartSearch(), isNull);
+      await answeredWhileClosed(missing);
+      expect(await store().answeredSmartSearch(), missing.id);
+    });
+
+    test('עם קבצים נלווים: הכול נמסר יחד', () async {
+      manager.companions = {CompanionAsset.dictionary};
+      await controller.checkForUpdate();
+
+      final t = AppL10n.strings.libraryDomain;
+      expect(controller.smartSearchOnly, isFalse);
+      expect(controller.companionsOnly, isTrue);
+      expect(
+        controller.pendingCompanionNames,
+        '${t.companionDictionaryName}, ${t.companionSemanticName}',
+      );
+      expect(await controller.canUpdateViaOtzaria(), isTrue);
+    });
+
+    test('התלמוד ממתין: הכלי מתקין אותו קודם, ואז החיפוש החכם מוצע', () async {
+      manager.companions = {CompanionAsset.talmud};
+      await controller.checkForUpdate();
+      expect(controller.companionsOnly, isTrue);
+      expect(controller.smartSearchPending, isFalse);
+      expect(await controller.canUpdateViaOtzaria(), isFalse);
+
+      manager.companions = const {};
+      await controller.checkForUpdate();
+      expectOffered();
+    });
+
+    test('אי אפשר לבדוק מה הותקן — לא נאמר שהותקן', () async {
+      for (final outcome in ['completed', 'up_to_date']) {
+        await restart(missing);
+        otzaria
+          ..result = _final(outcome)
+          ..onWatch = () => manager.driveSet = null;
+        expect(
+          await controller.updateViaOtzaria(),
+          LibraryHandoffEnd.unconfirmed,
+          reason: outcome,
+        );
+        await store().forgetAnsweredSmartSearch();
+      }
+    });
+
+    test('עדכון מסד ממתין: המסירה היא שלו', () async {
+      manager.dbUpdate = true;
+      await controller.checkForUpdate();
+      expect(controller.smartSearchPending, isFalse);
+
+      await controller.updateViaOtzaria();
+      expect(manager.recorded, hasLength(1));
+      expect(await store().answeredSmartSearch(), isNull);
+    });
+
+    test('תשובה של מחשב אחר אינה משתיקה כאן, ומסירה חדשה אינה מוחקת אותה',
+        () async {
+      LibraryHandoffStore of(String machine) =>
+          LibraryHandoffStore(tempDir.path, machineKey: () async => machine);
+      Future<void> hand(String machine, String request) => of(machine).save(
+            PendingLibraryHandoff(
+              handoff: LibraryMirrorHandoff(
+                requestId: request,
+                handedOffAt: DateTime.now().toUtc(),
+                dataRoot: tempDir.path,
+              ),
+              dbPath: '/db/seforim.db',
+              smartSearchOffer: missing.id,
+            ),
+          );
+      await hand('a', '1');
+      expect((await of('a').load())?.smartSearchOffer, missing.id);
+      await of('a').clear('1', answeredSmartSearch: missing.id);
+      expect(await of('b').answeredSmartSearch(), isNull);
+
+      await hand('a', '2');
+      await hand('b', '3');
+      await of('b').clear('3');
+      expect(await of('a').answeredSmartSearch(), missing.id);
+      expect(await of('b').answeredSmartSearch(), isNull);
+    });
+
+    test('בלי רישום אין שואלים איזה מחשב זה', () async {
+      var asked = 0;
+      final empty = LibraryHandoffStore(
+        p.join(tempDir.path, 'empty'),
+        machineKey: () async => '${asked++}',
+      );
+      expect(await empty.load(), isNull);
+      expect(await empty.answeredSmartSearch(), isNull);
+      expect(asked, 0);
+    });
+
+    testWidgets('דף הספרייה אומר מה חסר ומי תתקין', (tester) async {
+      await pumpScreen(
+        tester,
+        LibraryScreen(
+          library: controller,
+          otzariaIsRunning: false,
+          isDownloading: false,
+          onProcessStateChanged: () async => true,
+          onCloseOtzaria: () async => true,
+          onRequestReindex: () async {},
+          onGoToSettings: () {},
+        ),
+      );
+      final t = AppL10n.strings.pages;
+      expect(find.byKey(ShellKeys.librarySmartSearchPending), findsOneWidget);
+      expect(
+        find.text(t.libChipCompanions(controller.pendingCompanionNames)),
+        findsOneWidget,
+      );
+      expect(find.text(t.chipUpToDate), findsNothing);
     });
   });
 

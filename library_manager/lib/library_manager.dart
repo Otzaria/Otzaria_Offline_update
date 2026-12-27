@@ -22,6 +22,7 @@ export 'src/services/semantic_search_assets.dart'
     show
         SemanticModelSpec,
         SemanticNotPublishedException,
+        SmartSearchDriveSet,
         SmartSearchState,
         SmartSearchStatus;
 export 'src/services/zstd_decompressor.dart';

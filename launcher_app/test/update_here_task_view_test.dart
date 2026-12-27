@@ -250,6 +250,45 @@ void main() {
     expect(badge(tester).kind, ResultBadgeKind.calm);
   });
 
+  testWidgets('רק החיפוש החכם הותקן: זה מה שנאמר, ולא "הספרייה עודכנה"',
+      (tester) async {
+    await pumpScreen(
+      tester,
+      UpdateHereTaskView(
+        task: const UpdateHereTask(
+          phase: UpdateHereTaskPhase.done,
+          stages: [GuidanceItem.library],
+          stageIndex: 1,
+          librarySmartSearch: true,
+          outcomes: {GuidanceItem.library: StageOutcome.done},
+        ),
+        libraryProgress: ValueNotifier(0),
+        librarySnapshot: () => const LibraryApplySnapshot(),
+        actions: UpdateHereActions(
+          onRespond: (_) {},
+          onStopWaiting: () {},
+          onFinishWithoutWaiting: () {},
+          onLaunch: () {},
+          onHome: () {},
+          onRetry: () {},
+          onOpenPage: (_) {},
+        ),
+      ),
+    );
+    expect(find.text(t.librarySmartSearch), findsOneWidget);
+    expect(
+      find.text(t.doneHereBody(
+        firstInstall: false,
+        app: false,
+        library: true,
+        smartSearch: true,
+        plugins: false,
+      )),
+      findsOneWidget,
+    );
+    expect(badge(tester).kind, ResultBadgeKind.ok);
+  });
+
   testWidgets('עדכון הספרייה נכשל: אדום, ההודעה, "נסה שוב" ודף הספרייה',
       (tester) async {
     await show(tester, 'instFail');

@@ -16,7 +16,6 @@ class OtzariaSettings {
     this.searchFeedbackConsentVersion,
     this.semanticDataEnabled,
     this.semanticDownloadPaused,
-    this.semanticModelQuantization,
   });
 
   final String? libraryPath;
@@ -30,13 +29,9 @@ class OtzariaSettings {
   final int? searchFeedbackConsentVersion;
   final bool? semanticDataEnabled;
   final bool? semanticDownloadPaused;
-  final String? semanticModelQuantization;
 
   bool get semanticSearchReadyPreferences =>
-      semanticDataEnabled == true &&
-      semanticDownloadPaused != true &&
-      (semanticModelQuantization == null ||
-          semanticModelQuantization == 'int8');
+      semanticDataEnabled == true && semanticDownloadPaused != true;
 
   bool get searchFeedbackGranted =>
       searchFeedbackConsent == 'granted' &&
@@ -89,8 +84,6 @@ class OtzariaSettingsReader {
   static const String keySemanticDataEnabled = 'key-semantic-data-enabled';
   static const String keySemanticDownloadPaused =
       'key-semantic-download-paused';
-  static const String keySemanticModelQuantization =
-      'key-semantic-model-quantization';
 
   /// Hive מזהה קופסה פתוחה לפי **שם בלבד** ומתעלם מה-`path` — שתי קריאות
   /// מקבילות על שורשי נתונים שונים היו מקבלות את אותה קופסה, כלומר את
@@ -145,9 +138,6 @@ class OtzariaSettingsReader {
           semanticDownloadPaused: box.get(keySemanticDownloadPaused) is bool
               ? box.get(keySemanticDownloadPaused) as bool
               : null,
-          semanticModelQuantization: _stringOrNull(
-            box.get(keySemanticModelQuantization),
-          ),
         );
       } finally {
         await box.close();

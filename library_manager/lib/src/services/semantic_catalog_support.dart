@@ -33,9 +33,9 @@ String? semanticCatalogAssetsRoot(
   };
 }
 
-/// Whether the installed Otzaria's own catalogue names a keyed set; `null` when
-/// that is not known. A leftover catalogue after a downgrade proves nothing.
-Future<bool?> bundlesKeyedCatalog(
+/// The keyed set that the installed Otzaria's own catalogue names, if any; `null`
+/// when that is not known. A leftover catalogue after a downgrade proves nothing.
+Future<({SemanticCatalogProfile? keyed})?> bundledKeyedProfile(
   String? launchPath, {
   String? operatingSystem,
 }) async {
@@ -58,14 +58,14 @@ Future<bool?> bundlesKeyedCatalog(
         !entries.any(
           (entry) => entry is Map && entry['asset'] == _catalogAsset,
         )) {
-      return false;
+      return (keyed: null);
     }
     final catalog = File(p.joinAll([root, ..._catalogAsset.split('/')]));
     if (await catalog.length() > kSemanticCatalogMaxBytes) return null;
-    return SemanticModelCatalog.parse(
-          utf8.decode(await catalog.readAsBytes()),
-        ).preferred?.isKeyed ??
-        false;
+    final preferred = SemanticModelCatalog.parse(
+      utf8.decode(await catalog.readAsBytes()),
+    ).preferred;
+    return (keyed: preferred?.isKeyed ?? false ? preferred : null);
   } on Object {
     return null;
   }

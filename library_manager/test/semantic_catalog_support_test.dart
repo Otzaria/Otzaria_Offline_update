@@ -22,8 +22,11 @@ void main() {
   });
   tearDown(() async => temp.delete(recursive: true));
 
-  Future<bool?> keyed(String? launchPath) =>
-      bundlesKeyedCatalog(launchPath, operatingSystem: 'linux');
+  Future<bool?> keyed(String? launchPath) async =>
+      switch (await bundledKeyedProfile(launchPath, operatingSystem: 'linux')) {
+        null => null,
+        (:final keyed) => keyed != null,
+      };
 
   Future<void> manifest(Map<String, Object> assets) async {
     final encoded = const StandardMessageCodec().encodeMessage(assets)!;
