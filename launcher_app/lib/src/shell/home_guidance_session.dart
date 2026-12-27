@@ -33,12 +33,7 @@ GuidanceFacts guidanceFactsFromSession(
     libraryStatus: LibraryStatusFact.values.byName(library.status.name),
     libraryFreshInstall: library.isFreshInstall,
     libraryAwaitsApp: library.awaitsOtzariaUpdate,
-    semanticConsentRequired: s.semanticConsentUnanswered,
-    smartSearch: smartSearchFactOf(
-      library,
-      consentDeclined:
-          library.semanticConsentRequired && !s.semanticConsentUnanswered,
-    ),
+    smartSearch: smartSearchFactOf(library),
     pluginsLoading: pluginsLoading,
     pluginUpdatesOnDrive: pluginsReady ? plugins.deliverableUpdates.length : 0,
     online: onlineState(s),
@@ -74,24 +69,11 @@ GuidanceFacts guidanceFactsFromSession(
 }
 
 /// `null` = לא רצה בדיקה מקומית; מצב הספרייה עצמו אומר את זה.
-/// [consentDeclined]: אחרי סירוב ה"מוכן בכונן" אינו דורש טיפול; ההערה נשארת בדף.
-SmartSearchFact smartSearchFactOf(
-  LibraryModuleController library, {
-  bool consentDeclined = false,
-}) =>
+SmartSearchFact smartSearchFactOf(LibraryModuleController library) =>
     switch (library.semanticState) {
-      null ||
-      SmartSearchState.installedVerified ||
-      SmartSearchState.notInUse =>
-        SmartSearchFact.clear,
-      SmartSearchState.readyOnDrive when consentDeclined =>
-        SmartSearchFact.clear,
-      SmartSearchState.readyOnDrive => SmartSearchFact.readyOnDrive,
-      SmartSearchState.driveNotMatching => SmartSearchFact.notMatching,
-      SmartSearchState.needsDriveDownload => SmartSearchFact.needsDriveDownload,
+      null || SmartSearchState.notInUse => SmartSearchFact.clear,
       SmartSearchState.unsupported => SmartSearchFact.unsupported,
       SmartSearchState.unverified => SmartSearchFact.unverified,
-      SmartSearchState.partial => SmartSearchFact.partial,
     };
 
 /// (מתי נבדק, שגיאה) של הבדיקות של רכיב אחד — מה הן מוכיחות עליו יחד.

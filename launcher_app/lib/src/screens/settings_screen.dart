@@ -49,8 +49,6 @@ class SettingsScreen extends StatelessWidget {
     this.defenderPackageDownloadedAt,
     this.onEditFaq,
     this.onOpenOtzariaAdvanced,
-    this.semanticConsentGranted,
-    this.onEnableSemanticSearch,
     this.personalMachines = const [],
     this.onChoosePersonal,
     this.onRemoveMachine,
@@ -106,13 +104,6 @@ class SettingsScreen extends StatelessWidget {
 
   /// "אוצריא — מתקדם". `null` בבדיקות שאינן נוגעות בו.
   final VoidCallback? onOpenOtzariaAdvanced;
-
-  /// ההסכמה לחיפוש החכם באוצריא שבמחשב הזה; `null` — אין חיפוש חכם בכונן
-  /// או שאוצריא אינה מותקנת, והשורה מוסתרת.
-  final bool? semanticConsentGranted;
-
-  /// אותו אישור כמו בדף הספרייה; `null` בזמן משימה ארוכה.
-  final VoidCallback? onEnableSemanticSearch;
 
   /// המחשבים שנרשמו, מהגרסה הנמוכה — `LibraryModuleController.registeredMachines`.
   final List<RegisteredMachine> personalMachines;
@@ -177,16 +168,12 @@ class SettingsScreen extends StatelessWidget {
                 mirrorLocked: mirrorLocked,
               ),
             ],
-            if (appReports != null || semanticConsentGranted != null)
+            if (appReports case final reports?) ...[
               SectionLabel(t.groupPrivacy),
-            if (appReports case final reports?)
               AppReportsSettingsCard(
                 reports: reports,
                 onOpenReports: onOpenReports,
               ),
-            if (semanticConsentGranted case final granted?) ...[
-              if (appReports != null) const SizedBox(height: AppTokens.spaceSM),
-              _semanticConsentRow(context, granted: granted),
             ],
             AdvancedSection(
               key: ShellKeys.pageAdvanced,
@@ -586,35 +573,6 @@ class SettingsScreen extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-
-  /// ביטול ההסכמה רק באוצריא: הביטול שלה גם מוחק את מה שטרם נשלח.
-  Widget _semanticConsentRow(BuildContext context, {required bool granted}) {
-    final t = context.strings.settings;
-    return RowsCard(
-      children: [
-        AppRow(
-          key: ShellKeys.settingsSemanticConsent,
-          alignTop: true,
-          leading: const IconTile(
-            icon: FluentIcons.sparkle_24_regular,
-            size: _tile,
-            tone: _quiet,
-          ),
-          title: t.semanticConsentRowTitle,
-          subtitle: granted ? t.semanticConsentRowOn : t.semanticConsentRowOff,
-          trailing: granted
-              ? StatusChip(
-                  kind: StatusKind.ok,
-                  label: context.strings.pages.libSemanticActive,
-                )
-              : ActionButton.neutral(
-                  text: t.semanticConsentRowEnable,
-                  onPressed: onEnableSemanticSearch,
-                ),
-        ),
-      ],
     );
   }
 

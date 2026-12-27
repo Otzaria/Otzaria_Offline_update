@@ -7,22 +7,30 @@ import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 import 'package:test/test.dart';
 
+import 'support/keyed_github.dart';
 import 'support/semantic_fixtures.dart';
 
 /// A multi-gigabyte vectors download must ask whether the drive has room
 /// before the first write.
 void main() {
   const headroom = DiskSpaceProbe.defaultHeadroomBytes;
-  const segmentSize = 500;
+  const partSize = 500;
+  const rotationSize = 64;
+  const keysSize = 300;
+  const addressesSize = 30;
+  const vectorsSize = 2 * partSize + rotationSize + keysSize + addressesSize;
+  final partName = keyedPartName(30);
+  final tag = libraryTagOf(30);
   late Directory temp;
   late String mirror;
-  late FakeVectorsGithub github;
+  late KeyedGithub github;
+  late Map<String, String> paths;
 
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('semantic-space-test-');
     mirror = p.join(temp.path, 'mirror');
-    github = FakeVectorsGithub();
-    await storeCatalog(mirror);
+    github = keyedGithub(30);
+    paths = await keyedPaths(github, 30);
   });
 
   tearDown(() async {
@@ -30,41 +38,35 @@ void main() {
     await temp.delete(recursive: true);
   });
 
-  final modelBytes = fixtureModel.files.fold<int>(
+  final modelBytes = KeyedGithub().model.files.fold<int>(
     0,
     (sum, file) => sum + file.size,
   );
 
-  int manifestBytes(int version) => utf8
-      .encode(
-        jsonEncode(
-          github.manifestOf(
-            to: version,
-            file: baseSegmentName(version),
-            segment: List<int>.generate(
-              segmentSize,
-              (i) => (i * 31 + version) % 251,
-            ),
-          ),
-        ),
-      )
-      .length;
+  String urlOf(String name) =>
+      '${KeyedGithub.library}/releases/download/'
+      '${KeyedGithub.baseTag(30)}/$name';
 
-  Future<void> sync(int version, {required int? Function(String) free}) async {
+  /// The manifest and the catalogue, written beside the assets.
+  int manifestBytes() =>
+      (github.answers[urlOf(keyedManifestName(30))]! as List<int>).length +
+      utf8.encode(github.model.catalogJson()).length;
+
+  Future<void> sync({required int? Function(String) free}) async {
     final assets = SemanticSearchAssets(
       httpClient: github.client,
       freeBytesFor: free,
     );
     try {
-      await assets.sync(mirrorDir: mirror, libraryTag: libraryTagOf(version));
+      await assets.syncOne(mirror, tag);
     } finally {
       assets.dispose();
     }
   }
 
-  Future<StorageFullException> refused(int version, {int free = 0}) async {
+  Future<StorageFullException> refused({int free = 0}) async {
     try {
-      await sync(version, free: (_) => free);
+      await sync(free: (_) => free);
     } on StorageFullException catch (error) {
       return error;
     }
@@ -72,13 +74,11 @@ void main() {
   }
 
   test('a full drive is refused before any asset is written', () async {
-    github.base(30);
-
-    final error = await refused(30);
+    final error = await refused();
 
     expect(error.dir, mirror);
     expect(error.freeBytes, 0);
-    expect(error.neededBytes, segmentSize + manifestBytes(30) + modelBytes);
+    expect(error.neededBytes, vectorsSize + manifestBytes() + modelBytes);
     final volume = p.rootPrefix(p.absolute(mirror));
     expect(
       error.message,
@@ -88,59 +88,51 @@ void main() {
         DiskSpaceProbe.formatBytes(0),
       ),
     );
-    expect(github.downloads, [baseManifestName(30)]);
-    expect(Directory(p.join(mirror, libraryTagOf(30))).existsSync(), isFalse);
+    expect(github.downloads, [keyedManifestName(30)]);
+    expect(Directory(mirror).existsSync(), isFalse);
   });
 
   test('the headroom is part of the question', () async {
-    github.base(30);
-    final needed = (await refused(30)).neededBytes!;
+    final needed = (await refused()).neededBytes!;
 
-    expect(
-      (await refused(30, free: needed + headroom - 1)).freeBytes,
-      isNotNull,
-    );
+    expect((await refused(free: needed + headroom - 1)).freeBytes, isNotNull);
 
-    await sync(30, free: (_) => needed + headroom);
-    expect(github.downloads, contains(baseSegmentName(30)));
+    await sync(free: (_) => needed + headroom);
+    expect(github.downloads, contains(partName));
   });
 
   test('unknown free space does not block the download', () async {
-    github.base(30);
+    await sync(free: (_) => null);
 
-    await sync(30, free: (_) => null);
-
-    expect(github.downloads, contains(baseSegmentName(30)));
+    expect(github.downloads, contains(partName));
   });
 
   test('bytes already on the drive are not counted again', () async {
-    github.base(30);
-    final full = (await refused(30)).neededBytes!;
-    final vectors = p.join(mirror, libraryTagOf(30), 'vectors');
-    await Directory(vectors).create(recursive: true);
-    final segment = File(p.join(vectors, baseSegmentName(30)));
+    final full = (await refused()).neededBytes!;
+    final part = File(p.join(mirror, paths[partName]));
+    await part.create(recursive: true);
 
-    await segment.writeAsBytes(List<int>.filled(200, 1));
-    expect((await refused(30)).neededBytes, full - 200);
+    await part.writeAsBytes(List<int>.filled(200, 1));
+    expect((await refused()).neededBytes, full - 200);
 
-    await segment.writeAsBytes(List<int>.filled(segmentSize, 1));
-    expect((await refused(30)).neededBytes, full - segmentSize);
+    await part.writeAsBytes(List<int>.filled(partSize, 1));
+    expect((await refused()).neededBytes, full - partSize);
   });
 
   test(
-    'a model reused from an older generation is counted once, as a copy',
+    'a model reused from the earlier tool\'s set is counted once, as a copy',
     () async {
-      github
-        ..base(29)
-        ..base(30);
-      await sync(29, free: (_) => null);
-      github.downloads.clear();
+      await leaveSegmentsSet(
+        p.join(temp.path, 'semantic'),
+        29,
+        model: github.model,
+      );
 
-      final error = await refused(30);
+      final error = await refused();
 
-      expect(error.neededBytes, segmentSize + manifestBytes(30) + modelBytes);
+      expect(error.neededBytes, vectorsSize + manifestBytes() + modelBytes);
       expect(
-        github.downloads.where(fixtureModel.bytes.keys.contains),
+        github.downloads.where(github.model.bytes.keys.contains),
         isEmpty,
         reason: 'the model is copied, not downloaded again',
       );
@@ -149,13 +141,19 @@ void main() {
 
   group('a range download that was interrupted', () {
     const bounds = [0, 125, 250, 375, 500];
-    final segment = List<int>.generate(segmentSize, (i) => (i * 31 + 30) % 251);
 
-    int modelNeeds(int threshold) => fixtureModel.files.fold<int>(
-      0,
-      (sum, file) =>
-          sum + file.size + (file.size >= threshold ? (file.size + 3) ~/ 4 : 0),
-    );
+    /// Everything but the interrupted part, each with the room to join it.
+    int othersNeed(int threshold) =>
+        [
+          for (final file in github.model.files) file.size,
+          partSize,
+          rotationSize,
+          keysSize,
+          addressesSize,
+        ].fold<int>(
+          0,
+          (sum, size) => sum + size + (size >= threshold ? (size + 3) ~/ 4 : 0),
+        );
 
     Future<void> leaveRanges({
       String? token,
@@ -164,9 +162,9 @@ void main() {
       int lastRange = 125,
       int tail = 0,
     }) async {
-      final vectors = p.join(mirror, libraryTagOf(30), 'vectors');
-      await Directory(vectors).create(recursive: true);
-      final dest = p.join(vectors, baseSegmentName(30));
+      final dest = p.join(mirror, paths[partName]);
+      final sha = hashOf(github.answers[urlOf(partName)]! as List<int>);
+      await File(dest).create(recursive: true);
       await File(dest).writeAsBytes(List<int>.filled(125 + tail, 1));
       for (final (i, length) in [125, 125, lastRange].indexed) {
         await File('$dest.seg-${i + 1}').writeAsBytes(List.filled(length, 1));
@@ -174,14 +172,10 @@ void main() {
       await File('$dest.segments').writeAsString(
         jsonEncode({
           'v': 1,
-          'token': token ?? Sha256Stream.ofBytes(segment),
-          'url':
-              url ??
-              'https://github.com/Otzaria/SeforimLibrary/releases/download/'
-                  '${fixtureModel.prefix}${libraryTagOf(30)}/'
-                  '${baseSegmentName(30)}',
-          'size': segmentSize,
-          'sha256': Sha256Stream.ofBytes(segment),
+          'token': token ?? sha,
+          'url': url ?? urlOf(partName),
+          'size': partSize,
+          'sha256': sha,
           'etag': etag,
           'bounds': bounds,
           'assembled': 1,
@@ -195,18 +189,17 @@ void main() {
       final assets = _RangeAssets(github, threshold: threshold);
       addTearDown(assets.dispose);
       try {
-        await assets.sync(mirrorDir: mirror, libraryTag: libraryTagOf(30));
+        await assets.syncOne(mirror, tag);
       } on StorageFullException catch (error) {
         return error;
       }
       fail('the sync was not refused');
     }
 
-    int neededWith(int threshold, int vectorsNeed) =>
-        manifestBytes(30) + modelNeeds(threshold) + vectorsNeed;
+    int neededWith(int threshold, int partNeeds) =>
+        manifestBytes() + othersNeed(threshold) + partNeeds;
 
     test('is counted by the ranges already on the drive', () async {
-      github.base(30);
       await leaveRanges(lastRange: 120);
 
       final error = await refusedWithRanges();
@@ -217,26 +210,24 @@ void main() {
     test(
       'is not refused when the room covers the rest and the assembly',
       () async {
-        github.base(30);
         await leaveRanges(lastRange: 120);
         final needed = neededWith(100, 5 + 125);
         final assets = _RangeAssets(github, free: needed + headroom);
         addTearDown(assets.dispose);
 
         try {
-          await assets.sync(mirrorDir: mirror, libraryTag: libraryTagOf(30));
+          await assets.syncOne(mirror, tag);
         } on StorageFullException {
           fail('the room covers what is needed');
         } on Object {
           // The fake host does not serve ranges; only the refusal matters here.
         }
 
-        expect(github.downloads, contains(baseSegmentName(30)));
+        expect(github.downloads, contains(partName));
       },
     );
 
     test('ranges saved for another address are not counted', () async {
-      github.base(30);
       await leaveRanges(url: 'https://example.test/other', lastRange: 120);
 
       final error = await refusedWithRanges();
@@ -247,7 +238,6 @@ void main() {
     test(
       'a tail left by an interrupted assembly is not counted twice',
       () async {
-        github.base(30);
         await leaveRanges(lastRange: 120, tail: 60);
 
         final error = await refusedWithRanges();
@@ -259,7 +249,6 @@ void main() {
     test(
       'ranges are not counted when the downloader would not split',
       () async {
-        github.base(30);
         await leaveRanges(lastRange: 120);
 
         final error = await refusedWithRanges(threshold: 1000);
@@ -269,7 +258,6 @@ void main() {
     );
 
     test('a complete file with a leftover state needs nothing more', () async {
-      github.base(30);
       await leaveRanges(lastRange: 120, tail: 375);
 
       final error = await refusedWithRanges();
@@ -280,7 +268,6 @@ void main() {
     test(
       'ranges all downloaded but not yet assembled still need room to join',
       () async {
-        github.base(30);
         await leaveRanges();
 
         final error = await refusedWithRanges();
@@ -290,7 +277,6 @@ void main() {
     );
 
     test('another asset\'s ranges are not counted', () async {
-      github.base(30);
       await leaveRanges(token: 'another-asset');
 
       final error = await refusedWithRanges();
@@ -299,7 +285,6 @@ void main() {
     });
 
     test('a malformed validator makes the range state unusable', () async {
-      github.base(30);
       await leaveRanges(etag: 123);
 
       final error = await refusedWithRanges();
@@ -310,11 +295,11 @@ void main() {
 }
 
 class _RangeAssets extends SemanticSearchAssets {
-  _RangeAssets(FakeVectorsGithub github, {int free = 0, this.threshold = 100})
+  _RangeAssets(KeyedGithub github, {int free = 0, this.threshold = 100})
     : _github = github,
       super(httpClient: github.client, freeBytesFor: (_) => free);
 
-  final FakeVectorsGithub _github;
+  final KeyedGithub _github;
   final int threshold;
 
   @override

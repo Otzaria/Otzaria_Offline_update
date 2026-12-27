@@ -22,11 +22,8 @@ void main() {
   });
   tearDown(() async => temp.delete(recursive: true));
 
-  Future<bool?> reads(String? launchPath) async =>
-      (await bundledSemanticCatalog(
-        launchPath,
-        operatingSystem: 'linux',
-      )).reads;
+  Future<bool?> keyed(String? launchPath) =>
+      bundlesKeyedCatalog(launchPath, operatingSystem: 'linux');
 
   Future<void> manifest(Map<String, Object> assets) async {
     final encoded = const StandardMessageCodec().encodeMessage(assets)!;
@@ -36,18 +33,6 @@ void main() {
   }
 
   test(
-    'the current bundle manifest proves catalogue support offline',
-    () async {
-      await manifest({
-        asset: [
-          {'asset': asset},
-        ],
-      });
-      expect(await reads(exe), isTrue);
-    },
-  );
-
-  test(
     'a bundled catalogue tells whether Otzaria installs a keyed set',
     () async {
       await manifest({
@@ -55,38 +40,38 @@ void main() {
           {'asset': asset},
         ],
       });
-      Future<bool> keyed() async =>
-          (await bundledSemanticCatalog(exe, operatingSystem: 'linux')).keyed;
-      expect(await keyed(), isFalse);
+      expect(await keyed(exe), isFalse);
       await File(
         p.join(root, asset),
       ).writeAsString(FixtureModel('a', '-keyed-').catalogJson());
-      expect(await keyed(), isTrue);
-      expect(await reads(exe), isTrue);
+      expect(await keyed(exe), isTrue);
     },
   );
 
   test('a leftover catalogue after downgrade does not prove support', () async {
+    await File(
+      p.join(root, asset),
+    ).writeAsString(FixtureModel('a', '-keyed-').catalogJson());
     await manifest({
       'assets/old.json': [
         {'asset': 'assets/old.json'},
       ],
     });
-    expect(await reads(exe), isFalse);
+    expect(await keyed(exe), isFalse);
   });
 
   test('missing or damaged bundle metadata is unproven', () async {
-    expect(await reads(exe), isNull);
+    expect(await keyed(exe), isNull);
     await File(p.join(root, 'AssetManifest.bin')).writeAsBytes([255]);
-    expect(await reads(exe), isNull);
+    expect(await keyed(exe), isNull);
     await manifest({
       asset: [
         {'asset': asset},
       ],
     });
     await File(p.join(root, asset)).writeAsString('{}');
-    expect(await reads(exe), isNull);
-    expect(await reads(null), isNull);
+    expect(await keyed(exe), isNull);
+    expect(await keyed(null), isNull);
   });
 
   test('bundle paths follow the target platform', () {

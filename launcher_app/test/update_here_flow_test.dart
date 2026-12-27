@@ -78,12 +78,10 @@ class _Library implements UpdateHereLibrary {
   @override
   bool canApplyFull = false;
   @override
-  bool semanticAwaitsConsent = false;
-  @override
   bool awaitsAppUpdate = false;
 
   @override
-  String? semanticOpenNote;
+  String? semanticNote;
 
   bool succeeds = true;
 
@@ -95,7 +93,6 @@ class _Library implements UpdateHereLibrary {
   bool recheckSucceeds = true;
 
   /// מה שהבדיקה אחרי התוכנה החדשה מוצאת; `null` — כמו לפניה.
-  bool? semanticAwaitsConsentAfterRecheck;
   int? targetAfterRecheck;
   ({int low, int high})? estimateAfterRecheck;
   int applies = 0;
@@ -144,8 +141,6 @@ class _Library implements UpdateHereLibrary {
       return false;
     }
     hasUpdateAvailable = availableAfterRecheck;
-    semanticAwaitsConsent =
-        semanticAwaitsConsentAfterRecheck ?? semanticAwaitsConsent;
     if (targetAfterRecheck != null) targetVersion = targetAfterRecheck;
     if (estimateAfterRecheck != null) estimate = estimateAfterRecheck;
     return true;
@@ -262,47 +257,6 @@ class _Host implements UpdateHereHost {
 
   @override
   void closeFailed() => closeFailures++;
-
-  /// כמו הסשן: הסכמה חסרה שלא נענתה; כל תשובה (ורק תשובה) סוגרת אותה.
-  bool consentUnanswered = false;
-  bool? consentAnswer = false;
-  int asks = 0;
-  int declines = 0;
-  int grants = 0;
-
-  @override
-  Future<bool> semanticConsentUnanswered() async => consentUnanswered;
-
-  @override
-  Future<bool?> askSemanticConsent() async {
-    asks++;
-    return consentAnswer;
-  }
-
-  Completer<void>? declineGate;
-
-  @override
-  Future<void> declineSemanticConsent() async {
-    declines++;
-    await declineGate?.future;
-    log.add('decline');
-    consentUnanswered = false;
-  }
-
-  /// כמו `_writeSemanticConsent`: הצלחה רושמת תשובה ובודקת מחדש.
-  bool grantSucceeds = true;
-  String grantProblem = 'הכתיבה נכשלה';
-  void Function()? onGranted;
-
-  @override
-  Future<String?> grantSemanticConsent() async {
-    grants++;
-    log.add(running ? 'grant-while-open' : 'grant');
-    if (!grantSucceeds) return grantProblem;
-    consentUnanswered = false;
-    onGranted?.call();
-    return null;
-  }
 }
 
 void main() {
@@ -418,7 +372,7 @@ void main() {
       test('אין מה להחיל והחיפוש החכם פתוח — הדילוג נושא את הסיבה', () async {
         library
           ..availableAfterRecheck = false
-          ..semanticOpenNote = 'החיפוש החכם שבכונן אינו מתאים';
+          ..semanticNote = 'החיפוש החכם שבכונן אינו מתאים';
         await flow.run(all);
         expect(task()!.phase, UpdateHereTaskPhase.done);
         expect(task()!.outcomes[GuidanceItem.library], StageOutcome.skipped);
@@ -1055,518 +1009,109 @@ void main() {
     });
   });
 
-  group('החלון על החיפוש החכם', () {
+  group('לספרייה לא תוכנן שלב, והתוכנה שהותקנה פתחה לה מה להתקין', () {
+    const all = [
+      GuidanceItem.app,
+      GuidanceItem.library,
+      GuidanceItem.plugins,
+    ];
+
     setUp(() {
-      host.consentUnanswered = true;
-      library.semanticAwaitsConsent = true;
+      library.hasUpdateAvailable = false;
+      plugins.deliverableUpdates = const ['לוח'];
     });
 
-    test('עדכון שהתחיל בזמן רישום "המשך בלי" — לא זורק (#384)', () async {
-      host
-        ..consentAnswer = false
-        ..declineGate = Completer<void>();
-      final run = flow.run(const [GuidanceItem.library]);
-      await settle();
-      expect(host.declines, 1);
-      final id = host.tasks.startUpdateHere(const [GuidanceItem.library]);
-      host.declineGate!.complete();
-      expect(await run, isTrue);
-      expect(host.tasks.isCurrentUpdate(id), isTrue);
-      expect(library.applies, 0);
-    });
-
-    test('ספרייה שנשמטת — ההסכמה אינה נשאלת ואינה נבלעת', () async {
-      library
-        ..awaitsAppUpdate = true
-        ..hasUpdateAvailable = false;
-      plugins.deliverableUpdates = const ['תוסף'];
-      host.consentAnswer = true;
-      await flow.run(
-        const [GuidanceItem.library, GuidanceItem.plugins],
-        blocked: () => {GuidanceItem.app},
-      );
-      expect(host.asks, 0);
-      expect(host.grants, 0);
-      expect(host.consentUnanswered, isTrue);
-    });
-
-    test('המתנה לתוכנה שכבר מעודכנת אינה משמיטה את החלון', () async {
-      library
-        ..awaitsAppUpdate = true
-        ..hasUpdateAvailable = false;
-      app.hasUpdateAvailable = false;
-      host
-        ..consentAnswer = true
-        ..onGranted = () => library.hasUpdateAvailable = true;
-      await flow.run(const [GuidanceItem.library]);
-      expect(host.asks, 1);
-      expect(log, ['grant', 'library']);
-    });
-
-    group('חיפוש חכם שנפתח רק אחרי התקנת התוכנה', () {
-      setUp(() {
-        library
-          ..awaitsAppUpdate = true
-          ..hasUpdateAvailable = false
-          ..semanticAwaitsConsent = false
-          ..semanticAwaitsConsentAfterRecheck = true
-          ..availableAfterRecheck = false;
-        host.onGranted = () => library.hasUpdateAvailable = true;
-      });
-
-      test('הסכמה — נשאלת אחרי התוכנה ומותקנת באותה הרצה', () async {
-        host.consentAnswer = true;
-        await flow.run(both);
-        expect(host.asks, 1);
-        expect(log, ['app', 'recheck', 'grant', 'library']);
-        expect(task()!.librarySemanticOnly, isTrue);
-        expect(task()!.phase, UpdateHereTaskPhase.done);
-      });
-
-      test('"המשך בלי" — נרשם, לא מותקן, ולא נשאל שוב', () async {
-        host.consentAnswer = false;
-        await flow.run(both);
-        expect(log, ['app', 'recheck', 'decline']);
-        expect(library.applies, 0);
-        expect(task()!.phase, UpdateHereTaskPhase.done);
-        await flow.run(both);
-        expect(host.asks, 1);
-      });
-
-      test('"חזרה" אחרי התוכנה — לא נרשם, והעדכון אינו נכשל', () async {
-        host.consentAnswer = null;
-        await flow.run(both);
-        expect(log, ['app', 'recheck']);
-        expect(host.declines, 0);
-        expect(host.consentUnanswered, isTrue);
-        expect(task()!.phase, UpdateHereTaskPhase.done);
-      });
-
-      test('מחשב שכבר ענה — לא נשאל', () async {
-        host.consentUnanswered = false;
-        await flow.run(both);
-        expect(host.asks, 0);
-        expect(log, ['app', 'recheck']);
-      });
-
-      test('אחרי התוכנה אין מה לבקש — אין חלון', () async {
-        library.semanticAwaitsConsentAfterRecheck = false;
-        await flow.run(both);
-        expect(host.asks, 0);
-        expect(log, ['app', 'recheck']);
-      });
-
-      test('ההסכמה כבר ניתנה והחיפוש החכם ממתין — מותקן בלי חלון', () async {
-        library.availableAfterRecheck = true;
-        library.semanticAwaitsConsentAfterRecheck = false;
-        host.consentUnanswered = false;
-        await flow.run(both);
-        expect(host.asks, 0);
-        expect(log, ['app', 'recheck', 'library']);
-      });
-
-      test('התקנה ראשונה — הספרייה לא מחכה להסכמה, והיא נשאלת אחריה (#412)',
-          () async {
-        app
-          ..isInstalled = false
-          ..hasUpdateAvailable = true;
-        library
-          ..isFreshInstall = true
-          ..hasUpdateAvailable = true
-          ..awaitsAppUpdate = false
-          ..availableAfterRecheck = true;
-        host.consentAnswer = true;
-        await flow.run(both);
-        expect(host.asks, 1);
-        expect(
-          log,
-          ['app', 'recheck', 'library', 'grant', 'recheck', 'library'],
-        );
-      });
-
-      for (final scenario in ['back', 'write', 'recheck', 'apply', 'note']) {
-        test('deferred consent preserves installed library: $scenario',
-            () async {
-          app.isInstalled = false;
-          library
-            ..isFreshInstall = true
-            ..hasUpdateAvailable = true
-            ..awaitsAppUpdate = false
-            ..availableAfterRecheck = true;
-          host
-            ..consentAnswer = scenario == 'back' ? null : true
-            ..grantSucceeds = scenario != 'write';
-          library.onApply = () {
-            if (library.applies == 1) {
-              library.recheckSucceeds = scenario != 'recheck';
-            } else {
-              library.succeeds = scenario != 'apply';
-              library.errorMessage = 'semantic failed';
-              if (scenario == 'note') library.noteAfterApply = 'semantic note';
-            }
-          };
-          await flow.run(both);
-          expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
-          expect(task()!.phase, UpdateHereTaskPhase.done);
-          expect(host.declines, 0);
-          expect(library.applies,
-              scenario == 'apply' || scenario == 'note' ? 2 : 1);
-          if (scenario == 'back') expect(host.consentUnanswered, isTrue);
-        });
-      }
-
-      test('התקנה ראשונה — סירוב: הספרייה הותקנה פעם אחת וההסכמה לא נכתבה',
-          () async {
-        app
-          ..isInstalled = false
-          ..hasUpdateAvailable = true;
-        library
-          ..isFreshInstall = true
-          ..hasUpdateAvailable = true
-          ..awaitsAppUpdate = false
-          ..availableAfterRecheck = true;
-        host.consentAnswer = false;
-        await flow.run(both);
-        expect(host.asks, 1);
-        expect(host.declines, 1);
-        expect(host.grants, 0);
-        expect(log.where((e) => e == 'library'), hasLength(1));
-        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
-      });
-
-      test('אישור, אוצריא נפתחה והמשתמש מסרב לסגור — הספרייה נשארת, עם הערה',
-          () async {
-        app
-          ..isInstalled = false
-          ..hasUpdateAvailable = true;
-        library
-          ..isFreshInstall = true
-          ..hasUpdateAvailable = true
-          ..awaitsAppUpdate = false
-          ..availableAfterRecheck = true
-          ..onApply = () => host.running = true;
-        host
-          ..consentAnswer = true
-          ..closeSucceeds = false;
-        final run = flow.run(both);
-        await settle();
-        expect(task()!.phase, UpdateHereTaskPhase.closeOtzaria);
-        host.tasks.respond(false);
-        await run;
-        expect(host.grants, 0);
-        expect(library.applies, 1);
-        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
-        expect(task()!.phase, UpdateHereTaskPhase.done);
-      });
-    });
-
-    group('לספרייה לא תוכנן שלב, והתוכנה שהותקנה פתחה לה מה להתקין', () {
-      const all = [
-        GuidanceItem.app,
-        GuidanceItem.library,
-        GuidanceItem.plugins,
-      ];
-
-      setUp(() {
-        library
-          ..awaitsAppUpdate = false
-          ..hasUpdateAvailable = false
-          ..semanticAwaitsConsent = false
-          ..semanticAwaitsConsentAfterRecheck = true
-          ..availableAfterRecheck = false;
-        host.onGranted = () => library.hasUpdateAvailable = true;
-        plugins.deliverableUpdates = const ['לוח'];
-      });
-
-      test('הסכמה — השלב מצטרף אחרי התוכנה ומותקן באותה הרצה', () async {
-        host.consentAnswer = true;
-        await flow.run(all);
-        expect(host.asks, 1);
-        expect(library.rechecks, 1);
-        expect(log, ['app', 'recheck', 'grant', 'library', 'plugins']);
-        expect(task()!.stages, all);
-        expect(task()!.librarySemanticOnly, isTrue);
-        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
-        expect(task()!.phase, UpdateHereTaskPhase.done);
-      });
-
-      test('ההסכמה כבר ניתנה — מותקן בלי חלון', () async {
-        library
-          ..availableAfterRecheck = true
-          ..semanticAwaitsConsentAfterRecheck = false;
-        host.consentUnanswered = false;
-        await flow.run(all);
-        expect(host.asks, 0);
-        expect(log, ['app', 'recheck', 'library', 'plugins']);
-        expect(task()!.stages, all);
-      });
-
-      test('אין מה להתקין גם אחרי התוכנה — בלי שורת ספרייה', () async {
-        library.semanticAwaitsConsentAfterRecheck = false;
-        await flow.run(all);
-        expect(log, ['app', 'recheck', 'plugins']);
-        expect(task()!.stages, [GuidanceItem.app, GuidanceItem.plugins]);
-        expect(task()!.phase, UpdateHereTaskPhase.done);
-      });
-
-      test('מחשב שכבר ענה "לא" — בלי שורת ספרייה ובלי חלון', () async {
-        host.consentUnanswered = false;
-        await flow.run(all);
-        expect(host.asks, 0);
-        expect(task()!.stages, [GuidanceItem.app, GuidanceItem.plugins]);
-      });
-
-      test('הבדיקה נכשלה — העדכון שהצליח אינו נכשל בגללה', () async {
-        library.recheckSucceeds = false;
-        await flow.run(all);
-        expect(log, ['app', 'recheck', 'plugins']);
-        expect(task()!.stages, [GuidanceItem.app, GuidanceItem.plugins]);
-        expect(task()!.phase, UpdateHereTaskPhase.done);
-      });
-
-      test('הספרייה חסומה בהורדה, או אינה בבקשה — אינה נבדקת', () async {
-        await flow.run(all, blocked: () => {GuidanceItem.library});
-        expect(log, ['app', 'plugins']);
-        log.clear();
-        app.hasUpdateAvailable = true;
-        await flow.run(const [GuidanceItem.app, GuidanceItem.plugins]);
-        expect(log, ['app', 'plugins']);
-      });
-
-      test('בזמן הבדיקה המסך נשאר על התוכנה, גם בלי שלב תוספים', () async {
-        host.consentAnswer = true;
-        GuidanceItem? during;
-        library.onRecheck = () => during = task()!.currentStage;
-        await flow.run(both);
-        expect(during, GuidanceItem.app);
-        expect(log, ['app', 'recheck', 'grant', 'library']);
-        expect(task()!.stages, [GuidanceItem.app, GuidanceItem.library]);
-        expect(task()!.phase, UpdateHereTaskPhase.done);
-      });
-
-      test('הספרייה שהצטרפה נכשלה — כשל על הספרייה, ו"נסה שוב" מחיל אותה',
-          () async {
-        library
-          ..availableAfterRecheck = true
-          ..semanticAwaitsConsentAfterRecheck = false
-          ..succeeds = false;
-        host.consentUnanswered = false;
-        await flow.run(all);
-        expect(log, ['app', 'recheck', 'library']);
-        expect(task()!.phase, UpdateHereTaskPhase.failed);
-        expect(task()!.failure!.stage, GuidanceItem.library);
-
-        library.succeeds = true;
-        log.clear();
-        expect(await flow.retry(), isTrue);
-        expect(log, ['library', 'plugins']);
-        expect(app.installs, 1);
-        expect(task()!.phase, UpdateHereTaskPhase.done);
-      });
-
-      test('הבדיקה זרקה חריג — התוכנה שהותקנה אינה מדווחת ככשל', () async {
-        library.onRecheck = () => throw StateError('db');
-        await flow.run(all);
-        expect(log, ['app', 'recheck', 'plugins']);
-        expect(task()!.outcomes[GuidanceItem.app], StageOutcome.done);
-        expect(task()!.phase, UpdateHereTaskPhase.done);
-      });
-
-      test('"המשך בלי" בשלב שהצטרף — נרשם, השלב מדולג, והתוספים נשלחים',
-          () async {
-        host.consentAnswer = false;
-        await flow.run(all);
-        expect(log, ['app', 'recheck', 'decline', 'plugins']);
-        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.skipped);
-        expect(task()!.phase, UpdateHereTaskPhase.done);
-      });
-
-      test('הסשן פורק בזמן הבדיקה — המשימה אינה נגעת', () async {
-        library.onRecheck = () => host.isActive = false;
-        await flow.run(all);
-        expect(log, ['app', 'recheck']);
-        expect(task()!.stages, [GuidanceItem.app, GuidanceItem.plugins]);
-        expect(task()!.phase, UpdateHereTaskPhase.running);
-      });
-
-      test('האשף בוטל או שהפסיקו להמתין לו — אינה נבדקת', () async {
-        app.outcome = AppInstallOutcome.cancelled;
-        await flow.run(all);
-        expect(log, ['app']);
-
-        log.clear();
-        app
-          ..gate = Completer<void>()
-          ..outcome = AppInstallOutcome.stillOpen;
-        final run = flow.run(all);
-        await settle();
-        flow.stopWaiting();
-        await run;
-        expect(log, ['app']);
-        expect(library.rechecks, 0);
-      });
-    });
-
-    test('הסכמה — נכתבת לפני הספרייה, והעדכון ממשיך', () async {
-      host.consentAnswer = true;
-      await flow.run(both);
-      expect(host.asks, 1);
-      expect(log, ['grant', 'library', 'app']);
+    test('השלב מצטרף אחרי התוכנה ומותקן באותה הרצה', () async {
+      await flow.run(all);
+      expect(library.rechecks, 1);
+      expect(log, ['app', 'recheck', 'library', 'plugins']);
+      expect(task()!.stages, all);
+      expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
       expect(task()!.phase, UpdateHereTaskPhase.done);
     });
 
-    test('הסכמה כשאוצריא פתוחה — נכתבת רק אחרי "סגירה והמשך"', () async {
-      host
-        ..consentAnswer = true
-        ..running = true;
-      final run = flow.run(both);
-      await settle();
-      expect(task()!.phase, UpdateHereTaskPhase.closeOtzaria);
-      expect(host.grants, 0);
-      host.tasks.respond(true);
-      await run;
-      expect(log, ['close', 'grant', 'library', 'app']);
-    });
-
-    test('הסכמה ואז "ביטול" בסגירת אוצריא — לא נכתב, ושואל שוב', () async {
-      host
-        ..consentAnswer = true
-        ..running = true;
-      final run = flow.run(both);
-      await settle();
-      host.tasks.respond(false);
-      await run;
-      expect(host.grants, 0);
-      expect(host.declines, 0);
-      expect(host.consentUnanswered, isTrue);
-      host.running = false;
-      await flow.run(both);
-      expect(host.asks, 2);
-    });
-
-    test('הסיבה אינה נבלעת בהערת ההחלה — שתיהן בשורה', () async {
-      host
-        ..consentAnswer = true
-        ..grantSucceeds = false;
-      library.noteAfterApply = 'כוון את אוצריא לתיקייה';
-      await flow.run(const [GuidanceItem.library]);
-      expect(task()!.libraryNote, contains('כוון את אוצריא לתיקייה'));
-      expect(task()!.libraryNote, contains(host.grantProblem));
-    });
-
-    test('הכתיבה נכשלה — שלב הספרייה רץ בכל זאת, עם הסיבה', () async {
-      host
-        ..consentAnswer = true
-        ..grantSucceeds = false;
-      await flow.run(both);
-      expect(log, ['grant', 'library', 'app']);
-      expect(host.consentUnanswered, isTrue);
-      expect(task()!.libraryNote, host.grantProblem);
-      expect(task()!.librarySemanticOnly, isFalse);
-    });
-
-    test('"המשך בלי" — נרשם, והעדכון רץ בלי לכתוב הסכמה', () async {
-      host.consentAnswer = false;
-      await flow.run(both);
-      expect(log, ['decline', 'library', 'app']);
-      expect(host.grants, 0);
+    test('אין מה להתקין גם אחרי התוכנה — בלי שורת ספרייה', () async {
+      library.availableAfterRecheck = false;
+      await flow.run(all);
+      expect(log, ['app', 'recheck', 'plugins']);
+      expect(task()!.stages, [GuidanceItem.app, GuidanceItem.plugins]);
       expect(task()!.phase, UpdateHereTaskPhase.done);
     });
 
-    test('אחרי תשובה — לא שואל שוב', () async {
-      await flow.run(const [GuidanceItem.library]);
-      library.hasUpdateAvailable = true;
-      await flow.run(const [GuidanceItem.library]);
-      expect(host.asks, 1);
+    test('הבדיקה נכשלה — העדכון שהצליח אינו נכשל בגללה', () async {
+      library.recheckSucceeds = false;
+      await flow.run(all);
+      expect(log, ['app', 'recheck', 'plugins']);
+      expect(task()!.stages, [GuidanceItem.app, GuidanceItem.plugins]);
+      expect(task()!.phase, UpdateHereTaskPhase.done);
     });
 
-    test('"חזרה" — שום דבר לא מתחיל, ובפעם הבאה שואל שוב', () async {
-      host.consentAnswer = null;
-      expect(await flow.run(both), isTrue);
-      expect(host.tasks.hasTask, isFalse);
-      expect(log, isEmpty);
+    test('הספרייה חסומה בהורדה, או אינה בבקשה — אינה נבדקת', () async {
+      await flow.run(all, blocked: () => {GuidanceItem.library});
+      expect(log, ['app', 'plugins']);
+      log.clear();
+      app.hasUpdateAvailable = true;
+      await flow.run(const [GuidanceItem.app, GuidanceItem.plugins]);
+      expect(log, ['app', 'plugins']);
+    });
+
+    test('בזמן הבדיקה המסך נשאר על התוכנה, גם בלי שלב תוספים', () async {
+      GuidanceItem? during;
+      library.onRecheck = () => during = task()!.currentStage;
       await flow.run(both);
-      expect(host.asks, 2);
+      expect(during, GuidanceItem.app);
+      expect(log, ['app', 'recheck', 'library']);
+      expect(task()!.stages, [GuidanceItem.app, GuidanceItem.library]);
+      expect(task()!.phase, UpdateHereTaskPhase.done);
     });
 
-    test('בלי הספרייה בבקשה, או לפני שאוצריא מותקנת — לא שואל', () async {
-      await flow.run(const [GuidanceItem.app]);
-      expect(host.asks, 0);
-
-      app
-        ..isInstalled = false
-        ..hasUpdateAvailable = true;
-      library.isFreshInstall = true;
-      var askedBeforeInstall = 0;
-      app.onInstall = () => askedBeforeInstall = host.asks;
-      await flow.run(both);
-      expect(askedBeforeInstall, 0);
-      // אחרי האשף אוצריא מותקנת: החלון נשאל שם.
-      expect(host.asks, 1);
-    });
-
-    test('"נסה שוב" עובר באותו חלון', () async {
-      host.consentUnanswered = false;
+    test('הספרייה שהצטרפה נכשלה — כשל על הספרייה, ו"נסה שוב" מחיל אותה',
+        () async {
       library.succeeds = false;
-      await flow.run(const [GuidanceItem.library]);
+      await flow.run(all);
+      expect(log, ['app', 'recheck', 'library']);
       expect(task()!.phase, UpdateHereTaskPhase.failed);
-      host.consentUnanswered = true;
+      expect(task()!.failure!.stage, GuidanceItem.library);
+
       library.succeeds = true;
-      await flow.retry();
-      expect(host.asks, 1);
-      expect(log.last, 'library');
+      log.clear();
+      expect(await flow.retry(), isTrue);
+      expect(log, ['library', 'plugins']);
+      expect(app.installs, 1);
+      expect(task()!.phase, UpdateHereTaskPhase.done);
     });
 
-    group('רק החיפוש החכם בכונן (הספרייה מעודכנת)', () {
-      setUp(() {
-        library.hasUpdateAvailable = false;
-        host.onGranted = () => library.hasUpdateAvailable = true;
-      });
+    test('הבדיקה זרקה חריג — התוכנה שהותקנה אינה מדווחת ככשל', () async {
+      library.onRecheck = () => throw StateError('db');
+      await flow.run(all);
+      expect(log, ['app', 'recheck', 'plugins']);
+      expect(task()!.outcomes[GuidanceItem.app], StageOutcome.done);
+      expect(task()!.phase, UpdateHereTaskPhase.done);
+    });
 
-      test('הסכמה — הספרייה מתקינה את החיפוש החכם בלבד', () async {
-        host.consentAnswer = true;
-        expect(await flow.run(const [GuidanceItem.library]), isTrue);
-        expect(log, ['grant', 'library']);
-        expect(task()!.libraryVersion, isNull);
-        expect(task()!.librarySemanticOnly, isTrue);
-        expect(task()!.phase, UpdateHereTaskPhase.done);
-      });
+    test('הסשן פורק בזמן הבדיקה — המשימה אינה נגעת', () async {
+      library.onRecheck = () => host.isActive = false;
+      await flow.run(all);
+      expect(log, ['app', 'recheck']);
+      expect(task()!.stages, [GuidanceItem.app, GuidanceItem.plugins]);
+      expect(task()!.phase, UpdateHereTaskPhase.running);
+    });
 
-      test('"המשך בלי" — אין משימה, רק התשובה נרשמת', () async {
-        host.consentAnswer = false;
-        expect(await flow.run(const [GuidanceItem.library]), isTrue);
-        expect(log, ['decline']);
-        expect(host.tasks.hasTask, isFalse);
-      });
+    test('האשף בוטל או שהפסיקו להמתין לו — אינה נבדקת', () async {
+      app.outcome = AppInstallOutcome.cancelled;
+      await flow.run(all);
+      expect(log, ['app']);
 
-      test('הסכמה שלא נכתבה — השלב מדולג, לא כשל', () async {
-        host
-          ..consentAnswer = true
-          ..grantSucceeds = false;
-        await flow.run(const [GuidanceItem.library]);
-        expect(library.applies, 0);
-        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.skipped);
-        // הסיבה, ולא "אפשר להתקין אחר כך מדף הבית".
-        expect(task()!.libraryNote, host.grantProblem);
-      });
-
-      test('הסכמה נכתבה אבל החומר אינו מתאים — הסיבה נשארת בסיום', () async {
-        host
-          ..consentAnswer = true
-          ..onGranted = () {};
-        library.semanticOpenNote =
-            AppL10n.strings.libraryDomain.semanticStatusDriveNotMatching;
-        await flow.run(const [GuidanceItem.library]);
-        expect(library.applies, 0);
-        expect(task()!.outcomes[GuidanceItem.library], StageOutcome.skipped);
-        expect(task()!.libraryNote, library.semanticOpenNote);
-      });
-
-      test('אחרי תשובה אין שלב בשבילו', () async {
-        host.consentUnanswered = false;
-        expect(await flow.run(const [GuidanceItem.library]), isFalse);
-        expect(host.asks, 0);
-      });
+      log.clear();
+      app
+        ..gate = Completer<void>()
+        ..outcome = AppInstallOutcome.stillOpen;
+      final run = flow.run(all);
+      await settle();
+      flow.stopWaiting();
+      await run;
+      expect(log, ['app']);
+      expect(library.rechecks, 0);
     });
   });
 
@@ -1623,21 +1168,6 @@ void main() {
 
       expect(library.handOffs, 0);
       expect(log, ['library', 'app']);
-    });
-
-    test('הסכמה לחיפוש חכם — בלי מסירה: הכתיבה דורשת את אוצריא סגורה',
-        () async {
-      library.semanticAwaitsConsent = true;
-      host
-        ..consentUnanswered = true
-        ..consentAnswer = true
-        ..onGranted = () {};
-
-      await flow.run(onlyLibrary);
-
-      expect(library.handOffs, 0);
-      expect(log, containsAllInOrder(['grant', 'library']));
-      expect(task()!.outcomes[GuidanceItem.library], StageOutcome.done);
     });
 
     test('"עדכנית" ואין מה להחיל — דילוג עם ההודעה של אוצריא', () async {

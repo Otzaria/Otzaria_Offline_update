@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 import 'package:test/test.dart';
 
+import 'support/keyed_github.dart';
 import 'support/semantic_fixtures.dart';
 
 /// A loopback server for one vectors file: honours Range with an ETag and
@@ -104,27 +105,30 @@ class _Assets extends SemanticSearchAssets {
 
 void main() {
   const version = 30;
-  final segmentName = baseSegmentName(version);
-  final modelBytes = fixtureModel.files.fold<int>(
+  final partName = keyedPartName(version);
+  final modelBytes = KeyedGithub().model.files.fold<int>(
     0,
     (sum, file) => sum + file.size,
   );
-  final planned = modelBytes + 500;
+  // Two parts, the rotation and the key files.
+  final planned = modelBytes + 1000 + 64 + 300 + 30;
 
   late Directory temp;
   late String mirror;
-  late FakeVectorsGithub github;
-  late Uint8List segment;
+  late KeyedGithub github;
+  late Map<String, String> paths;
+  late Uint8List part;
   late _FlakyServer server;
 
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('semantic-real-engine-');
     mirror = p.join(temp.path, 'mirror');
-    github = FakeVectorsGithub()..base(version);
-    segment = await github.client.readBytes(
+    github = keyedGithub(version);
+    paths = await keyedPaths(github, version);
+    part = await github.client.readBytes(
       Uri.parse(
-        'https://github.com/Otzaria/SeforimLibrary/releases/download/'
-        '${fixtureModel.prefix}${libraryTagOf(version)}/$segmentName',
+        '${KeyedGithub.library}/releases/download/'
+        '${KeyedGithub.baseTag(version)}/$partName',
       ),
     );
   });
@@ -142,15 +146,15 @@ void main() {
   }) async {
     final events = <(int, int?)>[];
     final assets = _Assets(
-      _Routed(github.client, server.port, segmentName),
+      _Routed(github.client, server.port, partName),
       httpClient: github.client,
       retryDelays: retryDelays,
       concurrent: concurrent,
     );
     try {
-      await assets.sync(
-        mirrorDir: mirror,
-        libraryTag: libraryTagOf(version),
+      await assets.syncOne(
+        mirror,
+        libraryTagOf(version),
         onStage: (_) {},
         onBytesProgress: (done, total) {
           events.add((done, total));
@@ -173,20 +177,19 @@ void main() {
     }
   }
 
-  String vectorDest() =>
-      p.join(mirror, libraryTagOf(version), 'vectors', segmentName);
+  String vectorDest() => p.join(mirror, paths[partName]);
 
   Future<void> leavePrefix(int length) async {
     final dest = vectorDest();
     await Directory(p.dirname(dest)).create(recursive: true);
-    await File(dest).writeAsBytes(segment.sublist(0, length));
+    await File(dest).writeAsBytes(part.sublist(0, length));
     await File(
       PatchDownloader.resumeSidecarPath(dest),
-    ).writeAsString('${Sha256Stream.ofBytes(segment)}\n"v1"');
+    ).writeAsString('${Sha256Stream.ofBytes(part)}\n"v1"');
   }
 
   test('clean start: a cut and resume never move the counter back', () async {
-    server = _FlakyServer(segment);
+    server = _FlakyServer(part);
     await server.start();
 
     final events = await sync(report: (_, _) {});
@@ -194,11 +197,11 @@ void main() {
     expect(server.ranges, [null, 'bytes=200-']);
     expectNeverBackwards(events);
     expect(events.last, (planned, planned));
-    expect(File(vectorDest()).readAsBytesSync(), segment);
+    expect(File(vectorDest()).readAsBytesSync(), part);
   });
 
   test('a partial from before: counted from it, a cut never rewinds', () async {
-    server = _FlakyServer(segment, cutAfter: 150);
+    server = _FlakyServer(part, cutAfter: 150);
     await server.start();
     await leavePrefix(100);
 
@@ -210,7 +213,7 @@ void main() {
   });
 
   test('several files at once: one steady counter', () async {
-    server = _FlakyServer(segment);
+    server = _FlakyServer(part);
     await server.start();
 
     final events = await sync(report: (_, _) {}, concurrent: 3);
@@ -223,7 +226,7 @@ void main() {
   test(
     'a retry in a later run holds an outer peak and still finishes',
     () async {
-      server = _FlakyServer(segment);
+      server = _FlakyServer(part);
       await server.start();
       final shown = <(int, int?)>[];
       final outer = ByteProgressAggregator(

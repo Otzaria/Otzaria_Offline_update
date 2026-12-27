@@ -5,8 +5,6 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:library_manager/src/services/mirror_api_index.dart';
-import 'package:library_manager/src/services/semantic_catalog_store.dart';
-import 'package:library_manager/src/services/semantic_model_catalog.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart' show StorageFullException;
 import 'package:path/path.dart' as p;
@@ -18,7 +16,7 @@ import 'support/keyed_github.dart';
 import 'support/semantic_fixtures.dart';
 
 /// A drive for the Otzaria whose engine installs keyed vectors by itself, read
-/// back by the engine's own rules; and a drive for today's Otzaria, unchanged.
+/// back by the engine's own rules. An older Otzaria brings nothing.
 void main() {
   const newApp = '1.0.0+900';
   const oldApp = '0.9.98.3+809';
@@ -85,14 +83,14 @@ void main() {
   SemanticSearchAssets assets({
     http.Client? client,
     int? Function(String)? free,
-    List<SemanticCatalogIssue>? issues,
     List<String>? log,
+    bool readOnly = false,
   }) => SemanticSearchAssets(
+    mirrorReadOnly: readOnly,
     httpClient: client ?? github.client,
     freeBytesFor: free ?? (_) => null,
     removableProbe: (_) => false,
     writeProbe: (_) async => null,
-    onCatalogIssue: (issue) => issues?.add(issue),
     onLog: log?.add,
   );
 
@@ -105,13 +103,19 @@ void main() {
     void Function(int, int?)? onBytes,
     bool Function()? isCancelled,
     Map<String, KeyedApp?>? known,
+    bool readOnly = false,
   }) async {
-    final semantic = assets(client: client, free: free, log: log);
+    final semantic = assets(
+      client: client,
+      free: free,
+      log: log,
+      readOnly: readOnly,
+    );
     try {
       await semantic.syncSets(
         appTags: apps,
         knownApps: known ?? {},
-        mirrorDir: segments,
+        segmentsDir: segments,
         keyedDir: keyed,
         libraryTag: libraryTagOf(version),
         libraryTags: libraryTags,
@@ -120,11 +124,11 @@ void main() {
       );
     } finally {
       semantic.dispose();
-      await writer().writeAll();
+      if (!readOnly) await writer().writeAll();
     }
   }
 
-  Future<({bool pending, int? bytes, int? notPublished})> peek(
+  Future<({bool pending, int? bytes})> peek(
     int version, {
     Set<String> apps = const {newApp},
     http.Client? client,
@@ -135,16 +139,11 @@ void main() {
     final pending = await semantic.peekSets(
       appTags: apps,
       knownApps: known ?? {},
-      mirrorDir: segments,
       keyedDir: keyed,
       libraryTag: libraryTagOf(version),
       libraryTags: libraryTags,
     );
-    return (
-      pending: pending,
-      bytes: semantic.peekedPendingBytes,
-      notPublished: semantic.peekedNotPublished,
-    );
+    return (pending: pending, bytes: semantic.peekedPendingBytes);
   }
 
   List<String> install(int version, {int? installed}) => EngineMirrorReader(
@@ -186,7 +185,7 @@ void main() {
       await library([45, 44]);
       github.base(44);
 
-      expect((await peek(45)).notPublished, 45);
+      expect((await peek(45)).pending, isFalse);
       await expectLater(
         sync(45),
         throwsA(isA<SemanticNotPublishedException>()),
@@ -600,19 +599,12 @@ void main() {
   });
 
   group('the drive holds an old set', () {
-    late FakeVectorsGithub old;
-
-    /// Today's set of the same model, as an earlier download left it.
-    Future<void> oldSet(int version, {int size = 500}) async {
-      old = FakeVectorsGithub(model: FixtureModel('k'))
-        ..base(version, segmentSize: size);
-      final semantic = SemanticSearchAssets(httpClient: old.client);
-      await semantic.sync(
-        mirrorDir: segments,
-        libraryTag: libraryTagOf(version),
-      );
-      semantic.dispose();
-    }
+    Future<void> oldSet(int version, {int size = 500}) => leaveSegmentsSet(
+      segments,
+      version,
+      model: FixtureModel('k'),
+      size: size,
+    );
 
     test('it gives the model, and goes once the new set is whole', () async {
       await library([45]);
@@ -635,45 +627,57 @@ void main() {
       expect(github.downloads, isNot(contains('model.onnx')));
     });
 
-    test('it stays while another app on the drive reads it', () async {
+    test('a read-only drive keeps it, and gets nothing', () async {
+      await library([45]);
+      await oldSet(45);
+      github.base(45);
+      final before = filesIn(root);
+
+      await sync(45, readOnly: true);
+
+      expect(filesIn(root), before);
+      expect(github.downloads, isEmpty);
+    });
+
+    test('an app with no catalogue does not keep it', () async {
       await library([45]);
       await oldSet(45);
       github
         ..base(45)
         ..app(oldApp, oldCommit);
-      final before = filesIn(segments);
 
-      // The segment set's own servers do not answer here; its failure is
-      // reported, and the keyed set comes all the same.
-      await expectLater(
-        sync(45, apps: {newApp, oldApp}),
-        throwsA(isA<SemanticNotPublishedException>()),
-      );
+      await sync(45, apps: {newApp, oldApp});
 
-      expect(filesIn(segments), before);
+      expect(filesIn(segments), isEmpty);
       expect(install(45), [KeyedGithub.baseTag(45)]);
-      expect(
-        EngineMirrorReader(root).releases.map((r) => r['tag_name']),
-        containsAll([
-          'vectors-fake-k-windows-${libraryTagOf(45)}',
-          KeyedGithub.baseTag(45),
-        ]),
-      );
     });
 
-    test('it stays as it is while another app gets no answer', () async {
+    test('it stays while only an app with no catalogue is on the drive, and is '
+        'not listed', () async {
+      await library([45]);
+      await oldSet(45);
+      github.app(oldApp, oldCommit);
+      final before = filesIn(segments);
+
+      expect((await peek(45, apps: {oldApp})).pending, isFalse);
+      await sync(45, apps: {oldApp});
+
+      expect(filesIn(segments), before);
+      expect(filesIn(keyed), isEmpty);
+      expect(vectorsListed(), isEmpty);
+    });
+
+    test('an app that gets no answer does not keep it', () async {
       await library([45]);
       await oldSet(45);
       github
         ..base(45)
         ..answers[KeyedGithub.appUrl(oldApp)] = 503;
-      final before = filesIn(segments);
 
       await expectLater(sync(45, apps: {newApp, oldApp}), throwsException);
 
-      expect(filesIn(segments), before);
+      expect(filesIn(segments), isEmpty);
       expect(install(45), [KeyedGithub.baseTag(45)]);
-      expect(github.requests, isNot(contains(kSemanticCatalogUrl)));
     });
 
     group('and has no room for a second one:', () {
@@ -726,20 +730,6 @@ void main() {
         expect(filesIn(keyed), isEmpty);
       });
 
-      for (final (why, catalog) in [
-        ('reads it', null),
-        ('has a catalogue this tool cannot read', '{"schemaVersion": 2}'),
-      ]) {
-        test('it stays when another app $why', () async {
-          github.app(oldApp, oldCommit, catalog: catalog);
-          await expectLater(
-            sync(45, apps: {newApp, oldApp}, free: room(needed - vectors)),
-            throwsA(isA<StorageFullException>()),
-          );
-          expect(filesIn(segments), before);
-        });
-      }
-
       test('a download cut after that resumes with its model', () async {
         final part =
             '${KeyedGithub.library}/releases/download/'
@@ -759,173 +749,45 @@ void main() {
     });
   });
 
-  group('the previous tool read a keyed catalogue as today\'s set', () {
-    late FakeVectorsGithub today;
-    final requests = <String>[];
-    late http.Client both;
-
-    setUp(() async {
-      github
-        ..app(oldApp, oldCommit)
-        ..base(45)
-        ..answers[kSemanticCatalogUrl] = utf8.encode(
-          github.model.catalogJson(revision: 3),
-        )
-        ..answers[kSemanticSegmentsCatalogUrl] = utf8.encode(
-          FixtureModel('k').catalogJson(revision: 2),
-        );
-      today = FakeVectorsGithub(model: FixtureModel('k'))..base(45);
-      requests.clear();
-      both = _Joined(github, today, requests);
-
-      await library([45]);
-      const stem = 'otzaria-vectors-aaaaaaaa-v45-base';
-      final tag = libraryTagOf(45);
-      for (final name in [
-        '$stem.manifest.json',
-        '$stem.ivf.faiss.zst.part-000',
-        '$stem.ivf.faiss.zst.part-001',
-      ]) {
-        final file = drive('semantic/$tag/vectors/$name');
-        await file.create(recursive: true);
-        await file.writeAsBytes(
-          github.answers['${KeyedGithub.library}/releases/download/'
-                  '${KeyedGithub.baseTag(45)}/$name']!
-              as List<int>,
-        );
-      }
-      for (final MapEntry(:key, :value) in github.model.bytes.entries) {
-        final file = drive('semantic/$tag/${github.model.folder}/$key');
-        await file.create(recursive: true);
-        await file.writeAsBytes(value);
-      }
-      final manifest = drive('semantic/$tag/vectors/$stem.manifest.json');
-      final plan = {
-        'generation': 'catalog',
-        'family': 'windows',
-        'kind': 'base',
-        'releasePrefix': github.model.prefix,
-        'libraryTag': tag,
-        'libraryVersion': 45,
-        'identityDigest': identityA,
-        'vectorsFolder': 'vectors',
-        'base': {
-          'name': '$stem.manifest.json',
-          'size': manifest.lengthSync(),
-          'sha256': hashOf(manifest.readAsBytesSync()),
-        },
-      };
-      final json = {
-        ...plan,
-        'plans': [plan],
-      };
-      await SemanticCatalogStore(segments).commit(
-        SemanticModelCatalog.parse(github.model.catalogJson(revision: 3)),
-        mirrorManifest: json,
-      );
-      await drive('semantic/semantic.json').writeAsString(jsonEncode(json));
-      await writer().writeAll();
-    });
-
-    test('none of it is offered for install or listed', () async {
-      final semantic = assets(client: both);
-      final status = await semantic.assess(
-        mirrorDir: segments,
-        dbPath: p.join(temp.path, 'library', 'seforim.db'),
-        libraryVersion: 45,
-      );
-      semantic.dispose();
-
-      expect(status.state, SmartSearchState.needsDriveDownload);
-      expect(vectorsListed(), isEmpty);
-    });
-
-    test('today\'s app gets its vectors in its place', () async {
-      expect((await peek(45, apps: {oldApp}, client: both)).pending, isTrue);
-
-      await sync(45, apps: {oldApp}, client: both);
-
-      final files = filesIn(segments);
-      expect(files, contains(endsWith(baseSegmentName(45))));
-      expect(files.where((f) => f.contains('.ivf.')), isEmpty);
-      expect(
-        SemanticCatalogStore(segments).load()!.preferred!.isKeyed,
-        isFalse,
-      );
-      expect(vectorsListed(), ['vectors-fake-k-windows-${libraryTagOf(45)}']);
-      expect(requests.where((r) => r.contains('model.onnx')), isEmpty);
-      expect((await peek(45, apps: {oldApp}, client: both)).pending, isFalse);
-    });
-
-    test('it goes before the new vectors come', () async {
-      today.truncated.add(baseSegmentName(45));
-
-      await expectLater(
-        sync(45, apps: {oldApp}, client: both),
-        throwsA(anything),
-      );
-
-      expect(filesIn(segments).where((f) => f.contains('.ivf.')), isEmpty);
-    });
-  });
-
   group('which vectors an app reads', () {
-    late FakeVectorsGithub segmentsGithub;
-    setUp(() => segmentsGithub = FakeVectorsGithub()..base(45));
+    /// The requests to the library's own releases.
+    Iterable<String> vectorRequests() =>
+        github.requests.where((r) => r.contains('SeforimLibrary'));
 
-    /// The segment set's files and requests, by [apps] on the drive.
-    Future<({List<String> files, List<String> requests, String index})> drive45(
-      Set<String> apps,
-    ) async {
-      await library([45]);
-      final requests = <String>[];
-      await sync(
-        45,
-        apps: apps,
-        client: _Joined(github, segmentsGithub, requests),
-      );
-      return (
-        files: filesIn(root),
-        requests: requests,
-        index: File(
-          p.join(root, MirrorApiIndexWriter.indexFileName),
-        ).readAsStringSync(),
-      );
+    for (final (what, catalog, commit) in [
+      ('no catalogue at its build commit', null, oldCommit),
+      (
+        'a catalogue that names segments',
+        fixtureModel.catalogJson(),
+        oldCommit,
+      ),
+      ('no commit', null, 'feature/new-search-engine'),
+    ]) {
+      test('an app with $what gets nothing, and nothing is asked for '
+          'it', () async {
+        await library([45]);
+        github.app(oldApp, commit, catalog: catalog);
+        final before = filesIn(root);
+        final log = <String>[];
+
+        final peeked = await peek(45, apps: {oldApp});
+        await sync(45, apps: {oldApp}, log: log);
+
+        expect(peeked, (pending: false, bytes: 0));
+        expect(vectorRequests(), isEmpty);
+        expect(
+          filesIn(root).where((f) => f.startsWith('semantic')),
+          isEmpty,
+          reason: '$before',
+        );
+        expect(
+          log,
+          commit == oldCommit
+              ? isEmpty
+              : [allOf(contains(oldApp), contains(commit))],
+        );
+      });
     }
-
-    test('today\'s released Otzaria has no catalogue at its build commit: the '
-        'drive is the same, byte for byte', () async {
-      github.app(oldApp, oldCommit);
-      final before = await drive45(const {});
-      await Directory(root).delete(recursive: true);
-
-      final after = await drive45({oldApp});
-
-      expect(after.files, before.files);
-      expect(after.index, before.index);
-      expect(after.files.where((f) => f.contains('keyed')), isEmpty);
-      // The files come down in parallel, in no fixed order.
-      const steps = 3;
-      expect(after.requests.take(3 + steps), [
-        KeyedGithub.appUrl(oldApp),
-        KeyedGithub.catalogUrl(oldCommit),
-        KeyedGithub.catalogApiUrl(oldCommit),
-        ...before.requests.take(steps),
-      ]);
-      expect(
-        after.requests.skip(3 + steps),
-        unorderedEquals(before.requests.skip(steps)),
-      );
-    });
-
-    test('a build whose catalogue names segment vectors gets them', () async {
-      github.app(oldApp, oldCommit, catalog: fixtureModel.catalogJson());
-
-      final drive = await drive45({oldApp});
-
-      expect(drive.files.where((f) => f.contains('keyed')), isEmpty);
-      expect(drive.files, contains(endsWith(baseSegmentName(45))));
-    });
 
     final page = utf8.encode('<html>blocked</html>');
     final refusal = utf8.encode('{"error":"blocked"}');
@@ -957,18 +819,16 @@ void main() {
         github.base(45);
         final whole = {...github.answers};
         github.answers.addAll(answers);
-        final requests = <String>[];
-        final both = _Joined(github, segmentsGithub, requests);
 
-        await expectLater(sync(45, client: both), throwsException);
-        await expectLater(peek(45, client: both), throwsException);
+        await expectLater(sync(45), throwsException);
+        await expectLater(peek(45), throwsException);
 
         expect(filesIn(keyed), isEmpty);
         expect(filesIn(segments), hasLength(1));
-        expect(requests.where((r) => r.contains('SeforimLibrary')), isEmpty);
+        expect(vectorRequests(), isEmpty);
 
         github.answers.addAll(whole);
-        await sync(45, client: both);
+        await sync(45);
 
         expect(install(45), [KeyedGithub.baseTag(45)]);
         expect(filesIn(segments), isEmpty);
@@ -992,14 +852,10 @@ void main() {
           ..answers[catalogUrl] = answer
           ..answers[KeyedGithub.catalogUrl(oldCommit)] = answer;
 
-        await sync(45);
-        expect(install(45), [KeyedGithub.baseTag(45)]);
-        expect(filesIn(segments), isEmpty);
+        // A build with no catalogue there is known to need nothing.
+        await sync(45, apps: {newApp, oldApp});
 
-        // A build with no catalogue there reads today's vectors.
-        final both = _Joined(github, segmentsGithub, []);
-        await sync(45, apps: {oldApp}, client: both);
-        expect(filesIn(segments), contains(endsWith(baseSegmentName(45))));
+        expect(install(45), [KeyedGithub.baseTag(45)]);
       });
     }
 
@@ -1009,22 +865,18 @@ void main() {
       github
         ..app(oldApp, oldCommit)
         ..base(45);
-      final requests = <String>[];
-      final both = _Joined(github, segmentsGithub, requests);
       const apps = {newApp, oldApp};
       final known = <String, KeyedApp?>{};
 
-      await peek(45, apps: apps, client: both, known: known);
-      await sync(45, apps: apps, client: both, known: known);
+      await peek(45, apps: apps, known: known);
+      await sync(45, apps: apps, known: known);
 
-      expect(requests.where((r) => r.contains('/Otzaria/otzaria/')), [
+      expect(github.requests.where((r) => r.contains('/Otzaria/otzaria/')), [
         KeyedGithub.appUrl(newApp),
         catalogUrl,
         KeyedGithub.appUrl(oldApp),
         KeyedGithub.catalogUrl(oldCommit),
         KeyedGithub.catalogApiUrl(oldCommit),
-        kSemanticCatalogUrl,
-        kSemanticCatalogUrl,
       ]);
     });
 
@@ -1042,28 +894,6 @@ void main() {
       });
     }
 
-    test('an unanswered app stops only its own vectors', () async {
-      github
-        ..app(oldApp, oldCommit)
-        ..base(45)
-        ..answers[KeyedGithub.appUrl(newApp)] = 503;
-      const apps = {oldApp, newApp};
-      final both = _Joined(github, segmentsGithub, []);
-      await library([45]);
-
-      await expectLater(sync(45, apps: apps, client: both), throwsException);
-
-      final segmentFiles = filesIn(segments);
-      expect(segmentFiles, contains(endsWith(baseSegmentName(45))));
-      expect(filesIn(keyed), isEmpty);
-
-      github.app(newApp, newCommit, catalog: github.model.catalogJson());
-      await sync(45, apps: apps, client: both);
-
-      expect(filesIn(segments), segmentFiles);
-      expect(install(45), [KeyedGithub.baseTag(45)]);
-    });
-
     test('offline, an app the drive recorded keeps its set', () async {
       await library([45]);
       github.base(45);
@@ -1080,57 +910,29 @@ void main() {
     });
 
     test('an app whose release is gone keeps the set the drive recorded, and '
-        'with no record gets today\'s vectors', () async {
+        'with no record gets nothing', () async {
       await library([45, 44]);
       github
         ..base(44)
         ..base(45);
       await sync(44);
       github.answers[KeyedGithub.appUrl(newApp)] = 404;
-      final requests = <String>[];
-      final both = _Joined(github, segmentsGithub, requests);
+      github.requests.clear();
       final known = <String, KeyedApp?>{};
 
-      expect((await peek(45, client: both, known: known)).pending, isTrue);
-      await sync(45, client: both, known: known);
+      expect((await peek(45, known: known)).pending, isTrue);
+      await sync(45, known: known);
 
       expect(install(45), [KeyedGithub.baseTag(45)]);
-      expect(filesIn(segments), isEmpty);
-      expect(requests, isNot(contains(kSemanticCatalogUrl)));
       expect(
-        requests.where((r) => r == KeyedGithub.appUrl(newApp)),
+        github.requests.where((r) => r == KeyedGithub.appUrl(newApp)),
         hasLength(1),
       );
 
       await Directory(keyed).delete(recursive: true);
-      await sync(45, client: both);
-      expect(filesIn(segments), contains(endsWith(baseSegmentName(45))));
+      await sync(45);
       expect(filesIn(keyed), isEmpty);
     });
-
-    for (final (what, answers) in <(String, Map<String, Object>)>[
-      ('no catalogue', {catalogUrl: 404, catalogApiUrl: 404}),
-      (
-        'a branch for its build',
-        {
-          KeyedGithub.appUrl(newApp): utf8.encode(
-            jsonEncode({'tag_name': newApp, 'target_commitish': 'dev'}),
-          ),
-        },
-      ),
-    ]) {
-      test('a recorded app whose release has $what gets today\'s '
-          'vectors', () async {
-        await library([45]);
-        github.base(45);
-        await sync(45);
-        github.answers.addAll(answers);
-
-        await sync(45, client: _Joined(github, segmentsGithub, []));
-
-        expect(filesIn(segments), contains(endsWith(baseSegmentName(45))));
-      });
-    }
 
     test('while an app is unanswered, a recorded set of another model '
         'stays', () async {
@@ -1180,99 +982,27 @@ void main() {
       await sync(44);
       github.answers[KeyedGithub.appUrl(newApp)] = 503;
       github.answers[KeyedGithub.appUrl(oldApp)] = 503;
-      final requests = <String>[];
 
-      await expectLater(
-        sync(
-          45,
-          apps: {oldApp, newApp},
-          client: _Joined(github, segmentsGithub, requests),
-        ),
-        throwsA(anything),
-      );
+      await expectLater(sync(45, apps: {oldApp, newApp}), throwsA(anything));
 
       expect(install(45), [KeyedGithub.baseTag(45)]);
-      expect(filesIn(segments), isEmpty);
-      expect(requests, isNot(contains(kSemanticCatalogUrl)));
     });
 
-    test('a catalogue this tool cannot read is an error, not old vectors, and '
-        'the other app gets its own first', () async {
+    test('a catalogue this tool cannot read is an error, after the other app '
+        'got its own', () async {
+      await library([45]);
       github
-        ..app(newApp, newCommit, catalog: '{"schemaVersion": 2}')
-        ..app(oldApp, oldCommit);
-      final both = _Joined(github, segmentsGithub, []);
-      await expectLater(sync(45, client: both), throwsFormatException);
-      expect(filesIn(segments), isEmpty);
+        ..base(45)
+        ..app(oldApp, oldCommit, catalog: '{"schemaVersion": 2}');
+      await expectLater(sync(45, apps: {oldApp}), throwsFormatException);
+      expect(filesIn(keyed), isEmpty);
       const apps = {newApp, oldApp};
-      expect((await peek(45, apps: apps, client: both)).pending, isTrue);
+      expect((await peek(45, apps: apps)).pending, isTrue);
 
-      await expectLater(
-        sync(45, apps: apps, client: both),
-        throwsFormatException,
-      );
+      await expectLater(sync(45, apps: apps), throwsFormatException);
 
-      expect(filesIn(segments), contains(endsWith(baseSegmentName(45))));
-      await expectLater(
-        peek(45, apps: apps, client: both),
-        throwsFormatException,
-      );
-    });
-
-    test('a release that names no commit gets today\'s vectors, and one line '
-        'in the log', () async {
-      const branch = 'feature/new-search-engine';
-      github.answers[KeyedGithub.appUrl(newApp)] = utf8.encode(
-        jsonEncode({'tag_name': newApp, 'target_commitish': branch}),
-      );
-      final requests = <String>[];
-      final log = <String>[];
-
-      await sync(
-        45,
-        client: _Joined(github, segmentsGithub, requests),
-        log: log,
-      );
-
-      expect(filesIn(segments), contains(endsWith(baseSegmentName(45))));
-      expect(requests.where((r) => r.contains('/feature')), isEmpty);
-      expect(log, [allOf(contains(newApp), contains(branch))]);
-    });
-
-    test('a live catalogue that turns keyed is not read as segments', () async {
-      final live = github.model.catalogJson(revision: 3);
-      github.answers[kSemanticCatalogUrl] = utf8.encode(live);
-      github.answers[kSemanticSegmentsCatalogUrl] = utf8.encode(
-        fixtureModel.catalogJson(revision: 2),
-      );
-      final store = SemanticCatalogStore(segments, client: github.client);
-
-      final fresh = await store.fetch();
-      expect(fresh.outcome, SemanticCatalogRefresh.updated);
-      expect(fresh.candidate!.preferred!.isKeyed, isFalse);
-
-      await store.commit(fresh.candidate!);
-      expect((await store.fetch()).outcome, SemanticCatalogRefresh.unchanged);
+      expect(install(45), [KeyedGithub.baseTag(45)]);
+      await expectLater(peek(45, apps: apps), throwsFormatException);
     });
   });
-}
-
-/// Today's vectors beside the keyed ones, as GitHub would serve both.
-class _Joined extends http.BaseClient {
-  _Joined(this._keyed, this._segments, this._requests);
-
-  final KeyedGithub _keyed;
-  final FakeVectorsGithub _segments;
-  final List<String> _requests;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    final url = '${request.url}';
-    _requests.add(url);
-    return url.contains('-keyed-') ||
-            _keyed.answers.containsKey(url) ||
-            url.contains('/Otzaria/otzaria/') && url != kSemanticCatalogUrl
-        ? _keyed.client.send(request)
-        : _segments.client.send(request);
-  }
 }

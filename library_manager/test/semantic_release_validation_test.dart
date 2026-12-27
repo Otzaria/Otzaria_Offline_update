@@ -2,18 +2,20 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 import 'package:test/test.dart';
 
-import 'support/semantic_fixtures.dart';
+import 'support/keyed_github.dart';
 
 void main() {
   const tag = 'v30-20260930165019';
   const name = 'otzaria-vectors-test-v30-base.manifest.json';
   final digest = List.filled(64, '1').join();
+  final releaseTag = '${KeyedGithub().model.prefix}$tag';
   late Directory temporary;
   late String mirror;
   late File existing;
@@ -24,23 +26,22 @@ void main() {
     'digest': 'sha256:$digest',
   };
   Map<String, Object?> release() => {
-    'tag_name': '${fixtureModel.prefix}$tag',
+    'tag_name': releaseTag,
     'assets': [asset()],
   };
 
   setUp(() async {
     temporary = await Directory.systemTemp.createTemp('semantic-validation-');
     mirror = p.join(temporary.path, 'mirror');
-    existing = File(p.join(mirror, SemanticSearchAssets.manifestFileName));
+    existing = File(p.join(mirror, KeyedMirrorRecord.fileName));
     await existing.parent.create(recursive: true);
     await existing.writeAsString('existing mirror must survive');
-    await storeCatalog(mirror);
   });
   tearDown(() async => temporary.delete(recursive: true));
 
   Future<void> rejectMetadata(Object? response, {int status = 200}) async {
     var calls = 0;
-    final client = apiOnlyClient((request) async {
+    final client = MockClient((request) async {
       calls++;
       expect(request.url.host, 'api.github.com');
       return http.Response(jsonEncode(response), status);
@@ -48,10 +49,7 @@ void main() {
     addTearDown(client.close);
     final assets = SemanticSearchAssets(httpClient: client);
     addTearDown(assets.dispose);
-    await expectLater(
-      assets.peekPending(mirrorDir: mirror, libraryTag: tag),
-      throwsFormatException,
-    );
+    await expectLater(assets.peekOne(mirror, tag), throwsFormatException);
     expect(calls, 1);
     expect(await existing.readAsString(), 'existing mirror must survive');
   }
@@ -63,12 +61,12 @@ void main() {
   }
 
   test('sync מציין את קוד ה-HTTP בהודעת הכשל', () async {
-    final client = apiOnlyClient((_) async => http.Response('{}', 403));
+    final client = MockClient((_) async => http.Response('{}', 403));
     addTearDown(client.close);
     final assets = SemanticSearchAssets(httpClient: client);
     addTearDown(assets.dispose);
     await expectLater(
-      assets.sync(mirrorDir: mirror, libraryTag: tag),
+      assets.syncOne(mirror, tag),
       throwsA(
         isA<FormatException>().having(
           (e) => e.message,
@@ -82,7 +80,7 @@ void main() {
   final downloadable = {
     ...asset(),
     'browser_download_url':
-        'https://github.com/Otzaria/SeforimLibrary/releases/download/${fixtureModel.prefix}$tag/$name',
+        'https://github.com/Otzaria/SeforimLibrary/releases/download/$releaseTag/$name',
   };
   final malformedForSync = <String, List<Object?>>{
     'duplicate assets': [downloadable, downloadable],
@@ -99,7 +97,7 @@ void main() {
   for (final entry in malformedForSync.entries) {
     test('sync rejects ${entry.key} before downloading the manifest', () async {
       var calls = 0;
-      final client = apiOnlyClient((request) async {
+      final client = MockClient((request) async {
         calls++;
         expect(request.url.host, 'api.github.com');
         return http.Response(
@@ -110,10 +108,7 @@ void main() {
       addTearDown(client.close);
       final assets = SemanticSearchAssets(httpClient: client);
       addTearDown(assets.dispose);
-      await expectLater(
-        assets.sync(mirrorDir: mirror, libraryTag: tag),
-        throwsFormatException,
-      );
+      await expectLater(assets.syncOne(mirror, tag), throwsFormatException);
       expect(calls, 1);
       expect(await existing.readAsString(), 'existing mirror must survive');
     });
@@ -123,7 +118,7 @@ void main() {
     'sync rejects conflicting release digests before the manifest',
     () async {
       var calls = 0;
-      final client = apiOnlyClient((request) async {
+      final client = MockClient((request) async {
         calls++;
         expect(request.url.host, 'api.github.com');
         return http.Response(
@@ -138,10 +133,7 @@ void main() {
       addTearDown(client.close);
       final assets = SemanticSearchAssets(httpClient: client);
       addTearDown(assets.dispose);
-      await expectLater(
-        assets.sync(mirrorDir: mirror, libraryTag: tag),
-        throwsFormatException,
-      );
+      await expectLater(assets.syncOne(mirror, tag), throwsFormatException);
       expect(calls, 1);
     },
   );
@@ -149,12 +141,12 @@ void main() {
   test(
     'sync reports an unpublished vectors release as not published',
     () async {
-      final client = apiOnlyClient((_) async => http.Response('', 404));
+      final client = MockClient((_) async => http.Response('', 404));
       addTearDown(client.close);
       final assets = SemanticSearchAssets(httpClient: client);
       addTearDown(assets.dispose);
       await expectLater(
-        assets.sync(mirrorDir: mirror, libraryTag: tag),
+        assets.syncOne(mirror, tag),
         throwsA(
           isA<SemanticNotPublishedException>()
               .having((e) => e.version, 'version', 30)
@@ -169,26 +161,18 @@ void main() {
   );
 
   test('a release without a vectors manifest is not published yet', () async {
-    final client = apiOnlyClient(
-      (request) async => http.Response(
-        jsonEncode(
-          request.url.path.endsWith('/releases')
-              ? const <Object>[]
-              : {'tag_name': '${fixtureModel.prefix}$tag', 'assets': []},
-        ),
+    final client = MockClient(
+      (_) async => http.Response(
+        jsonEncode({'tag_name': releaseTag, 'assets': <Object>[]}),
         200,
       ),
     );
     addTearDown(client.close);
     final assets = SemanticSearchAssets(httpClient: client);
     addTearDown(assets.dispose);
-    expect(
-      await assets.peekPending(mirrorDir: mirror, libraryTag: tag),
-      isFalse,
-    );
-    expect(assets.peekedNotPublished, 30);
+    expect(await assets.peekOne(mirror, tag), isFalse);
     await expectLater(
-      assets.sync(mirrorDir: mirror, libraryTag: tag),
+      assets.syncOne(mirror, tag),
       throwsA(isA<SemanticNotPublishedException>()),
     );
   });
@@ -207,19 +191,12 @@ void main() {
         http.Response(jsonEncode(twoManifests), 200),
         http.Response('', 504),
       ]) {
-        final client = apiOnlyClient((_) async => response);
+        final client = MockClient((_) async => response);
         addTearDown(client.close);
         final assets = SemanticSearchAssets(httpClient: client);
         addTearDown(assets.dispose);
-        await expectLater(
-          assets.peekPending(mirrorDir: mirror, libraryTag: tag),
-          throwsFormatException,
-        );
-        expect(assets.peekedNotPublished, isNull);
-        await expectLater(
-          assets.sync(mirrorDir: mirror, libraryTag: tag),
-          throwsFormatException,
-        );
+        await expectLater(assets.peekOne(mirror, tag), throwsFormatException);
+        await expectLater(assets.syncOne(mirror, tag), throwsFormatException);
       }
     },
   );
@@ -238,7 +215,7 @@ void main() {
     () async {
       await rejectMetadata({
         ...release(),
-        'tag_name': '${fixtureModel.prefix}v31-other',
+        'tag_name': '${KeyedGithub().model.prefix}v31-other',
       });
     },
   );
@@ -297,7 +274,7 @@ void main() {
   });
 
   final prefix =
-      'https://github.com/Otzaria/SeforimLibrary/releases/download/${fixtureModel.prefix}$tag';
+      'https://github.com/Otzaria/SeforimLibrary/releases/download/$releaseTag';
   final urls = {
     'HTTP': '${prefix.replaceFirst('https:', 'http:')}/$name',
     'wrong host': 'https://example.com/$name',
@@ -316,7 +293,7 @@ void main() {
       '${entry.key} URL cannot redirect a semantic manifest download',
       () async {
         var calls = 0;
-        final client = apiOnlyClient((request) async {
+        final client = MockClient((request) async {
           calls++;
           expect(
             request.url.host,
@@ -336,10 +313,7 @@ void main() {
         addTearDown(client.close);
         final assets = SemanticSearchAssets(httpClient: client);
         addTearDown(assets.dispose);
-        await expectLater(
-          assets.sync(mirrorDir: mirror, libraryTag: tag),
-          throwsFormatException,
-        );
+        await expectLater(assets.syncOne(mirror, tag), throwsFormatException);
         expect(calls, 1);
         expect(await existing.readAsString(), 'existing mirror must survive');
         expect(
@@ -347,8 +321,7 @@ void main() {
               .list(recursive: true)
               .where((entity) => entity is File)
               .length,
-          // semantic.json and the catalogue stored beside it.
-          2,
+          1,
         );
       },
     );
@@ -358,7 +331,7 @@ void main() {
     'cancellation after metadata prevents requesting the manifest',
     () async {
       var cancelled = false;
-      final client = apiOnlyClient((_) async {
+      final client = MockClient((_) async {
         cancelled = true;
         return http.Response(
           jsonEncode({
@@ -374,11 +347,7 @@ void main() {
       final assets = SemanticSearchAssets(httpClient: client);
       addTearDown(assets.dispose);
       await expectLater(
-        assets.sync(
-          mirrorDir: mirror,
-          libraryTag: tag,
-          isCancelled: () => cancelled,
-        ),
+        assets.syncOne(mirror, tag, isCancelled: () => cancelled),
         throwsA(isA<PatchDownloadCancelled>()),
       );
       expect(await existing.readAsString(), 'existing mirror must survive');

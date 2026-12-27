@@ -7,10 +7,10 @@ import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:library_manager/src/services/storage_guard.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
-import 'package:seforim_library_updater/seforim_library_updater.dart';
 import 'package:test/test.dart';
 
 import 'support/failing_writes.dart';
+import 'support/keyed_github.dart';
 import 'support/semantic_fixtures.dart';
 
 /// כשל כתיבה אסינכרוני ("הכונן מלא") בנתיבי IOSink ו-RandomAccessFile: עליו להגיע לקורא
@@ -63,52 +63,6 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 200));
     return (thrown: thrown, escaped: escaped);
   }
-
-  group('concatenateVectorParts', () {
-    late String vectors;
-    late String work;
-    late List<SemanticAsset> parts;
-
-    setUp(() async {
-      vectors = p.join(temp.path, 'vectors');
-      work = p.join(temp.path, 'work');
-      await Directory(vectors).create(recursive: true);
-      await Directory(work).create(recursive: true);
-      parts = [];
-      for (final (index, size) in [70000, 50000].indexed) {
-        final bytes = List<int>.generate(size, (i) => (i + index) % 251);
-        final name = 'segment.oxv.part-00$index';
-        parts.add((
-          name: name,
-          size: size,
-          sha256: Sha256Stream.ofBytes(bytes),
-        ));
-        await File(p.join(vectors, name)).writeAsBytes(bytes);
-      }
-    });
-
-    test('כשל כתיבה אסינכרוני מגיע כ-StorageFull ולא כ-zone error', () async {
-      final assets = SemanticSearchAssets();
-      addTearDown(assets.dispose);
-      final target = p.join(work, 'segment.oxv');
-
-      final result = await guarded(
-        () => runWithFailingWrites(
-          () => assets.concatenateVectorParts(
-            vectorsDir: vectors,
-            parts: parts,
-            workDir: work,
-          ),
-          matches: (path) => path == target,
-          failAfterBytes: 1000,
-        ),
-      );
-
-      expect(result.escaped, isEmpty);
-      expect(isStorageFull(result.thrown), isTrue, reason: '${result.thrown}');
-      expect(result.thrown, isA<StorageFullException>());
-    }, timeout: bounded);
-  });
 
   group('הדפסת מילון נלווה (_copyVerified)', () {
     test('כשל כתיבה אינו מחליף מילון תקין ומגיע כ-StorageFull', () async {
@@ -169,39 +123,32 @@ void main() {
 
   group('הורדת החיפוש החכם למראה', () {
     test('כשל העתקה של מודל שנעשה בו שימוש חוזר מגיע כ-StorageFull', () async {
-      final github = FakeVectorsGithub()
-        ..base(29)
-        ..base(30);
+      final github = keyedGithub(30);
       addTearDown(github.client.close);
-      final mirror = p.join(temp.path, 'mirror');
-      Future<void> sync(int version) async {
+      final mirror = p.join(temp.path, 'mirror', KeyedMirrorRecord.folderName);
+      final segments = p.join(temp.path, 'mirror', 'semantic');
+      await leaveSegmentsSet(segments, 29, model: github.model);
+      Future<void> sync() async {
         final assets = SemanticSearchAssets(
           httpClient: github.client,
           freeBytesFor: (_) => null,
         );
         try {
-          await assets.sync(
-            mirrorDir: mirror,
-            libraryTag: libraryTagOf(version),
-          );
+          await assets.syncOne(mirror, libraryTagOf(30));
         } finally {
           assets.dispose();
         }
       }
 
-      await sync(29);
       final source = p.join(
-        mirror,
+        segments,
         libraryTagOf(29),
-        fixtureModel.folder,
+        github.model.folder,
         'model.json',
       );
 
       final result = await guarded(
-        () => runWithFailingWrites(
-          () => sync(30),
-          matches: (path) => path == source,
-        ),
+        () => runWithFailingWrites(sync, matches: (path) => path == source),
       );
 
       expect(result.escaped, isEmpty);
@@ -209,12 +156,8 @@ void main() {
       expect(error, isA<StorageFullException>());
       expect((error as StorageFullException).dir, isNotNull);
       expect(error.cause, isA<FileSystemException>());
-      expect(
-        File(
-          p.join(mirror, SemanticSearchAssets.manifestFileName),
-        ).readAsStringSync(),
-        contains(libraryTagOf(29)),
-      );
+      expect(KeyedMirrorRecord.load(mirror), isNull);
+      expect(File(source).existsSync(), isTrue);
     }, timeout: bounded);
   });
 

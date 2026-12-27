@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 import 'package:test/test.dart';
 
+import 'support/keyed_github.dart';
 import 'support/semantic_fixtures.dart';
 
 /// One vectors file over loopback, with Range + If-Range on a fixed ETag. A
@@ -147,25 +148,27 @@ class _ObservedDownloader extends PatchDownloader {
 
 void main() {
   const version = 30;
-  final segmentName = baseSegmentName(version);
+  final partName = keyedPartName(version);
   final tag = libraryTagOf(version);
   final downloading = AppL10n.strings.libraryDomain.semanticDownloading;
 
   late Directory temp;
   late String mirror;
-  late FakeVectorsGithub github;
-  late Uint8List segment;
+  late KeyedGithub github;
+  late Map<String, String> paths;
+  late Uint8List part;
   late _Server server;
 
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('semantic-stage-');
     mirror = p.join(temp.path, 'mirror');
-    github = FakeVectorsGithub()..base(version);
-    segment = Uint8List.fromList(
+    github = keyedGithub(version);
+    paths = await keyedPaths(github, version);
+    part = Uint8List.fromList(
       await github.client.readBytes(
         Uri.parse(
-          'https://github.com/Otzaria/SeforimLibrary/releases/download/'
-          '${fixtureModel.prefix}$tag/$segmentName',
+          '${KeyedGithub.library}/releases/download/'
+          '${KeyedGithub.baseTag(version)}/$partName',
         ),
       ),
     );
@@ -177,7 +180,7 @@ void main() {
     await temp.delete(recursive: true);
   });
 
-  String vectorDest() => p.join(mirror, tag, 'vectors', segmentName);
+  String vectorDest() => p.join(mirror, paths[partName]);
 
   Future<void> leave(String dest, List<int> bytes, String token) async {
     await Directory(p.dirname(dest)).create(recursive: true);
@@ -186,9 +189,6 @@ void main() {
       PatchDownloader.resumeSidecarPath(dest),
     ).writeAsString('$token\n"v1"');
   }
-
-  Future<void> models() =>
-      installModels(p.join(mirror, tag, fixtureModel.folder));
 
   /// Every stage seen, and the one showing at each arrival of new bytes.
   Future<
@@ -201,19 +201,19 @@ void main() {
     var stage = '';
     var last = 0;
     final assets = _Assets(
-      _Routed(github.client, server.port, segmentName),
+      _Routed(github.client, server.port, partName),
       httpClient: github.client,
       concurrent: concurrent,
       onAssetProgress: (url) {
-        if (Uri.parse(url).pathSegments.last == segmentName) {
+        if (Uri.parse(url).pathSegments.last == partName) {
           atVectorBytes.add(stage);
         }
       },
     );
     try {
-      await assets.sync(
-        mirrorDir: mirror,
-        libraryTag: tag,
+      await assets.syncOne(
+        mirror,
+        tag,
         onStage: (value) {
           stage = value;
           stages.add(value);
@@ -232,14 +232,13 @@ void main() {
   test(
     'prefix verified, then the rest arrives: stage is downloading',
     () async {
-      server = _Server(segment);
+      server = _Server(part);
       await server.start();
       await leave(
         vectorDest(),
-        segment.sublist(0, 10),
-        Sha256Stream.ofBytes(segment),
+        part.sublist(0, 10),
+        Sha256Stream.ofBytes(part),
       );
-      await models();
 
       final run = await sync();
 
@@ -248,14 +247,13 @@ void main() {
       expect(run.atBytes, isNotEmpty);
       expect(run.atBytes, everyElement(downloading));
       expect(run.stages.last, downloading);
-      expect(File(vectorDest()).readAsBytesSync(), segment);
+      expect(File(vectorDest()).readAsBytesSync(), part);
     },
   );
 
   test('a retry finishes with a visible full-file verification', () async {
-    server = _Server(segment, interruptAt: 50);
+    server = _Server(part, interruptAt: 50);
     await server.start();
-    await models();
 
     final run = await sync();
 
@@ -265,33 +263,31 @@ void main() {
     expect(
       run.stages,
       contains(
-        AppL10n.strings.libraryDomain.exportVerifying(tag, segmentName, 100),
+        AppL10n.strings.libraryDomain.exportVerifying(tag, partName, 100),
       ),
     );
     expect(run.stages.last, downloading);
-    expect(File(vectorDest()).readAsBytesSync(), segment);
+    expect(File(vectorDest()).readAsBytesSync(), part);
   });
 
   test('a corrupt prefix triggers one clean download', () async {
-    server = _Server(segment);
+    server = _Server(part);
     await server.start();
-    final corrupt = Uint8List.fromList(segment.sublist(0, 10))..[3] ^= 0xff;
-    await leave(vectorDest(), corrupt, Sha256Stream.ofBytes(segment));
-    await models();
+    final corrupt = Uint8List.fromList(part.sublist(0, 10))..[3] ^= 0xff;
+    await leave(vectorDest(), corrupt, Sha256Stream.ofBytes(part));
 
     final run = await sync();
 
     expect(server.ranges, ['bytes=10-', null]);
     expect(run.atBytes, everyElement(downloading));
-    expect(File(vectorDest()).readAsBytesSync(), segment);
+    expect(File(vectorDest()).readAsBytesSync(), part);
   });
 
   test('a corrupt whole file: verified, dropped, then downloaded', () async {
-    server = _Server(segment);
+    server = _Server(part);
     await server.start();
-    final corrupt = Uint8List.fromList(segment)..[3] ^= 0xff;
-    await leave(vectorDest(), corrupt, Sha256Stream.ofBytes(segment));
-    await models();
+    final corrupt = Uint8List.fromList(part)..[3] ^= 0xff;
+    await leave(vectorDest(), corrupt, Sha256Stream.ofBytes(part));
 
     final run = await sync();
 
@@ -303,14 +299,13 @@ void main() {
     expect(run.atBytes, isNotEmpty);
     expect(run.atBytes, everyElement(downloading));
     expect(run.stages.last, downloading);
-    expect(File(vectorDest()).readAsBytesSync(), segment);
+    expect(File(vectorDest()).readAsBytesSync(), part);
   });
 
   test('an intact whole file: verified only, stage cleared', () async {
-    server = _Server(segment);
+    server = _Server(part);
     await server.start();
-    await leave(vectorDest(), segment, Sha256Stream.ofBytes(segment));
-    await models();
+    await leave(vectorDest(), part, Sha256Stream.ofBytes(part));
 
     final run = await sync();
 
@@ -320,17 +315,13 @@ void main() {
   });
 
   test('one asset verifies while another downloads: no stage sticks', () async {
-    server = _Server(segment, chunkDelay: const Duration(milliseconds: 40));
+    server = _Server(part, chunkDelay: const Duration(milliseconds: 40));
     await server.start();
-    await leave(
-      vectorDest(),
-      segment.sublist(0, 10),
-      Sha256Stream.ofBytes(segment),
-    );
+    await leave(vectorDest(), part.sublist(0, 10), Sha256Stream.ofBytes(part));
     // A complete but corrupt model file: the engine verifies it, drops it and
     // downloads it again while the vectors are still streaming.
-    final model = fixtureModel.files.first;
-    final modelDest = p.join(mirror, tag, fixtureModel.folder, model.name);
+    final model = github.model.files.first;
+    final modelDest = p.join(mirror, paths[model.name]);
     await leave(modelDest, Uint8List(model.size), model.sha256);
 
     final run = await sync(concurrent: 3);
@@ -342,11 +333,11 @@ void main() {
     // that valid overlap visible, so aggregate bytes cannot identify the asset.
     expect(run.atVectorBytes, isNotEmpty);
     expect(
-      run.atVectorBytes.where((s) => s.contains(segmentName)),
+      run.atVectorBytes.where((s) => s.contains(partName)),
       isEmpty,
       reason: '${run.atVectorBytes}',
     );
     expect(run.stages.last, downloading);
-    expect(File(vectorDest()).readAsBytesSync(), segment);
+    expect(File(vectorDest()).readAsBytesSync(), part);
   });
 }

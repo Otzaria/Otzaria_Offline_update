@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 import 'package:test/test.dart';
 
+import 'support/keyed_github.dart';
 import 'support/semantic_fixtures.dart';
 
 class _Recording extends PatchDownloader {
@@ -69,11 +70,11 @@ class _Assets extends SemanticSearchAssets {
 void main() {
   const version = 30;
   late Directory temp;
-  late FakeVectorsGithub github;
+  late KeyedGithub github;
 
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('semantic-conn-test-');
-    github = FakeVectorsGithub()..base(version);
+    github = keyedGithub(version);
   });
 
   tearDown(() async {
@@ -96,9 +97,9 @@ void main() {
       },
     );
     try {
-      await assets.sync(
-        mirrorDir: p.join(temp.path, mirrorName),
-        libraryTag: libraryTagOf(version),
+      await assets.syncOne(
+        p.join(temp.path, mirrorName),
+        libraryTagOf(version),
       );
     } finally {
       assets.dispose();
@@ -177,7 +178,7 @@ void main() {
     test('a live state of asset A does not spare asset B', () async {
       final dests = await destsUnder('second');
       final live = dests['model.json']!;
-      final token = fixtureModel.files
+      final token = github.model.files
           .firstWhere((a) => a.name == 'model.json')
           .sha256;
       writeState(live, token);
@@ -224,9 +225,9 @@ void main() {
       );
       addTearDown(assets.dispose);
       await expectLater(
-        assets.sync(
-          mirrorDir: p.join(temp.path, 'mirror'),
-          libraryTag: libraryTagOf(version),
+        assets.syncOne(
+          p.join(temp.path, 'mirror'),
+          libraryTagOf(version),
           isCancelled: () => cancelled,
         ),
         throwsA(anything),

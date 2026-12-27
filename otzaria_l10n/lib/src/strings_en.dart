@@ -260,10 +260,6 @@ class _Home extends HomeStrings {
   const _Home();
 
   @override
-  String get otzariaOpenSnack =>
-      'Otzaria is open — please close it and try again.';
-
-  @override
   String get doNotRemoveDriveWarning =>
       'Do not disconnect the drive until the update finishes.';
 
@@ -595,9 +591,6 @@ class _Task extends TaskStrings {
   String get libraryAwaitsApp =>
       'The library is waiting for the app update, which cannot be installed yet — try again later';
   @override
-  String get semanticAwaitsClose =>
-      'Smart search was not enabled because Otzaria stayed open — you can enable it later from the home page';
-  @override
   String get libraryByOtzariaBody =>
       'Otzaria is updating the library from the drive, in its own window: confirm the update there, and its progress is shown there. You can close this tool — the update in Otzaria continues.';
   @override
@@ -882,24 +875,6 @@ class _Pages extends PageStrings {
       'Otzaria is installed, but the Otzaria library is not in the usual place. If you moved it, choose where it is now.';
   @override
   String get libPickFolderButton => 'Choose the Otzaria library location';
-  @override
-  String get libSemanticTitle => 'Search by meaning';
-  @override
-  String get libSemanticBody =>
-      'Smart search finds sources even when the words differ from what you '
-      'searched for. To turn it on, you need to agree that Otzaria keeps your '
-      'search words and which results helped you. This tool passes them to '
-      'the developers through the drive, together with the reports.';
-  @override
-  String get libSemanticGrant => 'I agree, turn it on';
-  @override
-  String get libSemanticClosedNote =>
-      'Otzaria needs to be closed to turn this on.';
-  @override
-  String get libSemanticActive => 'On';
-  @override
-  String get libSemanticActiveBody =>
-      'Consent is on. You can withdraw it in the Otzaria settings.';
   @override
   String get libLocationTitle => 'Otzaria library location on this computer';
   @override
@@ -1412,10 +1387,6 @@ class _Guide extends GuidanceStrings {
       'The drive does not have the Talmud Bavli, the catalog and the '
       'dictionary, so they will not be installed. Downloading to the drive '
       'again brings them.';
-  @override
-  String get semanticConsentBody =>
-      'Smart search is on the drive. To turn it on, agree that Otzaria keeps '
-      'your search words and which results helped you.';
 
   @override
   String get tilesLabel => 'On the drive and on this computer';
@@ -1448,17 +1419,10 @@ class _Guide extends GuidanceStrings {
   @override
   String get chipSmartSearchOpen => 'Smart search needs attention';
   @override
-  String get smartSearchReadyTitle => 'Smart search is waiting to be installed';
-  @override
-  String get smartSearchNotMatchingTitle =>
-      'The smart search on the drive does not fit this computer';
-  @override
   String get smartSearchUnsupportedTitle =>
       'Smart search cannot be matched to the installed Otzaria';
   @override
   String get smartSearchUnverifiedTitle => 'Smart search was not verified';
-  @override
-  String get smartSearchPartialTitle => 'Smart search is only partly installed';
   @override
   String chipPluginUpdates(int count) =>
       count == 1 ? '1 update available' : '$count updates available';
@@ -1982,19 +1946,6 @@ class _Settings extends SettingsScreenStrings {
   @override
   String get defenderPageSubtitle =>
       'Update the virus definitions from the drive, and scan the drive.';
-  @override
-  String get semanticConsentRowTitle => 'Smart search on this computer';
-  @override
-  String get semanticConsentRowOn =>
-      'On: consent to send training data is active in Otzaria. It can be '
-      'revoked only in Otzaria settings: System → Smart search (experimental) '
-      '→ Improve the engine.';
-  @override
-  String get semanticConsentRowOff =>
-      'Off: the smart search on the drive is installed with the next update '
-      'only after consent to send training data. Otzaria must be closed.';
-  @override
-  String get semanticConsentRowEnable => 'Enable smart search';
 
   @override
   String get personalModeDialogTitle =>
@@ -4069,113 +4020,21 @@ class _LibraryDomain extends LibraryDomainStrings {
   @override
   String get companionSemanticName => 'Smart search';
   @override
-  String get semanticIncompatibleUpdateTool =>
-      'The smart-search files on the drive were built for a newer search '
-      'engine than this version of the tool contains. Downloading again will '
-      'not help — update the tool to a newer version. The smart search '
-      'already installed stays as it is.';
-  @override
   String get semanticIncompatibleUpdateOtzaria =>
       'The smart-search files on the drive need a newer version of Otzaria '
-      'than the one installed on this computer. Update Otzaria, then install '
-      'the smart search. The smart search already installed stays as it is.';
-  @override
-  String get semanticIncompatibleRepublish =>
-      'The smart-search files published for the Otzaria library were built '
-      'for an older version of the search engine, so they cannot be '
-      'installed. Downloading again will not help — wait for new smart-search '
-      'files to be published. The smart search already installed stays as it '
-      'is.';
-  @override
-  String get semanticIncompatibleOtzariaUnproven =>
-      'It could not be verified that Otzaria on this computer can read the '
-      'smart-search files on the drive, so they were not installed. Install '
-      'or update Otzaria from the drive and try again. The smart search '
-      'already installed stays as it is.';
+      'than the one installed on this computer. Once updated, Otzaria installs '
+      'them from the drive by itself. The smart search already installed stays '
+      'as it is.';
   @override
   String get libraryChangesNotesName => "The Otzaria library's what's-new list";
   @override
   String get semanticDownloading => 'Downloading smart search files';
   @override
-  String get semanticInstalling => 'Installing smart search';
-  @override
-  String get semanticConsentTitle => 'Help improve the engine';
-  @override
-  String get semanticConsentTerms =>
-      'This is experimental search, and your searches help improve it. Using it requires consent to send usage data: search terms, displayed results and their rankings, passages opened or rated (like / dislike) and time spent reading them, plus the app and operating system versions. Content from personal books is not sent. Recognized email addresses and file paths are masked in search text, but other personal details may still be sent. Do not include personal details in search text. You can revoke consent at any time in Otzaria settings; revoking it disables this search mode.';
-  @override
-  String get semanticConsentText =>
-      'This is experimental search, and your searches help improve it. Using it requires consent to send usage data: search terms, displayed results and their rankings, passages opened or rated (like / dislike) and time spent reading them, plus the app and operating system versions. Content from personal books is not sent. Recognized email addresses and file paths are masked in search text, but other personal details may still be sent. Do not include personal details in search text. You can revoke consent at any time in settings; revoking it disables this search mode.\n\nConfirming enables consent in Otzaria settings. From then on, the app collects the data onto the drive and sends it to Otzaria whenever there is an internet connection, automatically and without notifications. The data, including search terms, is stored on the drive unencrypted until it is sent, together with the anonymous key that signs it.';
-  @override
-  String get semanticAskTitle => 'Smart search on this computer';
-  @override
-  String get semanticAskIntro =>
-      'The drive also carries smart search: search by meaning, which finds '
-      'sources even when the words differ from what you searched for. You can '
-      'install it now, together with the update.';
-  @override
-  String get semanticAskLater =>
-      'You will not be asked again on this computer. You can enable it later '
-      'in the settings of this tool; revoking is done in Otzaria settings.';
-  @override
-  String get semanticConsentNotSaved =>
-      "Couldn't save the consent in Otzaria settings, so smart search was not "
-      'installed. You can try again.';
-  @override
-  String get semanticConsentBlocked =>
-      "Otzaria's server has blocked training data from this computer, so smart "
-      'search cannot be enabled here.';
-  @override
-  String get semanticAskApprove => 'Agree and install smart search';
-  @override
-  String get semanticAskDecline => 'Continue without smart search';
-  @override
-  String get semanticConsentConfirm => 'I agree';
-  @override
-  String get semanticFeedbackFailed =>
-      'Training data transfer did not finish. You can try again; details were saved to the log.';
-  @override
-  String get semanticConsentRequired =>
-      'Smart search files are on the drive. Installing them requires consent to collect training data. You can agree here while Otzaria is closed, or enable consent in Otzaria settings and check again.';
-  @override
-  String get semanticStatusDriveOtherVersion =>
-      'The smart search data on the drive belongs to a different version of the Otzaria library than the one this computer will have installed. Downloading to the drive on an online computer will bring the matching data.';
-  @override
   String semanticNotPublishedYet(int version) =>
       'Smart search matching the Otzaria library on the drive (version $version) has not been published yet. Once it is, downloading to the drive will bring it.';
   @override
-  String get semanticStatusDriveNotMatching =>
-      'The smart search data on the drive does not match the installed Otzaria (another model from the one Otzaria reads). Download smart search again to the drive on an online computer.';
-  @override
-  String get semanticStatusVerificationFailed =>
-      'Smart search was written, but the check afterwards did not confirm that the installed Otzaria can use it.';
-  @override
-  String get semanticStatusDriveUnreadable =>
-      'The drive holds a smart search file this tool could not read (damaged or from a newer version), so it is unknown whether smart search is up to date. Update this tool or download smart search again to the drive on an online computer.';
-  @override
-  String get semanticStatusNeedsDriveDownload =>
-      'The drive holds no smart search data for this library. Download it to the drive on a computer that is online; it cannot be fetched here.';
-  @override
   String get semanticStatusCheckFailed =>
       'The smart search check did not finish, so it is unknown whether it is up to date. You can check again.';
-  @override
-  String get semanticStatusAppCannotRead =>
-      'The installed Otzaria is too old, or not proven, to read the smart search data on the drive. Update Otzaria from the drive, or update this tool, and check again.';
-  @override
-  String get semanticStatusReadyOnDrive =>
-      'Matching smart search data is on the drive and has not been installed on this computer yet.';
-  @override
-  String get semanticPartModel => 'the model';
-  @override
-  String get semanticPartVectors => 'the vectors';
-  @override
-  String get semanticPartPreferences => 'the Otzaria settings';
-  @override
-  String semanticStatusPartial(String missing) =>
-      'Smart search is only partly installed. Missing: $missing.';
-  @override
-  String get semanticFullDownloadNeeded =>
-      'Smart search on this computer is not at the version the partial update on the drive continues from, so it was not installed. The next download on the online computer will bring the full smart search package.';
   @override
   String companionChecking(String name) => 'Checking $name…';
   @override
@@ -4206,14 +4065,6 @@ class _LibraryDomain extends LibraryDomainStrings {
   String companionsInstallFailed(String names) =>
       'The database was updated, but installing the companion files ($names) '
       'failed — so the Otzaria library update will keep being offered.';
-  @override
-  String get semanticSettingsWriteFailed =>
-      'Smart search could not be turned on in the Otzaria settings. '
-      'Open Otzaria once, close it and try again.';
-  @override
-  String semanticFolderNotOwned(String path) =>
-      'The folder $path contains files that are not smart search files, '
-      'so it was not overwritten.';
   @override
   String libraryLocationNeedsManualSetting(String dbPath) =>
       'The Otzaria library was installed in $dbPath, but Otzaria\'s settings could '
@@ -4295,10 +4146,6 @@ class _LibraryDomain extends LibraryDomainStrings {
   @override
   String get handoffIndexStale =>
       'The drive description for Otzaria is out of date and could not be fixed, so the update was not handed over';
-
-  @override
-  String get semanticByOtzariaNote =>
-      'Otzaria will try to update smart search from the drive itself; if it does not, the tool installs it on its next run';
 
   @override
   String get handoffWaitingForUser => 'Waiting for confirmation in Otzaria';

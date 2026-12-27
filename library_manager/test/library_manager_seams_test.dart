@@ -7,9 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:library_manager/library_manager.dart';
 import 'package:library_manager/src/services/recent_library_releases_client.dart';
-import 'package:library_manager/src/services/semantic_model_catalog.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
-import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/biographies_fixture.dart';
@@ -27,15 +25,6 @@ class _FakeGuard extends OtzariaProcessGuard {
     asked.add(processNames);
     return running;
   }
-}
-
-class _FixedSettingsReader extends OtzariaSettingsReader {
-  const _FixedSettingsReader(this.settings);
-
-  final OtzariaSettings settings;
-
-  @override
-  Future<OtzariaSettings?> read(String dataRootPath) async => settings;
 }
 
 class _TrackingClient extends http.BaseClient {
@@ -186,7 +175,6 @@ void main() {
           KeyedGithub.appUrl(app),
           KeyedGithub.catalogUrl(commit),
         ]);
-        expect(github.requests, isNot(contains(kSemanticCatalogUrl)));
 
         github.requests.clear();
         expect(await library.peekPendingSemanticSearch(), isTrue);
@@ -994,146 +982,6 @@ void main() {
         expect(bound! - probed, lessThan(50000));
       });
     });
-  });
-
-  group('smart-search install gate', () {
-    late String db;
-    late String launch;
-
-    setUp(() async {
-      final install = p.join(temporary.path, 'application');
-      launch = p.join(install, 'otzaria.exe');
-      await File(launch).create(recursive: true);
-      await File(
-        p.join(install, LibraryDbLocator.portableMarkerFileName),
-      ).create();
-      db = p.join(temporary.path, 'books', 'seforim.db');
-      await File(db).create(recursive: true);
-    });
-
-    LibraryManager manager(_FakeGuard guard, OtzariaSettings settings) {
-      final manager = LibraryManager(
-        dataDir: p.join(temporary.path, 'drive'),
-        operatingSystem: Platform.operatingSystem,
-        environment: const {},
-        otzariaLaunchPath: () async => launch,
-        settingsReader: _FixedSettingsReader(settings),
-        processGuard: guard,
-      );
-      addTearDown(manager.dispose);
-      return manager;
-    }
-
-    LibraryUpdateCheckResult check() => LibraryUpdateCheckResult(
-      dbPath: db,
-      semanticPending: true,
-      semanticConsentGranted: true,
-    );
-
-    const granted = OtzariaSettings(
-      searchFeedbackConsent: 'granted',
-      searchFeedbackConsentVersion: 1,
-    );
-
-    test('a running Otzaria stops the install before it starts', () async {
-      final guard = _FakeGuard(running: true);
-      final warnings = <(String, Object)>[];
-
-      await manager(guard, granted).applyUpdate(
-        check(),
-        onCompanionWarning: (name, error) => warnings.add((name, error)),
-      );
-
-      expect(warnings, hasLength(1));
-      expect(
-        warnings.single.$1,
-        AppL10n.strings.libraryDomain.companionSemanticName,
-      );
-      expect(warnings.single.$2, isA<OtzariaIsRunningException>());
-      expect(guard.asked, [
-        OtzariaProcessGuard.processNamesFor(Platform.operatingSystem),
-      ]);
-      expect(
-        await Directory(p.join(temporary.path, 'vectors')).exists(),
-        false,
-      );
-    });
-
-    test(
-      'consent withdrawn in Otzaria is checked before the process',
-      () async {
-        final guard = _FakeGuard(running: true);
-        final warnings = <(String, Object)>[];
-
-        await manager(
-          guard,
-          const OtzariaSettings(searchFeedbackConsent: 'declined'),
-        ).applyUpdate(
-          check(),
-          onCompanionWarning: (name, error) => warnings.add((name, error)),
-        );
-
-        expect(warnings, hasLength(1));
-        expect(
-          warnings.single.$2,
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            AppL10n.strings.libraryDomain.semanticConsentRequired,
-          ),
-        );
-        expect(guard.asked, isEmpty);
-      },
-    );
-
-    test('a closed Otzaria lets the install go on to the mirror', () async {
-      final guard = _FakeGuard(running: false);
-      final warnings = <(String, Object)>[];
-
-      await manager(guard, granted).applyUpdate(
-        check(),
-        onCompanionWarning: (name, error) => warnings.add((name, error)),
-      );
-
-      expect(guard.asked, isNotEmpty);
-      expect(warnings, hasLength(1));
-      expect(warnings.single.$2, isNot(isA<OtzariaIsRunningException>()));
-    });
-
-    test(
-      "the launcher holding Otzaria's mutex is not a running Otzaria",
-      () async {
-        const guard = OtzariaProcessGuard();
-        final names = OtzariaProcessGuard.processNamesFor(
-          Platform.operatingSystem,
-        );
-        if (await guard.isAnyRunning(names)) {
-          markTestSkipped('Otzaria is running on this machine');
-          return;
-        }
-        final warnings = <(String, Object)>[];
-        final manager = LibraryManager(
-          dataDir: p.join(temporary.path, 'drive'),
-          operatingSystem: Platform.operatingSystem,
-          environment: const {},
-          otzariaLaunchPath: () async => launch,
-          settingsReader: const _FixedSettingsReader(granted),
-          processGuard: guard,
-          instanceLock: const OtzariaInstanceLock(),
-        );
-        addTearDown(manager.dispose);
-
-        await manager.applyUpdate(
-          check(),
-          onCompanionWarning: (name, error) => warnings.add((name, error)),
-        );
-
-        expect(warnings, hasLength(1));
-        expect(warnings.single.$2, isNot(isA<OtzariaIsRunningException>()));
-        expect(OtzariaInstanceLock.isHeldByThisProcess, isFalse);
-      },
-      skip: Platform.isWindows ? false : 'Windows only',
-    );
   });
 
   group('dispose', () {

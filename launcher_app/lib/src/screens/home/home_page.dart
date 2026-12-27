@@ -9,7 +9,6 @@ import '../../shell/shell_keys.dart';
 import '../../shell/shell_navigator.dart';
 import '../../theme/theme_exports.dart';
 import '../../widgets/widgets_exports.dart';
-import '../reports/reports_page.dart' show showReportsDisclosure;
 import 'home_view_model.dart';
 import 'welcome_view.dart';
 
@@ -47,7 +46,6 @@ class HomeActions {
     this.onCloseOtzaria = _notClosed,
     this.onPickLibraryFolder = _noop,
     this.onRegisterThisComputer = _noop,
-    this.onGrantSemanticConsent = _noop,
   });
 
   final VoidCallback onInstallHere;
@@ -97,10 +95,9 @@ class HomeActions {
   /// "סגירת אוצריא" בפס, כשאין מה להתקין. מחזירה אם היא אכן נסגרה.
   final Future<bool> Function() onCloseOtzaria;
 
-  /// הודעות הספרייה: בחירת מיקום, רישום המחשב הזה והסכמה לחיפוש חכם.
+  /// הודעות הספרייה: בחירת מיקום ורישום המחשב הזה.
   final VoidCallback onPickLibraryFolder;
   final VoidCallback onRegisterThisComputer;
-  final VoidCallback onGrantSemanticConsent;
 }
 
 /// דף הבית: הודעות, הגיבור ("מה לעשות עכשיו"), אריחים ושורת תחתית. בכונן
@@ -350,7 +347,6 @@ class HomePage extends StatelessWidget {
   /// ו"מחשב אחר" — בגיבור עצמו כשהוא "צריך בדיקה" עליהן.
   List<Widget> _libraryNotices(BuildContext context) {
     final m = model;
-    final g = context.strings.guide;
     final t = context.strings.pages;
     final blocked = m.checkBlocked;
     final inHero = _libraryInHero(m);
@@ -385,28 +381,6 @@ class HomePage extends StatelessWidget {
           title: context.strings.libraryScreen.personalOtherMachineTitle,
           body: _elsewhereBody(context, m, from),
           actions: _elsewhereActions(context, m, actions),
-        ),
-      if (m.semanticConsent)
-        NoticeBanner(
-          key: ShellKeys.semanticConsentNotice,
-          leading: const IconTile(icon: FluentIcons.sparkle_24_regular),
-          title: t.libSemanticSection,
-          body: g.semanticConsentBody,
-          actions: [
-            ActionButton.neutral(
-              text: t.libSemanticGrant,
-              onPressed: blocked ? null : actions.onGrantSemanticConsent,
-            ),
-            ActionButton.ghost(
-              key: ShellKeys.semanticConsentWhatIsSent,
-              text: t.repWhatIsSent,
-              onPressed: () => showReportsDisclosure(
-                context,
-                reports: false,
-                search: true,
-              ),
-            ),
-          ],
         ),
     ];
   }
@@ -1161,15 +1135,9 @@ class _Hero extends StatelessWidget {
         );
       case GuidancePrimary.smartSearch:
         return _HeroSpec(
-          title: switch (_g.smartSearch) {
-            SmartSearchFact.readyOnDrive => g.smartSearchReadyTitle,
-            SmartSearchFact.notMatching ||
-            SmartSearchFact.needsDriveDownload =>
-              g.smartSearchNotMatchingTitle,
-            SmartSearchFact.unsupported => g.smartSearchUnsupportedTitle,
-            SmartSearchFact.partial => g.smartSearchPartialTitle,
-            _ => g.smartSearchUnverifiedTitle,
-          },
+          title: _g.smartSearch == SmartSearchFact.unsupported
+              ? g.smartSearchUnsupportedTitle
+              : g.smartSearchUnverifiedTitle,
           body: m.smartSearchNote,
           items: _otherItems(context),
           eyebrow: !offline,
@@ -1958,11 +1926,6 @@ class _Tiles extends StatelessWidget {
               FluentIcons.arrow_download_16_regular,
             ),
           TileStatus.newerHere => (StatusKind.ok, g.chipNewerHere, null),
-          TileStatus.needsConsent => (
-              StatusKind.needsAction,
-              context.strings.libraryDomain.semanticConsentRequired,
-              FluentIcons.sparkle_16_regular,
-            ),
           TileStatus.smartSearchOpen => (
               StatusKind.needsAction,
               g.chipSmartSearchOpen,

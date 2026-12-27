@@ -34,9 +34,7 @@ import 'services/personal_releases_client.dart';
 import 'services/readable_releases_client.dart';
 import 'services/readable_schema_limit.dart';
 import 'services/recent_library_releases_client.dart';
-import 'services/semantic_catalog_store.dart';
 import 'services/semantic_catalog_support.dart';
-import 'services/semantic_legacy_cleanup.dart';
 import 'services/semantic_search_assets.dart';
 import 'services/zstd_file_decompressor.dart';
 
@@ -156,7 +154,6 @@ class LibraryManager {
     OtzariaProcessGuard processGuard = const OtzariaProcessGuard(),
     RecentLibraryReleasesClient? releaseClient,
     LibraryUpdateApplier? applier,
-    this.semanticEngineFactory,
     @visibleForTesting this.semanticAssetsFactory,
     @visibleForTesting bool Function(String)? removableProbe,
     @visibleForTesting WriteSpeedProbe? writeProbe,
@@ -213,7 +210,6 @@ class LibraryManager {
   final bool mirrorReadOnly;
   final String _operatingSystem;
   int _mirrorDownloadsActive = 0;
-  bool _legacyCleanupRan = false;
 
   /// `true` = הערוץ "כולל pre-release". ברירת המחדל `false` — release רגיל
   /// ב-GitHub נחשב יציב, pre-release נחשב לא יציב. ניתן לשינוי בזמן ריצה
@@ -253,7 +249,7 @@ class LibraryManager {
   /// The schema the drive's Otzaria installers read, for the semantic peek.
   final Future<int?> Function()? _mirroredReadableDbSchema;
 
-  /// The Otzaria releases on the drive: their own catalogues say which kind of
+  /// The Otzaria releases on the drive: their own catalogues say which
   /// smart-search vectors it has to carry.
   final Future<Set<String>> Function()? _mirroredAppTags;
   final _knownKeyedApps = <String, KeyedApp?>{};
@@ -263,9 +259,6 @@ class LibraryManager {
   final RecentLibraryReleasesClient _cloudClient;
 
   final LibraryUpdateApplier _applier;
-
-  /// Replaces the native engine of the smart-search install, for tests.
-  final SemanticEngineFactory? semanticEngineFactory;
 
   /// Replaces the smart-search download and light check, for tests.
   final SemanticSearchAssets Function(DownloadScheduler scheduler)?
@@ -376,27 +369,12 @@ class LibraryManager {
   Future<bool> isActiveOtzariaDb(String dbPath, {String? dataRoot}) =>
       _snapshotLocator().isActiveOtzariaDb(dbPath, dataRoot: dataRoot);
 
-  Future<OtzariaSettings?> _semanticSettings([
-    LibraryDbLocator? locator,
-  ]) async {
-    final source = locator ?? _locator;
-    final launch = await source.otzariaLaunchPath?.call();
-    final root = await source.otzariaSettingsRoot(launch);
-    return root == null ? null : source.settingsReader.read(root);
-  }
-
   static String _semanticVectorsRoot(OtzariaSettings? settings, String dbPath) {
     final library = settings?.libraryPath;
     return library != null && library.isNotEmpty
         ? p.dirname(library)
         : p.dirname(p.dirname(dbPath));
   }
-
-  Future<String> resolveSemanticVectorsRoot(String dbPath) async =>
-      _semanticVectorsRoot(await _semanticSettings(), dbPath);
-
-  Future<bool> semanticConsentGranted() async =>
-      (await _semanticSettings())?.searchFeedbackGranted ?? false;
 
   Future<void> setCustomDbPath(String dbPath, {bool explicit = false}) =>
       _stateStore.saveCustomDbPath(dbPath, explicit: explicit);
@@ -845,13 +823,6 @@ class LibraryManager {
               writeProbe: _writeProbe,
               mirrorReadOnly: mirrorReadOnly,
               onLog: _log,
-              onCatalogIssue: (issue) {
-                if (issue == SemanticCatalogIssue.noRecommendation) return;
-                onCompanionWarning?.call(
-                  AppL10n.strings.libraryDomain.companionSemanticName,
-                  StateError('smart-search catalogue: ${issue.name}'),
-                );
-              },
             );
         try {
           String? tag;
@@ -876,7 +847,7 @@ class LibraryManager {
           await semantic.syncSets(
             appTags: await _mirroredAppTags?.call() ?? const {},
             knownApps: _knownKeyedApps,
-            mirrorDir: semanticMirrorDir,
+            segmentsDir: semanticMirrorDir,
             keyedDir: keyedVectorsMirrorDir,
             libraryTag: tag,
             libraryTags: _mirroredLibraryTags,
@@ -1492,20 +1463,8 @@ class LibraryManager {
   int? get peekedSemanticBytes => _peekedSemanticBytes;
   int? _peekedSemanticBytes;
 
-  /// Why the last light check offered nothing: the published vectors are
-  /// unreadable by the bundled engine.
-  SemanticEngineIncompatibleException? get peekedSemanticIncompatibility =>
-      _peekedSemanticIncompatibility;
-  SemanticEngineIncompatibleException? _peekedSemanticIncompatibility;
-
-  /// The library version the last light check found no vectors published for.
-  int? get peekedSemanticNotPublished => _peekedSemanticNotPublished;
-  int? _peekedSemanticNotPublished;
-
   Future<bool> peekPendingSemanticSearch() async {
     _peekedSemanticBytes = null;
-    _peekedSemanticIncompatibility = null;
-    _peekedSemanticNotPublished = null;
     if (_onlineLibraryTag == null) await peekLatestOnlineVersion();
     final readable = await _readableOnlineTag();
     final tag = readable.limited ? readable.tag : _onlineLibraryTag;
@@ -1520,14 +1479,11 @@ class LibraryManager {
       final pending = await semantic.peekSets(
         appTags: await _mirroredAppTags?.call() ?? const {},
         knownApps: _knownKeyedApps,
-        mirrorDir: semanticMirrorDir,
         keyedDir: keyedVectorsMirrorDir,
         libraryTag: tag,
         libraryTags: _mirroredLibraryTags,
       );
       _peekedSemanticBytes = semantic.peekedPendingBytes;
-      _peekedSemanticIncompatibility = semantic.peekedIncompatibility;
-      _peekedSemanticNotPublished = semantic.peekedNotPublished;
       return pending;
     } finally {
       semantic.dispose();
@@ -1943,102 +1899,6 @@ class LibraryManager {
           )
         : limitedPlan;
 
-    final settings = await _semanticSettings(locator);
-    final semantic =
-        semanticAssetsFactory?.call(_scheduler) ??
-        SemanticSearchAssets(mirrorReadOnly: mirrorReadOnly);
-    var semanticRecovered = false;
-    SmartSearchStatus semanticStatus;
-    SemanticEngineIncompatibleException? semanticIncompatibility;
-    try {
-      final semanticVersion = switch (plan.kind) {
-        LibraryUpdatePlanKind.none ||
-        LibraryUpdatePlanKind.blocked => local.dbVersion,
-        _ => plan.finalTargetVersion ?? local.dbVersion,
-      };
-      try {
-        // An Otzaria with a keyed catalogue installs its vectors by itself.
-        final appInstalls = (await _bundledSemanticCatalog(locator)).keyed;
-        semanticStatus = appInstalls
-            ? const SmartSearchStatus(state: SmartSearchState.notInUse)
-            : await semantic.assess(
-                mirrorDir: semanticMirrorDir,
-                dbPath: dbPath,
-                libraryVersion: semanticVersion,
-                vectorsRootPath: _semanticVectorsRoot(settings, dbPath),
-                preferencesReady:
-                    settings?.semanticSearchReadyPreferences ?? false,
-                needsBase: await _ownNeedsBase(),
-                onRecoveryVerified: () => semanticRecovered = true,
-              );
-        if (!semanticStatus.allClear) {
-          semanticIncompatibility =
-              semanticStatus.incompatibility
-                  as SemanticEngineIncompatibleException? ??
-              await semantic.incompatibility(
-                mirrorDir: semanticMirrorDir,
-                libraryVersion: semanticVersion,
-              );
-        }
-        // The drive holds vectors, for a newer Otzaria than the one here.
-        final needsNewerApp =
-            semanticIncompatibility == null &&
-            semanticStatus.needsDownload &&
-            semanticStatus.reason == SmartSearchReason.driveEmpty &&
-            KeyedMirrorRecord.load(keyedVectorsMirrorDir) != null;
-        if (needsNewerApp) {
-          semanticIncompatibility = SemanticEngineIncompatibleException(
-            lineTextVersion: kSemanticEngineText.lineTextVersion,
-            keyVersion: kSemanticEngineText.keyVersion,
-            reason: SemanticIncompatibilityReason.updateOtzaria,
-          );
-        }
-        if (semanticIncompatibility == null &&
-            (semanticStatus.installable ||
-                semanticStatus.state == SmartSearchState.installedVerified)) {
-          final reads = await _semanticTargetReadsText4(locator);
-          if (reads != true) {
-            semanticIncompatibility = SemanticEngineIncompatibleException(
-              lineTextVersion: kSemanticEngineText.lineTextVersion,
-              keyVersion: kSemanticEngineText.keyVersion,
-              reason: reads == null
-                  ? SemanticIncompatibilityReason.otzariaUnproven
-                  : SemanticIncompatibilityReason.updateOtzaria,
-            );
-          }
-        }
-        if (semanticIncompatibility != null) {
-          semanticStatus = semanticStatus.copyWith(
-            state: SmartSearchState.unsupported,
-            reason:
-                needsNewerApp ||
-                    semanticStatus.installable ||
-                    semanticStatus.state == SmartSearchState.installedVerified
-                ? SmartSearchReason.appCannotRead
-                : semanticStatus.reason,
-            incompatibility: semanticIncompatibility,
-          );
-        }
-      } on Exception catch (error) {
-        // No answer is not "up to date": the check says it did not run.
-        semanticStatus = SmartSearchStatus(
-          state: SmartSearchState.unverified,
-          reason: SmartSearchReason.checkFailed,
-          error: error,
-        );
-      }
-    } finally {
-      semantic.dispose();
-    }
-    await _cleanSemanticLegacyOnce(semanticStatus);
-    final semanticPending = semanticStatus.installable;
-    if (!isFreshInstall) {
-      await _recordSemanticState(
-        dbPath: dbPath,
-        settings: settings,
-        baseInstalled: semanticRecovered,
-      );
-    }
     return LibraryUpdateCheckResult(
       dbPath: dbPath,
       localVersion: local,
@@ -2049,15 +1909,7 @@ class LibraryManager {
       pendingCompanions: companions.pending,
       unavailableCompanions: companions.unavailable,
       mirroredCompanions: companions.mirrored,
-      semanticPending: semanticPending,
-      semanticConsentGranted: settings?.searchFeedbackGranted ?? false,
-      semanticByOtzaria:
-          semanticPending &&
-          semanticStatus.otzariaCanUpdate &&
-          (settings?.searchFeedbackGranted ?? false) &&
-          await _otzariaUpdatesSemantic(locator),
-      semanticStatus: semanticStatus,
-      semanticIncompatibility: semanticIncompatibility,
+      semanticStatus: await _semanticStatus(locator, dbPath),
       mirrorDownloadIncomplete: mirrorDownloadIncomplete,
       personalMirrorNeedsDownload: await _personalMirrorNeedsDownload(
         discoveryResult,
@@ -2068,142 +1920,38 @@ class LibraryManager {
     );
   }
 
-  /// What an install that wrote files but is not confirmed by the same check
-  /// as at the start must report; `null` when it is confirmed.
-  @visibleForTesting
-  static SmartSearchStatus? unconfirmedSemanticInstall(
-    SmartSearchStatus after,
-  ) {
-    if (after.allClear) return null;
-    return after.copyWith(
-      state: after.present.isNotEmpty ? SmartSearchState.partial : null,
-      reason: SmartSearchReason.verificationFailed,
-    );
-  }
-
-  /// A failed chain sets it; only a base install or a changed set clears it.
-  @visibleForTesting
-  static bool nextNeedsBase({
-    required SemanticMachineState? previous,
-    required int libraryVersion,
-    required String identityDigest,
-    bool chainFailed = false,
-    bool baseInstalled = false,
-  }) =>
-      chainFailed ||
-      (!baseInstalled &&
-          previous != null &&
-          previous.needsBase &&
-          previous.libraryVersion == libraryVersion &&
-          previous.identityDigest == identityDigest);
-
-  Future<bool> _ownNeedsBase() async =>
-      (await _stateStore.loadOwnSemanticState())?.needsBase ?? false;
-
-  /// Whether the target Otzaria reads text-4 vectors; `null` = version unknown.
-  Future<bool?> _semanticTargetReadsText4(LibraryDbLocator locator) async {
-    final launch = await locator.otzariaLaunchPath?.call();
-    final root = await locator.otzariaSettingsRoot(launch);
-    final readsText = OtzariaCapabilities.readsSemanticLineText4(
-      capabilities: root == null ? null : await OtzariaCapabilities.read(root),
-      launchPath: launch,
-      installedVersion: await _otzariaAppVersion?.call(),
-    );
-    final catalog = await _bundledSemanticCatalog(locator);
-    if (readsText == false || catalog.reads == false || catalog.keyed) {
-      return false;
-    }
-    return readsText == true && catalog.reads == true ? true : null;
-  }
-
-  Future<BundledSemanticCatalog> _bundledSemanticCatalog(
+  /// An Otzaria with a keyed catalogue takes its vectors from the drive by
+  /// itself; an older one that uses smart search has to be updated first.
+  Future<SmartSearchStatus> _semanticStatus(
     LibraryDbLocator locator,
-  ) async => bundledSemanticCatalog(
-    await locator.otzariaLaunchPath?.call(),
-    operatingSystem: _operatingSystem,
-  );
-
-  /// The installed app's own, current capabilities declare it updates its
-  /// smart search from the drive.
-  Future<bool> _otzariaUpdatesSemantic(LibraryDbLocator locator) async {
-    final launch = await locator.otzariaLaunchPath?.call();
-    final root = await locator.otzariaSettingsRoot(launch);
-    return OtzariaCapabilities.declaresSemanticFromMirror(
-      capabilities: root == null ? null : await OtzariaCapabilities.read(root),
-      launchPath: launch,
-      installedVersion: await _otzariaAppVersion?.call(),
-    );
-  }
-
-  /// Once per run, only when the drive already holds the catalogue's model
-  /// (ready or installed) and no mirror download runs: removes what the old
-  /// model design left behind.
-  Future<void> _cleanSemanticLegacyOnce(SmartSearchStatus status) async {
-    if (_legacyCleanupRan || mirrorReadOnly || _mirrorDownloadsActive > 0) {
-      return;
-    }
-    if (status.state != SmartSearchState.installedVerified &&
-        status.state != SmartSearchState.readyOnDrive) {
-      return;
-    }
+    String dbPath,
+  ) async {
+    const nothing = SmartSearchStatus(SmartSearchState.notInUse);
     try {
-      if (SemanticCatalogStore(semanticMirrorDir).load() == null) return;
-      _legacyCleanupRan = true;
-      await cleanSemanticLegacyLeftovers(
-        mirrorDir: semanticMirrorDir,
-        stateStore: _stateStore,
-        readOnly: mirrorReadOnly,
-        busy: () => _mirrorDownloadsActive > 0,
-      );
-    } on Exception {
-      // Best effort: leftovers must never fail the check.
-    }
-  }
-
-  /// Records this machine's smart-search set for the next download's plan;
-  /// only a machine that installs it from the drive (consent given) counts.
-  Future<void> _recordSemanticState({
-    required String dbPath,
-    required OtzariaSettings? settings,
-    bool chainFailed = false,
-    bool baseInstalled = false,
-  }) async {
-    try {
-      if (settings == null) return;
-      if (!settings.searchFeedbackGranted) {
-        await _stateStore.recordOwnSemanticState(null);
-        return;
-      }
-      final live = (await SemanticSearchAssets.readInstalledSets(
-        p.join(_semanticVectorsRoot(settings, dbPath), 'vectors'),
-      )).firstOrNull;
-      final family = live == null
+      if (KeyedMirrorRecord.load(keyedVectorsMirrorDir) == null) return nothing;
+      final launch = await locator.otzariaLaunchPath?.call();
+      if (launch == null) return nothing;
+      final root = await locator.otzariaSettingsRoot(launch);
+      final settings = root == null
           ? null
-          : live.windows
-          ? SemanticVectorsFamily.windows
-          : SemanticVectorsFamily.legacy;
-      final version = live?.libraryVersion ?? 0;
-      final identity = live?.identityDigest ?? '';
-      final previous = await _stateStore.loadOwnSemanticState();
-      final needsBase = nextNeedsBase(
-        previous: previous,
-        libraryVersion: version,
-        identityDigest: identity,
-        chainFailed: chainFailed,
-        baseInstalled: baseInstalled,
+          : await locator.settingsReader.read(root);
+      final current = File(
+        p.join(_semanticVectorsRoot(settings, dbPath), 'vectors', 'CURRENT'),
       );
-      await _stateStore.recordOwnSemanticState(
-        SemanticMachineState(
-          supportsWindows: true,
-          family: family,
-          libraryVersion: version,
-          identityDigest: identity,
-          needsBase: needsBase,
-          generation: SemanticModelGeneration.catalog,
-        ),
-      );
-    } on Exception {
-      // Best effort: a failed record must not fail the check or the install.
+      if (!(settings?.semanticSearchReadyPreferences ?? false) &&
+          !await current.exists()) {
+        return nothing;
+      }
+      return switch (await bundlesKeyedCatalog(
+        launch,
+        operatingSystem: _operatingSystem,
+      )) {
+        true => nothing,
+        false => const SmartSearchStatus(SmartSearchState.unsupported),
+        null => const SmartSearchStatus(SmartSearchState.unverified),
+      };
+    } on Exception catch (error) {
+      return SmartSearchStatus(SmartSearchState.unverified, error: error);
     }
   }
 
@@ -2599,83 +2347,6 @@ class LibraryManager {
       onStateWarning?.call(e);
     }
 
-    if (companions.storageFailure == null &&
-        check.semanticPending &&
-        check.semanticConsentGranted) {
-      final name = AppL10n.strings.libraryDomain.companionSemanticName;
-      try {
-        final settings = await _semanticSettings();
-        if (!(settings?.searchFeedbackGranted ?? false)) {
-          throw StateError(
-            AppL10n.strings.libraryDomain.semanticConsentRequired,
-          );
-        }
-        await _throwIfOtzariaRunning();
-        final semantic =
-            semanticAssetsFactory?.call(_scheduler) ??
-            SemanticSearchAssets(
-              engineFactory: semanticEngineFactory,
-              mirrorReadOnly: mirrorReadOnly,
-            );
-        var baseInstalled = false;
-        try {
-          final version = await _versionReader.readInIsolate(dbPath);
-          try {
-            baseInstalled = await semantic.install(
-              mirrorDir: semanticMirrorDir,
-              dbPath: dbPath,
-              libraryVersion: version.dbVersion,
-              vectorsRootPath: _semanticVectorsRoot(settings, dbPath),
-              targetReadsLineText4: await _semanticTargetReadsText4(_locator),
-              beforeActivate: _throwIfOtzariaRunning,
-              onStage: (stage) => onProgress?.call(
-                LibraryApplyProgress(
-                  stage: LibraryApplyStage.installingCompanions,
-                  statusText: stage,
-                ),
-              ),
-              isCancelled: isCancelled,
-            );
-          } finally {
-            await _recordSemanticState(
-              dbPath: dbPath,
-              settings: settings,
-              baseInstalled: baseInstalled,
-            );
-          }
-          await _throwIfOtzariaRunning();
-          final launch = await _locator.otzariaLaunchPath?.call();
-          final root = await _locator.otzariaSettingsRoot(launch);
-          if (root == null ||
-              !await const OtzariaSettingsWriter().finishSemanticInstall(
-                dataRootPath: root,
-              )) {
-            throw StateError(
-              AppL10n.strings.libraryDomain.semanticSettingsWriteFailed,
-            );
-          }
-          // A successful write is not proof: the same check as at the start,
-          // against the app and the refreshed preferences.
-          final after = await semantic.assess(
-            mirrorDir: semanticMirrorDir,
-            dbPath: dbPath,
-            libraryVersion: version.dbVersion,
-            vectorsRootPath: _semanticVectorsRoot(settings, dbPath),
-            preferencesReady:
-                (await _semanticSettings())?.semanticSearchReadyPreferences ??
-                false,
-          );
-          final unconfirmed = unconfirmedSemanticInstall(after);
-          if (unconfirmed != null) {
-            throw SmartSearchVerificationException(unconfirmed);
-          }
-        } finally {
-          semantic.dispose();
-        }
-      } catch (error) {
-        onCompanionWarning?.call(name, error);
-      }
-    }
     onProgress?.call(const LibraryApplyProgress(stage: LibraryApplyStage.done));
     return booksTouched;
   }

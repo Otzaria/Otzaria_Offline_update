@@ -312,24 +312,15 @@ void main() {
     test(
         'aligns logical clocks without expiring active machines (source $year)',
         () async {
-      Map<String, Object?> semantic(String name, int version, String seen) => {
-            'supportsWindows': true,
-            'family': 'none',
-            'libraryVersion': version,
-            'identityDigest': name,
-            'seen': seen,
-          };
       const targetTime = '2026-01-01T00:00:00.000Z';
       final sourceTime = '$year-01-01T00:00:00.000Z';
       save(drive, 'library_state.json', {
         'knownDbVersions': {'online': 4},
         'knownDbVersionsSeen': {'online': targetTime},
-        'semanticMachines': {'online': semantic('online', 4, targetTime)},
       });
       save(machine, 'library_state.json', {
         'knownDbVersions': {'offline': 8},
         'knownDbVersionsSeen': {'offline': sourceTime},
-        'semanticMachines': {'offline': semantic('offline', 8, sourceTime)},
       });
 
       await paths.seedStateFromMachine();
@@ -337,11 +328,6 @@ void main() {
       final store = LibraryStateStore.inDir(paths.stateFilesDir);
       expect(await store.lowestKnownDbVersion(), 4);
       expect((await store.liveRegisteredMachines()).map((m) => m.key).toSet(),
-          {'online', 'offline'});
-      expect(
-          (await store.liveSemanticStates())
-              .map((m) => m.identityDigest)
-              .toSet(),
           {'online', 'offline'});
       expect(load('library_state.json')['knownDbVersionsSeen']['offline'],
           targetTime);
@@ -452,11 +438,6 @@ void main() {
         },
         {
           'knownDbVersionsNames': {'offline': 42}
-        },
-        {
-          'semanticMachines': {
-            'offline': {'supportsWindows': 'broken'}
-          }
         },
       ]
     ),

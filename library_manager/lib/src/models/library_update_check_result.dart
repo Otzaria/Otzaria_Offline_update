@@ -1,11 +1,7 @@
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
 import '../services/companion_assets.dart';
-import '../services/semantic_search_assets.dart'
-    show
-        SemanticEngineIncompatibleException,
-        SmartSearchState,
-        SmartSearchStatus;
+import '../services/semantic_status.dart';
 
 /// תוצאת בדיקת עדכון למסד (ה-DB).
 ///
@@ -27,11 +23,7 @@ class LibraryUpdateCheckResult {
     this.pendingCompanions = const {},
     this.unavailableCompanions = const {},
     this.mirroredCompanions = const {},
-    this.semanticPending = false,
-    this.semanticConsentGranted = false,
-    this.semanticByOtzaria = false,
     this.semanticStatus,
-    this.semanticIncompatibility,
     this.mirrorDownloadIncomplete = false,
     this.personalMirrorNeedsDownload = false,
     this.readableDbSchemaVersion,
@@ -60,16 +52,8 @@ class LibraryUpdateCheckResult {
   /// ההבחנה הזו "אין מה להתקין" ו"לא הובא דבר" נראו זהים בלוג (issue #33).
   final Set<CompanionAsset> mirroredCompanions;
 
-  final bool semanticPending;
-  final bool semanticConsentGranted;
-
-  /// Otzaria declares `semanticFromMirror` and would take this update after
-  /// a hand-off; a first install is never its.
-  final bool semanticByOtzaria;
-
-  /// What the smart-search check found, state by state; `null` = it did not
-  /// run. Only [SmartSearchStatus.allClear] means nothing is left to do:
-  /// [semanticPending] being false never does.
+  /// What the smart-search check found; `null` = it did not run. Only
+  /// [SmartSearchStatus.allClear] means nothing is left to do.
   final SmartSearchStatus? semanticStatus;
 
   SmartSearchState get semanticState =>
@@ -77,9 +61,6 @@ class LibraryUpdateCheckResult {
 
   bool get semanticAllClear => semanticStatus?.allClear ?? false;
 
-  /// Why the drive's smart-search vectors cannot install here; they are not
-  /// offered while it is set.
-  final SemanticEngineIncompatibleException? semanticIncompatibility;
   final bool mirrorDownloadIncomplete;
 
   /// The mirror cannot update the lowest registered version to its newest
@@ -88,9 +69,7 @@ class LibraryUpdateCheckResult {
   final int? readableDbSchemaVersion;
   final bool needsNewerOtzaria;
 
-  bool get companionsPending =>
-      pendingCompanions.isNotEmpty ||
-      (semanticPending && semanticConsentGranted);
+  bool get companionsPending => pendingCompanions.isNotEmpty;
 
   /// הגרסה הגבוהה ביותר שיש במראה — מה שהמסד אמור להגיע אליו.
   final int? latestVersion;

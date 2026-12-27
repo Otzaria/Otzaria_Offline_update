@@ -2,8 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:library_manager/library_manager.dart'
-    show LibraryStateStore, SemanticMachineState;
+import 'package:library_manager/library_manager.dart' show LibraryStateStore;
 import 'package:otzaria_downloads/otzaria_downloads.dart';
 import 'package:path/path.dart' as p;
 
@@ -171,7 +170,6 @@ class _StateRecords {
           'knownDbVersionsSeen',
           'knownDbVersionsLocalTime',
           'knownDbVersionsNames',
-          'semanticMachines',
         ],
       'custom_apps_announced.json' => const ['announced'],
       'notices_seen.json' => const ['seen'],
@@ -239,11 +237,6 @@ class _StateRecords {
               if (names[key] != null) 'name': names[key],
             });
           }
-        }
-        for (final MapEntry(:key, :value)
-            in _machines(json['semanticMachines']).entries) {
-          require(SemanticMachineState.fromJson(value) != null);
-          if (value is Map) add(['semanticMachines', key], value);
         }
       case 'otzaria_install_state.json':
         require(json['appVersion'] == null || json['appVersion'] is String);
@@ -356,11 +349,8 @@ class _StateRecords {
     };
   }
 
-  static String? _clockGroup(String key) => key.startsWith('["known",')
-      ? 'known'
-      : key.startsWith('["semanticMachines",')
-          ? 'semantic'
-          : null;
+  static String? _clockGroup(String key) =>
+      key.startsWith('["known",') ? 'known' : null;
 
   static Map<String, DateTime> _clocks(Map<String, dynamic> records) {
     final clocks = <String, DateTime>{};

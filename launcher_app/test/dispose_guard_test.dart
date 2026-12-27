@@ -59,7 +59,6 @@ void main() {
   group('SearchFeedbackController after dispose', () {
     test('every action is a no-op and nothing is notified', () async {
       var sources = 0;
-      var consents = 0;
       final c = SearchFeedbackController(
         transport: SearchFeedbackTransport(
           p.join(temp.path, 'outbox'),
@@ -69,16 +68,11 @@ void main() {
           sources++;
           return null;
         },
-        grantConsent: () async {
-          consents++;
-          return ConsentWrite.granted;
-        },
       );
       var notified = 0;
       c.addListener(() => notified++);
       c.dispose();
 
-      expect(await c.grantConsent(), ConsentWrite.failed);
       expect(await c.pendingToCollect(), 0);
       expect(await c.synchronize(), isNull);
       expect(await c.collect(), 0);
@@ -86,7 +80,6 @@ void main() {
       await c.refreshOutbox();
 
       expect(sources, 0);
-      expect(consents, 0);
       expect(notified, 0);
     });
 

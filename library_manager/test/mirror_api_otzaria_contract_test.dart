@@ -30,9 +30,11 @@ void main() {
   const fixtureDir = 'test/fixtures/mirror_api_otzaria';
   const tag = 'v40-20261201064231';
   const libraryVersion = 40;
-  const prefix = 'vectors-qa491-';
+  const prefix = 'vectors-qa-m-keyed-';
   const manifestName = 'otzaria-vectors-0e87cbd9-v40-base.manifest.json';
-  const segmentName = 'otzaria-vectors-0e87cbd9-v40-base.oxv.zst';
+  const indexName = 'otzaria-vectors-0e87cbd9-v40-base.ivf.faiss.zst';
+  const keyedDir = 'semantic-keyed';
+  const vectorsDir = '$tag-0123456789ab';
   const linksJson = '{"version":1,"authors":{"דוגמה":"bio-1"}}';
 
   late Directory root;
@@ -55,7 +57,7 @@ void main() {
     utf8.encode('${const JsonEncoder.withIndent('  ').convert(json)}\n'),
   );
 
-  Future<void> buildDrive({bool split = false}) async {
+  Future<void> buildDrive() async {
     put('library/assets/$tag/seforim.db.zst', utf8.encode('DB'));
     putJson('library/releases.json', {
       'formatVersion': 1,
@@ -76,54 +78,45 @@ void main() {
       ],
     });
 
-    const parts = ['SEGM', 'ENT'];
-    final segments = [
-      if (split)
-        for (final (i, part) in parts.indexed)
-          (name: '$segmentName.part-00$i', bytes: utf8.encode(part))
-      else
-        (name: segmentName, bytes: utf8.encode('SEGMENT')),
-    ];
-    for (final segment in segments) {
-      put('semantic/$tag/vectors/${segment.name}', segment.bytes);
-    }
-    final manifest =
-        jsonDecode(File('test/fixtures/qa491.manifest.json').readAsStringSync())
-            as Map<String, dynamic>;
-    manifest
-      ..['toLibraryVersion'] = libraryVersion
-      ..['libraryReleaseTag'] = tag
-      ..['files'] = [
-        for (final segment in segments)
-          {
-            'file': segment.name,
-            if (!split) 'compression': 'zstd',
-            'size': segment.bytes.length,
-            'sha256': hashOf(segment.bytes),
-          },
-      ];
-    final manifestBytes = putJson(
-      'semantic/$tag/vectors/$manifestName',
-      manifest,
-    );
-    final plan = {
-      'generation': 'catalog',
-      'family': 'windows',
-      'kind': 'base',
-      'releasePrefix': prefix,
-      'libraryTag': tag,
-      'libraryVersion': libraryVersion,
-      'identityDigest': manifest['identityDigest'],
-      'vectorsFolder': 'vectors',
-      'base': {
-        'name': manifestName,
-        'size': manifestBytes.length,
-        'sha256': hashOf(manifestBytes),
-      },
+    const parts = {
+      '$indexName.part-000': 'INDEX-0',
+      '$indexName.part-001': 'INDEX-1',
+      'otzaria-vectors-0e87cbd9-v40-base.ivf.rot': 'ROTATION',
+      'keys.olk': 'KEYS',
+      'keys.oka': 'ADDRESSES',
     };
-    putJson('semantic/semantic.json', {
-      ...plan,
-      'plans': [plan],
+    final assets = {
+      for (final MapEntry(:key, :value) in parts.entries)
+        key: put('$keyedDir/$vectorsDir/$key', utf8.encode(value)),
+    };
+    final manifest = putJson('$keyedDir/$vectorsDir/$manifestName', {
+      'kind': 'base',
+      'toLibraryVersion': libraryVersion,
+      'libraryReleaseTag': tag,
+      'files': [
+        for (final MapEntry(:key, :value) in assets.entries)
+          if (key.startsWith(indexName))
+            {'file': key, 'size': value.length, 'sha256': hashOf(value)},
+      ],
+    });
+    putJson('$keyedDir/semantic-keyed.json', {
+      'formatVersion': 1,
+      'apps': <String, String>{},
+      'files': <Object>[],
+      'releases': [
+        {
+          'tag': '$prefix$tag',
+          'libraryTag': tag,
+          'folder': vectorsDir,
+          'assets': [
+            for (final MapEntry(:key, :value) in {
+              manifestName: manifest,
+              ...assets,
+            }.entries)
+              {'name': key, 'size': value.length, 'sha256': hashOf(value)},
+          ],
+        },
+      ],
     });
 
     final dictionary = put('companions/lexical.db', utf8.encode('DICT'));
@@ -244,37 +237,6 @@ void main() {
     expectFixture('mirror', mirror);
   });
 
-  test('a split segment drive matches its saved fixture', () async {
-    final single = mirror;
-    mirror = p.join(root.path, 'mirror-split');
-    try {
-      await buildDrive(split: true);
-      expectFixture('mirror-split', mirror);
-      final names = [
-        for (final a
-            in (jsonDecode(
-                          drive(
-                            'api/Otzaria/SeforimLibrary/releases.json',
-                          ).readAsStringSync(),
-                        )
-                        as List)
-                    .cast<Map>()
-                    .firstWhere(
-                      (r) => (r['tag_name'] as String).startsWith('vectors-'),
-                    )['assets']
-                as List)
-          (a as Map)['name'],
-      ];
-      expect(names, [
-        manifestName,
-        '$segmentName.part-000',
-        '$segmentName.part-001',
-      ]);
-    } finally {
-      mirror = single;
-    }
-  });
-
   group('read as Otzaria reads it', () {
     late Map<String, dynamic> index;
     late Map<String, ({String path, int size, String? sha256})> files;
@@ -363,9 +325,8 @@ void main() {
       _ => null,
     };
 
-    test('SemanticVectorsReleaseLocator finds and verifies the base', () {
+    test('the vectors base is found by its tag, and every file verified', () {
       final releases = releasesOf(MirrorApiIndexWriter.libraryRepositorySlug);
-      // libraryTagFor: the first `^v(\d+)-` tag of the version.
       final libraryTag = releases
           .map((r) => r['tag_name'] as String)
           .firstWhere(
@@ -373,7 +334,6 @@ void main() {
           );
       expect(libraryTag, tag);
 
-      // releases/tags/<anchor prefix><library tag>
       final release = releases.singleWhere(
         (r) => r['tag_name'] == '$prefix$libraryTag',
       );
@@ -398,16 +358,13 @@ void main() {
       expect(manifest['libraryReleaseTag'], libraryTag);
       for (final entry in (manifest['files'] as List).cast<Map>()) {
         final name = entry['file'] as String;
-        // _isPlainFileName
         expect(p.basename(name), name);
         expect(name.contains(RegExp(r'[/\\:\x00]')), isFalse);
         final asset = assets[name]!;
         final file = download(asset['browser_download_url'] as String);
-        // A single segment is read straight from the drive and checked.
         expect(file.size, entry['size']);
         expect(hashOf(file.file.readAsBytesSync()), entry['sha256']);
         expect(digestOf(asset), entry['sha256']);
-        expect(file.file.path.endsWith('.zst'), name.endsWith('.zst'));
       }
     });
 

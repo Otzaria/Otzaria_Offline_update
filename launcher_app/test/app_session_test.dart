@@ -1087,24 +1087,19 @@ void main() {
     test('הודעות הספרייה שדורשות פעולה מגיעות לבית', () async {
       final s = session();
       s.otzaria.currentVersion = '0.9.90';
-      await s.loadSemanticConsentAnswer();
       final l = s.library
         ..status = LibraryModuleStatus.updateAvailable
-        ..unavailableCompanions = {CompanionAsset.talmud}
-        ..semanticPending = true;
+        ..unavailableCompanions = {CompanionAsset.talmud};
       var m = homeViewModelOf(s);
       expect(m.libraryMissingNames, l.unavailableCompanionNames);
-      expect(m.semanticConsent, isTrue);
       expect(m.libraryNotFound, isFalse);
       expect(m.libraryElsewhereFrom, isNull);
 
       l
         ..unavailableCompanions = const {}
-        ..semanticConsentGranted = true
         ..status = LibraryModuleStatus.needsManualPath;
       m = homeViewModelOf(s);
       expect(m.libraryMissingNames, isNull);
-      expect(m.semanticConsent, isFalse);
       expect(m.libraryNotFound, isTrue);
 
       l
@@ -1360,330 +1355,6 @@ void main() {
       expect(await s.confirmClose(), isTrue);
       expect(prompts.calls, ['confirmClose', 'confirmClose']);
       expect(prompts.closeDownloading, [false, false]);
-    });
-
-    group('החלון על החיפוש החכם לפני "עדכון המחשב הזה"', () {
-      const answered = NoticesSeenStore.semanticConsentAnswered;
-
-      AppSession withPendingConsent(MemoryNoticesStore notices) {
-        final s = session(notices: notices);
-        s.otzaria.currentVersion = '0.9.90';
-        s.library
-          ..status = LibraryModuleStatus.updateAvailable
-          ..semanticPending = true;
-        return s;
-      }
-
-      test('לא בעלייה; שואל בלחיצה, ו"המשך בלי" משקיט את הבית', () async {
-        final notices = MemoryNoticesStore(
-          seen: {NoticesSeenStore.errorReportsIntro},
-        );
-        final s = withPendingConsent(notices)..start();
-        await s.otzaria.ensureChecked();
-        await s.loadSemanticConsentAnswer();
-        s.otzaria.currentVersion = '0.9.90';
-        await waitFor(() => s.plugins.status != PluginsModuleStatus.loading);
-        expect(prompts.calls, isNot(contains('askSemantic')));
-        expect(homeViewModelOf(s).semanticConsent, isTrue);
-
-        await s.updateHere(const [GuidanceItem.library]);
-        expect(prompts.calls, contains('askSemantic'));
-        expect(notices.marked, [answered]);
-        expect(s.tasks.hasTask, isTrue);
-        expect(s.semanticConsentUnanswered, isFalse);
-        expect(homeViewModelOf(s).semanticConsent, isFalse);
-        expect(
-          guidanceFactsFromSession(s).semanticConsentRequired,
-          isFalse,
-        );
-      });
-
-      test('תשובה שנשמרה במחשב הזה — אינו שואל שוב, והבית שקט', () async {
-        final notices = MemoryNoticesStore(
-          seen: {NoticesSeenStore.errorReportsIntro, answered},
-        );
-        final s = withPendingConsent(notices)..start();
-        await waitFor(() => !s.semanticConsentUnanswered);
-        expect(homeViewModelOf(s).semanticConsent, isFalse);
-        await s.updateHere(const [GuidanceItem.library]);
-        expect(prompts.calls, isNot(contains('askSemantic')));
-        await waitFor(() => s.plugins.status != PluginsModuleStatus.loading);
-      });
-
-      test('"חזרה" — שום דבר לא מתחיל ולא נרשם', () async {
-        final notices = MemoryNoticesStore();
-        final s = withPendingConsent(notices);
-        prompts.semanticAnswer = null;
-        await s.updateHere(const [GuidanceItem.library]);
-        expect(s.tasks.hasTask, isFalse);
-        expect(notices.marked, isEmpty);
-        expect(s.semanticConsentUnanswered, isTrue);
-      });
-
-      test('עדכון שהתחיל בזמן הבדיקה — לא זורק ולא פותח משימה שנייה (#384)',
-          () async {
-        final gate = Completer<void>();
-        final notices = _GatedNoticesStore(gate.future);
-        final s = withPendingConsent(notices);
-        final pending = s.updateHere(const [GuidanceItem.library]);
-        await Future<void>.delayed(Duration.zero);
-        final id = s.tasks.startUpdateHere(const [GuidanceItem.library]);
-        gate.complete();
-        await pending;
-
-        expect(s.tasks.isCurrentUpdate(id), isTrue);
-        expect(prompts.calls, isNot(contains('askSemantic')));
-      });
-
-      test('שתי לחיצות בזמן קריאת ההסכמה שואלות ורושמות תשובה פעם אחת',
-          () async {
-        final gate = Completer<void>();
-        final notices = _GatedNoticesStore(gate.future);
-        final s = withPendingConsent(notices);
-        final first = s.updateHere(const [GuidanceItem.library]);
-        final second = s.answerSemanticConsent();
-        gate.complete();
-        await Future.wait([first, second]);
-
-        expect(
-            prompts.calls.where((call) => call == 'askSemantic'), hasLength(1));
-        expect(notices.marked, [answered]);
-      });
-
-      test('הסכמה שלא נכתבה (אין אוצריא לכתוב אליה) — לא נרשמת', () async {
-        final notices = MemoryNoticesStore();
-        final s = withPendingConsent(notices);
-        prompts.semanticAnswer = true;
-        await s.updateHere(const [GuidanceItem.library]);
-        await waitFor(() => s.tasks.current?.isFinished ?? true);
-        expect(notices.marked, isEmpty);
-        expect(s.semanticConsentUnanswered, isTrue);
-      });
-
-      test('כונן לקריאה בלבד — אותו חלון, והתשובה ב-stateFilesDir', () async {
-        // כמו AppPaths בכונן מוגן: המצב במחשב, הכונן (dataDir) נשאר כמו שהוא.
-        final drive = Directory(p.join(tempDir.path, 'drive'))..createSync();
-        final machine = Directory(p.join(tempDir.path, 'machine'))
-          ..createSync();
-        final s = AppSession(
-          dataDir: drive.path,
-          stateDir: machine.path,
-          settings: settings,
-          prompts: prompts,
-          readOnly: true,
-          runningLocator: const _NeverRunningLocator(),
-          otzariaLauncher: const _FailingLauncher(),
-          otzariaManager: _linuxOtzaria(
-            dataDir: drive.path,
-            stateDir: machine.path,
-            launcher: const _FailingLauncher(),
-          ),
-        );
-        sessions.add(s);
-        s.otzaria.currentVersion = '0.9.90';
-        s.library
-          ..status = LibraryModuleStatus.updateAvailable
-          ..semanticPending = true;
-        await s.updateHere(const [GuidanceItem.library]);
-        expect(prompts.calls, contains('askSemantic'));
-
-        final file = File(p.join(s.stateFilesDir, 'notices_seen.json'));
-        expect(p.isWithin(machine.path, file.path), isTrue);
-        expect(await file.readAsString(), contains(answered));
-        expect(
-            await NoticesSeenStore(s.stateFilesDir).hasSeen(answered), isTrue);
-        expect(
-          drive.listSync(recursive: true).whereType<File>().map(
-                (f) => p.basename(f.path),
-              ),
-          isNot(contains('notices_seen.json')),
-        );
-        await waitFor(() => s.tasks.current?.isFinished ?? true);
-      });
-
-      group('רק החיפוש החכם בכונן', () {
-        AppSession semanticOnly(MemoryNoticesStore notices) {
-          final s = session(notices: notices);
-          s.otzaria
-            ..currentVersion = '0.9.90'
-            ..status = OtzariaModuleStatus.upToDate;
-          s.library
-            ..status = LibraryModuleStatus.upToDate
-            ..semanticPending = true;
-          s.plugins.status = PluginsModuleStatus.ready;
-          return s;
-        }
-
-        test('לפני שהתשובה נקראה — הבית שקט, בלי "עדכון" שמהבהב', () async {
-          final s = semanticOnly(MemoryNoticesStore(seen: {answered}));
-          expect(homeViewModelOf(s).guidance.hereItems, isEmpty);
-          await s.loadSemanticConsentAnswer();
-          expect(homeViewModelOf(s).guidance.hereItems, isEmpty);
-
-          final fresh = semanticOnly(MemoryNoticesStore());
-          expect(homeViewModelOf(fresh).guidance.hereItems, isEmpty);
-          await fresh.loadSemanticConsentAnswer();
-          expect(homeViewModelOf(fresh).guidance.hereItems, [
-            GuidanceItem.library,
-          ]);
-        });
-
-        for (final (write, recorded) in [
-          (ConsentWrite.blocked, true),
-          (ConsentWrite.failed, false),
-        ]) {
-          test('${write.name} — במשימה הסיבה; נרשם רק כשחסום', () async {
-            final notices = MemoryNoticesStore();
-            final s = AppSession(
-              dataDir: tempDir.path,
-              stateDir: tempDir.path,
-              settings: settings,
-              prompts: prompts,
-              runningLocator: const _NeverRunningLocator(),
-              noticesStore: notices,
-              otzariaLauncher: const _FailingLauncher(),
-              otzariaManager: _linuxOtzaria(
-                dataDir: tempDir.path,
-                stateDir: tempDir.path,
-                launcher: const _FailingLauncher(),
-              ),
-              searchFeedback: SearchFeedbackController(
-                transport: SearchFeedbackTransport(p.join(tempDir.path, 'sf')),
-                resolveSource: () async => null,
-                grantConsent: () async => write,
-              ),
-            );
-            sessions.add(s);
-            s.otzaria
-              ..currentVersion = '0.9.90'
-              ..status = OtzariaModuleStatus.upToDate;
-            s.library
-              ..status = LibraryModuleStatus.upToDate
-              ..semanticPending = true;
-            prompts.semanticAnswer = true;
-            await s.updateHere(const [GuidanceItem.library]);
-            await waitFor(() => s.tasks.current?.isFinished ?? false);
-
-            final t = AppL10n.strings.libraryDomain;
-            expect(notices.marked, recorded ? [answered] : isEmpty);
-            final task = s.tasks.current! as UpdateHereTask;
-            expect(task.outcomes[GuidanceItem.library], StageOutcome.skipped);
-            expect(
-              task.libraryNote,
-              recorded ? t.semanticConsentBlocked : t.semanticConsentNotSaved,
-            );
-          });
-        }
-
-        test('חסימת שרת — הודעה מפורשת, התשובה נרשמת, ובמשימה הסיבה', () async {
-          final notices = MemoryNoticesStore();
-          final s = AppSession(
-            dataDir: tempDir.path,
-            stateDir: tempDir.path,
-            settings: settings,
-            prompts: prompts,
-            runningLocator: const _NeverRunningLocator(),
-            noticesStore: notices,
-            otzariaLauncher: const _FailingLauncher(),
-            otzariaManager: _linuxOtzaria(
-              dataDir: tempDir.path,
-              stateDir: tempDir.path,
-              launcher: const _FailingLauncher(),
-            ),
-            searchFeedback: SearchFeedbackController(
-              transport: SearchFeedbackTransport(p.join(tempDir.path, 'sf')),
-              resolveSource: () async => null,
-              grantConsent: () async => ConsentWrite.blocked,
-            ),
-          );
-          sessions.add(s);
-          s.otzaria
-            ..currentVersion = '0.9.90'
-            ..status = OtzariaModuleStatus.upToDate;
-          s.library
-            ..status = LibraryModuleStatus.upToDate
-            ..semanticPending = true;
-          prompts.semanticAnswer = true;
-          await s.updateHere(const [GuidanceItem.library]);
-          await waitFor(() => s.tasks.current?.isFinished ?? false);
-
-          expect(notices.marked, [answered]);
-          expect(s.semanticConsentUnanswered, isFalse);
-          final task = s.tasks.current! as UpdateHereTask;
-          expect(task.outcomes[GuidanceItem.library], StageOutcome.skipped);
-          expect(
-            task.libraryNote,
-            AppL10n.strings.libraryDomain.semanticConsentBlocked,
-          );
-        });
-
-        test('בלי אוצריא — בלי הודעה, והכפתור אינו מריץ את המתקין', () async {
-          final notices = MemoryNoticesStore();
-          final s = session(notices: notices);
-          s.otzaria.status = OtzariaModuleStatus.updateAvailable;
-          s.library
-            ..status = LibraryModuleStatus.upToDate
-            ..semanticPending = true;
-          await s.loadSemanticConsentAnswer();
-          expect(homeViewModelOf(s).semanticConsent, isFalse);
-          await s.answerSemanticConsent();
-          expect(s.tasks.hasTask, isFalse);
-          expect(prompts.calls, isEmpty);
-        });
-
-        test('הגיבור מציע "עדכון המחשב הזה" עם החיפוש החכם, בלי הודעה כפולה',
-            () async {
-          final s = semanticOnly(MemoryNoticesStore());
-          await s.loadSemanticConsentAnswer();
-          final m = homeViewModelOf(s);
-          expect(m.guidance.primary, GuidancePrimary.updateHere);
-          expect(m.guidance.hereItems, [GuidanceItem.library]);
-          expect(
-            m.driveCompanionNames,
-            AppL10n.strings.libraryDomain.companionSemanticName,
-          );
-          expect(m.semanticConsent, isFalse);
-          expect(m.libraryTile, TileStatus.updateHere);
-          expect(prompts.calls, isNot(contains('askSemantic')));
-        });
-
-        test('"המשך בלי" מהגיבור — בלי משימה, והבית שקט', () async {
-          final notices = MemoryNoticesStore();
-          final s = semanticOnly(notices);
-          await s.loadSemanticConsentAnswer();
-          await s.updateHere(homeViewModelOf(s).guidance.hereItems);
-          expect(prompts.calls, ['askSemantic']);
-          expect(notices.marked, [answered]);
-          expect(s.tasks.hasTask, isFalse);
-          final m = homeViewModelOf(s);
-          expect(m.guidance.hereItems, isEmpty);
-          expect(m.semanticConsent, isFalse);
-          expect(m.libraryTile, TileStatus.upToDate);
-        });
-
-        test('הכפתור שבהודעה פותח את אותו חלון', () async {
-          final notices = MemoryNoticesStore();
-          final s = semanticOnly(notices);
-          await s.answerSemanticConsent();
-          expect(prompts.calls, ['askSemantic']);
-          expect(notices.marked, [answered]);
-        });
-
-        test('עדכון לבד: בלי חלון, והגיבור עדיין מציע אחריו', () async {
-          await settings.update(
-            settings.settings.copyWith(autoInstall: true),
-          );
-          final s = semanticOnly(MemoryNoticesStore());
-          await s.loadSemanticConsentAnswer();
-          // ההתקנה האוטומטית מחילה רק "עדכון"; החיפוש החכם אינו כזה בלי הסכמה.
-          expect(s.library.status, LibraryModuleStatus.upToDate);
-          expect(prompts.calls, isNot(contains('askSemantic')));
-          expect(
-            homeViewModelOf(s).guidance.primary,
-            GuidancePrimary.updateHere,
-          );
-        });
-      });
     });
 
     test('"נסה שוב" כשאין עוד מה להתקין — חוזרים לבית, לא כפתור מת', () async {
@@ -3877,19 +3548,6 @@ void main() {
   });
 }
 
-/// קריאת ההסכמה נתקעת עד [gate] — חלון הזמן שבו משימה אחרת יכולה להתחיל.
-class _GatedNoticesStore extends MemoryNoticesStore {
-  _GatedNoticesStore(this.gate);
-
-  final Future<void> gate;
-
-  @override
-  Future<bool> hasSeen(String key) async {
-    await gate;
-    return super.hasSeen(key);
-  }
-}
-
 /// הורדת לאנצ'ר מדומה: מתקדמת בצעדים, בודקת עצירה בין צעד לצעד, ומסתיימת
 /// רק כשהבדיקה משחררת את [gate]. [ready] — גרסה שכבר יושבת במראה.
 class _SteppedLauncher implements LauncherSelfUpdater {
@@ -4061,17 +3719,6 @@ class _FakePrompts implements SessionPrompts {
 
   @override
   void notifyNoSyncSelection() => calls.add('noSyncSelection');
-
-  @override
-  Future<bool> confirmSemanticConsent() async => false;
-
-  bool? semanticAnswer = false;
-
-  @override
-  Future<bool?> askSemanticConsentBeforeUpdate() async {
-    calls.add('askSemantic');
-    return semanticAnswer;
-  }
 
   @override
   Future<bool> confirmLibraryReindex() async => false;

@@ -27,7 +27,6 @@ import 'drive_notice.dart';
 import 'online_check.dart';
 import 'otzaria_library_handoff.dart';
 import 'progress_notifier.dart';
-import 'smart_search_note.dart';
 import 'stage_clock.dart';
 
 enum LibraryModuleStatus {
@@ -61,11 +60,9 @@ typedef LibraryOnlineAnswers = ({
   bool semanticPending,
   String? semanticCheckError,
   bool semanticChecked,
-  int? semanticNotPublished,
   int? downloadBytesBound,
   int? semanticBytes,
   bool readableMirrorCurrent,
-  String semanticProofKey,
 });
 
 /// מה ההורדה האחרונה עשתה במצב "עדכון אישי".
@@ -119,7 +116,7 @@ class LibraryModuleController extends ChangeNotifier
               otzariaLaunchPath: otzariaLaunchPath,
               otzariaAppVersion: otzariaAppVersion,
               mirroredReadableDbSchema: mirroredReadableDbSchema,
-             mirroredAppTags: mirroredAppTags,
+              mirroredAppTags: mirroredAppTags,
               instanceLock: instanceLock,
               mirrorReadOnly: mirrorReadOnly,
               partsScratchReserveBytes: partsScratchReserveBytes,
@@ -161,63 +158,34 @@ class LibraryModuleController extends ChangeNotifier
 
   bool get _semanticCountsAsUpdate =>
       _semanticPreference == SemanticDownloadPreference.always &&
-      (onlineSemanticPending || _semanticDownloadNeeded) &&
+      onlineSemanticPending &&
       !semanticDownloadFailed;
 
-  /// The smart-search answer was voided (or never taken) while it is wanted;
-  /// asking on it would offer what the drive may already hold.
+  /// The smart-search answer was never taken while it is wanted; asking on it
+  /// would offer what the drive may already hold.
   bool get semanticAnswerMissing =>
       _semanticPreference != SemanticDownloadPreference.never &&
       !semanticChecked;
 
-  /// Local evidence for another download, after any pending app update.
-  bool get _semanticDownloadNeeded =>
-      !awaitsOtzariaUpdate &&
-      _semanticPreference != SemanticDownloadPreference.never &&
-      onlineSemanticNotPublished == null &&
-      smartSearchNeedsDriveDownload(semanticStatus);
-
   /// What the last local check found for smart search; `null` = no check.
-  SmartSearchStatus? get semanticStatus => _lastCheck?.semanticStatus;
+  SmartSearchState? get semanticState => _lastCheck?.semanticState;
 
-  /// Only [semanticAllClear] lets the library be called up to date;
-  /// [semanticPending] being false never does.
+  /// Only [semanticAllClear] lets the library be called up to date.
   bool get semanticAllClear => _lastCheck?.semanticAllClear ?? false;
 
-  /// A check ran and smart search is not settled (installable, not
-  /// matching, unsupported, unverified, partial).
+  /// A check ran and smart search is not settled.
   bool get semanticOpen => _lastCheck != null && !_lastCheck!.semanticAllClear;
-
-  SmartSearchState? get semanticState => _lastCheck?.semanticState;
 
   /// The sentence that says why smart search is open; `null` when it is not.
   String? get semanticNote {
-    final check = _lastCheck;
-    if (check == null || check.semanticAllClear) return null;
-    if (_otzariaFirstMessage case final message?) return message;
-    final status = check.semanticStatus;
-    if (onlineSemanticNotPublished case final version?
-        when smartSearchNeedsDriveDownload(status)) {
-      return AppL10n.strings.libraryDomain.semanticNotPublishedYet(version);
-    }
-    return status == null
-        ? AppL10n.strings.libraryDomain.semanticStatusCheckFailed
-        : smartSearchNote(status);
-  }
-
-  /// Set by the online check; an answer is only valid for the same proof.
-  String _onlineSemanticProofKey = '';
-
-  void _voidStaleOnlineSemantic() {
-    final key = semanticStatus?.proofKey ?? '';
-    if (!semanticChecked || _onlineSemanticProofKey == key) return;
-    semanticChecked = false;
-    onlineSemanticPending = false;
-    onlineSemanticBytes = null;
-    onlineSemanticCheckError = null;
-    onlineSemanticIncompatibility = null;
-    onlineSemanticNotPublished = null;
-    semanticDownloadFailed = false;
+    final t = AppL10n.strings.libraryDomain;
+    return switch (semanticState) {
+      null || SmartSearchState.notInUse => null,
+      SmartSearchState.unsupported =>
+        _otzariaFirstMessage ?? t.semanticIncompatibleUpdateOtzaria,
+      SmartSearchState.unverified =>
+        _otzariaFirstMessage ?? t.semanticStatusCheckFailed,
+    };
   }
 
   final LibraryManager _manager;
@@ -376,9 +344,6 @@ class LibraryModuleController extends ChangeNotifier
 
   String get keyedVectorsMirrorDir => _manager.keyedVectorsMirrorDir;
 
-  bool semanticPending = false;
-  bool semanticConsentGranted = false;
-
   /// "מה חדש בספרייה": לפני ההחלה — של העדכון המוצע; אחריה — של מה שהותקן
   /// בהרצה הזו ([changesNotesApplied]). [changesNotesVersion] היא גרסת היעד.
   List<LibraryChangesNote> changesNotes = const [];
@@ -393,8 +358,6 @@ class LibraryModuleController extends ChangeNotifier
     int range,
     List<LibraryChangesNote> notes
   })? _appliedChangesNotes;
-  bool get semanticConsentRequired =>
-      semanticPending && !semanticConsentGranted;
 
   /// מצב ההורדה מהרשת אל [mirrorDir].
   MirrorDownloadStatus downloadStatus = MirrorDownloadStatus.idle;
@@ -456,11 +419,8 @@ class LibraryModuleController extends ChangeNotifier
       if (newerLibraryNeedsOtzaria case final newer?)
         t.downloadNewerNeedsOtzaria('$newer'),
       if (libraryMetadataUnreadable) t.downloadMetadataUnreadable,
-      if (semanticIncompatibility case final incompatible?) '$incompatible',
-      if (downloadStatus == MirrorDownloadStatus.done &&
-          _semanticDownloadNeeded &&
-          semanticNote != null)
-        semanticNote!,
+      if (semanticState == SmartSearchState.unsupported)
+        if (semanticNote case final note?) note,
     ];
   }
 
@@ -597,19 +557,8 @@ class LibraryModuleController extends ChangeNotifier
   bool onlineSemanticPending = false;
   String? onlineSemanticCheckError;
 
-  /// חיפוש חכם שהמנוע שבכלי או באוצריא אינו קורא: לא ירד מחדש, וההסבר לפי
-  /// הסיבה. הבדיקה המקוונת והמראה שעל הכונן נבדקות בנפרד.
-  SemanticEngineIncompatibleException? onlineSemanticIncompatibility;
-  SemanticEngineIncompatibleException? mirrorSemanticIncompatibility;
-  SemanticEngineIncompatibleException? get semanticIncompatibility =>
-      mirrorSemanticIncompatibility ?? onlineSemanticIncompatibility;
-
   /// הבדיקה של החיפוש החכם רצה בפועל. בלעדיה — "לא נבדק", לעולם לא "מעודכן".
   bool semanticChecked = false;
-
-  /// גרסת הספרייה שהבדיקה המקוונת לא מצאה לה חיפוש חכם שפורסם: בדיקה שהצליחה,
-  /// לא כשל, ולכן אין הצעת הורדה ולא "ההורדה נכשלה".
-  int? onlineSemanticNotPublished;
 
   /// חסמים עליונים מהבדיקה הקלה — `LibraryManager.peekedDownloadBytesBound`
   /// ו-`peekedSemanticBytes`; `null` כשאין חסם מוגדר.
@@ -644,10 +593,7 @@ class LibraryModuleController extends ChangeNotifier
 
   /// בדיקה שנכשלה אינה מגלה שכבר ירד.
   bool get _semanticStillFailed =>
-      semanticDownloadFailed &&
-      (onlineSemanticPending ||
-          _semanticDownloadNeeded ||
-          _semanticCheckFailed);
+      semanticDownloadFailed && (onlineSemanticPending || _semanticCheckFailed);
 
   bool get hasDownloadFailures =>
       _stillFailed.isNotEmpty || _semanticStillFailed;
@@ -672,10 +618,8 @@ class LibraryModuleController extends ChangeNotifier
   bool get onlineSemanticOffer =>
       _semanticPreference == SemanticDownloadPreference.ask &&
       !semanticDownloadFailed &&
-      ((onlineSemanticPending && semanticChecked) ||
-          (_semanticDownloadNeeded &&
-              onlineCheckedAt != null &&
-              onlineLibraryProofError == null));
+      onlineSemanticPending &&
+      semanticChecked;
 
   /// כשל בבדיקת הנלווים בלבד. אינו "אין רשת" למודול, אך שולל את ההוכחה שאין
   /// מה להוריד — ראו [onlineProofError].
@@ -699,7 +643,6 @@ class LibraryModuleController extends ChangeNotifier
   /// אחרת "כן" מריץ את כל הורדת הספרייה בלי שום דבר חדש להביא.
   bool get shouldOfferSemanticDownload =>
       !semanticChecked ||
-      _semanticDownloadNeeded ||
       !provenUpToDateOnline(
         checkedAt: onlineCheckedAt,
         error: onlineCheckError ?? onlineSemanticCheckError,
@@ -721,11 +664,9 @@ class LibraryModuleController extends ChangeNotifier
         semanticPending: onlineSemanticPending,
         semanticCheckError: onlineSemanticCheckError,
         semanticChecked: semanticChecked,
-        semanticNotPublished: onlineSemanticNotPublished,
         downloadBytesBound: onlineDownloadBytesBound,
         semanticBytes: onlineSemanticBytes,
         readableMirrorCurrent: _readableMirrorCurrent,
-        semanticProofKey: _onlineSemanticProofKey,
       );
 
   void restoreOnlineAnswers(LibraryOnlineAnswers answers) {
@@ -737,13 +678,10 @@ class LibraryModuleController extends ChangeNotifier
     onlineSemanticPending = answers.semanticPending;
     onlineSemanticCheckError = answers.semanticCheckError;
     semanticChecked = answers.semanticChecked;
-    onlineSemanticNotPublished = answers.semanticNotPublished;
     _sizeRun++;
     onlineDownloadBytesBound = answers.downloadBytesBound;
     onlineSemanticBytes = answers.semanticBytes;
     _readableMirrorCurrent = answers.readableMirrorCurrent;
-    _onlineSemanticProofKey = answers.semanticProofKey;
-    _voidStaleOnlineSemantic();
     notifyListeners();
   }
 
@@ -760,11 +698,8 @@ class LibraryModuleController extends ChangeNotifier
       final pending = await _manager.peekPendingSemanticSearch();
       onlineSemanticPending = pending;
       onlineSemanticBytes = _manager.peekedSemanticBytes;
-      onlineSemanticIncompatibility = _manager.peekedSemanticIncompatibility;
-      onlineSemanticNotPublished = _manager.peekedSemanticNotPublished;
       onlineSemanticCheckError = null;
       semanticChecked = true;
-      _onlineSemanticProofKey = semanticStatus?.proofKey ?? '';
       notifyListeners();
       return true;
     } catch (e) {
@@ -782,9 +717,7 @@ class LibraryModuleController extends ChangeNotifier
 
   /// להוכחה שלפני ההורדה: נלווה שנכשל אינו מוצע בבית, אבל גם אינו "מעודכן".
   bool get libraryDownloadPending =>
-      hasOnlineLibraryUpdate ||
-      onlinePendingCompanions.isNotEmpty ||
-      _semanticDownloadNeeded;
+      hasOnlineLibraryUpdate || onlinePendingCompanions.isNotEmpty;
 
   bool get _hasOnlineDbUpdate {
     final online = onlineLatestVersion;
@@ -810,7 +743,6 @@ class LibraryModuleController extends ChangeNotifier
   /// ל"הוכח" באמצע בדיקה חוזרת (`onlineProofOf`).
   Future<void> checkOnline() async {
     notifyListeners();
-    final proofKey = semanticStatus?.proofKey ?? '';
 
     int? latest;
     String? checkError;
@@ -839,21 +771,14 @@ class LibraryModuleController extends ChangeNotifier
       'companions=[${_companionNames(companions)}]',
     );
     String? semanticError;
-    SemanticEngineIncompatibleException? semanticIncompatible;
     var semanticPending = false;
     var checkedSemantic = false;
     int? semanticBytes;
-    int? semanticNotPublished;
     if (checkError == null &&
         _semanticPreference != SemanticDownloadPreference.never) {
       try {
         semanticPending = await _manager.peekPendingSemanticSearch();
         semanticBytes = _manager.peekedSemanticBytes;
-        semanticIncompatible = _manager.peekedSemanticIncompatibility;
-        semanticNotPublished = _manager.peekedSemanticNotPublished;
-        if (semanticIncompatible != null) {
-          AppLogger.instance.info('$semanticIncompatible');
-        }
       } catch (e) {
         semanticError = e.toString();
         AppLogger.instance.info('בדיקת החיפוש החכם ברשת לא הצליחה: $e');
@@ -887,16 +812,12 @@ class LibraryModuleController extends ChangeNotifier
     onlinePendingCompanions = companions;
     onlineCompanionsCheckError = companionsError;
     onlineSemanticPending = semanticPending;
-    onlineSemanticIncompatibility = semanticIncompatible;
-    onlineSemanticNotPublished = semanticNotPublished;
     onlineSemanticCheckError = semanticError;
     semanticChecked = checkedSemantic;
     onlineSemanticBytes = semanticBytes;
     onlineCheckedAt = DateTime.now();
-    _onlineSemanticProofKey = proofKey;
     _sizeRun++;
     onlineDownloadBytesBound = bound;
-    _voidStaleOnlineSemantic();
     notifyListeners();
   }
 
@@ -1002,9 +923,8 @@ class LibraryModuleController extends ChangeNotifier
         await checkOnline();
         failedCompanions = {...onlinePendingCompanions};
         if (includeSemanticSearch) {
-          semanticDownloadFailed = onlineSemanticPending ||
-              _semanticDownloadNeeded ||
-              (semanticWarned && _semanticCheckFailed);
+          semanticDownloadFailed =
+              onlineSemanticPending || (semanticWarned && _semanticCheckFailed);
         }
         notifyListeners();
       }
@@ -1091,15 +1011,10 @@ class LibraryModuleController extends ChangeNotifier
   bool get companionsOnly =>
       status == LibraryModuleStatus.updateAvailable &&
       !(_lastCheck?.dbUpdateAvailable ?? false) &&
-      (pendingCompanions.isNotEmpty ||
-          (semanticPending && semanticConsentGranted));
+      pendingCompanions.isNotEmpty;
 
   /// שמות הפריטים, מופרדים בפסיק — לתצוגה ולדיאלוג.
-  String get pendingCompanionNames => [
-        if (pendingCompanions.isNotEmpty) _companionNames(pendingCompanions),
-        if (semanticPending && semanticConsentGranted)
-          AppL10n.strings.libraryDomain.companionSemanticName,
-      ].join(', ');
+  String get pendingCompanionNames => _companionNames(pendingCompanions);
   String get unavailableCompanionNames =>
       _companionNames(unavailableCompanions);
 
@@ -1167,7 +1082,8 @@ class LibraryModuleController extends ChangeNotifier
       _lastCheck = check;
       if (check.semanticStatus case final s? when !check.semanticAllClear) {
         AppLogger.maybeInstance?.info(
-          'חיפוש חכם בכונן: מצב=${s.state.name} סיבה=${s.reason.name}',
+          'חיפוש חכם בכונן: מצב=${s.state.name}'
+          '${s.error == null ? '' : ' שגיאה=${s.error}'}',
         );
       }
       isFreshInstall = check.isFreshInstall;
@@ -1182,9 +1098,6 @@ class LibraryModuleController extends ChangeNotifier
       pendingCompanions = check.pendingCompanions;
       unavailableCompanions = check.unavailableCompanions;
       mirroredCompanions = check.mirroredCompanions;
-      semanticPending = check.semanticPending;
-      semanticConsentGranted = check.semanticConsentGranted;
-      mirrorSemanticIncompatibility = check.semanticIncompatibility;
 
       if (check.needsManualDbPath) {
         status = LibraryModuleStatus.needsManualPath;
@@ -1220,7 +1133,6 @@ class LibraryModuleController extends ChangeNotifier
       mirrorMissing = true;
       mirrorDamaged = false;
       _lastCheck = null;
-      mirrorSemanticIncompatibility = null;
       pendingCompanions = const {};
       unavailableCompanions = const {};
       mirroredCompanions = const {};
@@ -1234,7 +1146,6 @@ class LibraryModuleController extends ChangeNotifier
       status = LibraryModuleStatus.error;
       errorMessage = describeFailure(e);
       _lastCheck = null;
-      mirrorSemanticIncompatibility = null;
       localDbUnreadable = e is LocalDbUnreadableException;
       mirrorDamaged = e is LibraryMirrorDamagedException;
       needsElevation = unreadableDbNeedsElevation(e);
@@ -1250,7 +1161,6 @@ class LibraryModuleController extends ChangeNotifier
         targetVersion = null;
       }
     }
-    _voidStaleOnlineSemantic();
     await _refreshChangesNotes(check);
     // הבדיקה עצמה כבר איתרה את הנתיב — גם כשהיא נכשלה אחר כך (למשל אין
     // מראה). קריאה נפרדת ל-`currentDbPath()` הייתה חוזרת על כל האיתור.
@@ -1327,9 +1237,11 @@ class LibraryModuleController extends ChangeNotifier
   Future<String?> _otzariaFirstVersion(LibraryUpdateCheckResult check) async {
     final version = await _mirroredOtzariaUpdate?.call();
     if (version == null) return null;
-    final reason = check.semanticIncompatibility?.reason;
-    if (reason == SemanticIncompatibilityReason.updateOtzaria ||
-        reason == SemanticIncompatibilityReason.otzariaUnproven) {
+    final smart = check.semanticStatus;
+    // Unverified without an error: the installed Otzaria's catalogue is not
+    // one this tool reads, and another check would not change that.
+    if (smart?.state == SmartSearchState.unsupported ||
+        (smart?.state == SmartSearchState.unverified && smart?.error == null)) {
       return version;
     }
     if (!check.needsNewerOtzaria) return null;
@@ -1365,23 +1277,16 @@ class LibraryModuleController extends ChangeNotifier
   /// אם אוצריא פתוחה כרגע (בווינדוס), או `LibraryApplyException`
   /// על כשל הורדה/אימות/כתיבה — בשני המקרים ה-`toString()` של החריג
   /// כבר מנוסח כהודעה קריאה למשתמש, ומוצג ישירות ב-[errorMessage].
-  Future<void> update() {
-    _semanticHandedToOtzaria = false;
-    return _apply(useFullDownloadFallback: false);
-  }
+  Future<void> update() => _apply(useFullDownloadFallback: false);
 
   /// מתקין את הספרייה המלאה שבמראה במקום ה-patches — ההתאוששות מכשל של
   /// מסלול הדלתא. פעולה ארוכה, ולכן נקראת רק מאישור מפורש של המשתמש.
-  Future<void> updateWithFullDownload() {
-    _semanticHandedToOtzaria = false;
-    return _apply(useFullDownloadFallback: true);
-  }
+  Future<void> updateWithFullDownload() =>
+      _apply(useFullDownloadFallback: true);
 
   final OtzariaLibraryHandoffPort? _otzariaHandoff;
   final LibraryHandoffStore _handoffStore;
   bool _otzariaUpdating = false;
-  bool _semanticHandedToOtzaria = false;
-  bool _semanticOffered = false;
   bool _stopOtzariaWait = false;
   bool _reconciling = false;
   _HandoffState? _otzariaSaidCurrent;
@@ -1404,7 +1309,7 @@ class LibraryModuleController extends ChangeNotifier
   void stopWaitingForOtzaria() => _stopOtzariaWait = true;
 
   /// ההחלטה היחידה מי מחיל עדכון מסד ממתין: `true` — אוצריא.
-  /// קבצים נלווים וחיפוש חכם לבדם נשארים של הכלי.
+  /// קבצים נלווים לבדם נשארים של הכלי.
   Future<bool> canUpdateViaOtzaria() async {
     final check = _lastCheck;
     final port = _otzariaHandoff;
@@ -1458,7 +1363,6 @@ class LibraryModuleController extends ChangeNotifier
     try {
       return await _updateViaOtzaria();
     } finally {
-      _semanticOffered = false;
       _onDriveReleased = null;
       _laterWorkReadsDrive = false;
     }
@@ -1481,8 +1385,6 @@ class LibraryModuleController extends ChangeNotifier
     }
     final t = AppL10n.strings.libraryDomain;
     // Claimed before the first await: a concurrent apply must see it.
-    _semanticHandedToOtzaria = false;
-    _semanticOffered = check.semanticByOtzaria;
     lastApplyCompleted = false;
     applyNote = null;
     errorMessage = null;
@@ -1682,9 +1584,6 @@ class LibraryModuleController extends ChangeNotifier
         LibraryHandoffEnd.declined,
       _ => LibraryHandoffEnd.failed,
     };
-    // Only a completed hand-off leaves the vectors to Otzaria.
-    _semanticHandedToOtzaria =
-        _semanticOffered && end == LibraryHandoffEnd.completed;
     if (isDisposed) return end;
     await checkForUpdate(fresh: true);
     final check = _lastCheck;
@@ -1786,7 +1685,6 @@ class LibraryModuleController extends ChangeNotifier
     // לגביהם ואינו זורק — וכשל שלהם הוא בדיוק מה שמשאיר את הבדיקה על
     // "יש עדכון" אחרי החלה שהצליחה.
     final companionFailures = <String, Object>{};
-    SmartSearchStatus? semanticUnconfirmed;
 
     // התקנה טרייה שההגדרה של אוצריא לא כוונה אליה — היא לא תראה שם ספרים,
     // ורק הודעה מפורשת אומרת למשתמש מה נשאר לו לעשות.
@@ -1817,9 +1715,6 @@ class LibraryModuleController extends ChangeNotifier
           },
           onCompanionWarning: (name, error) {
             companionFailures[name] = error;
-            if (error is SmartSearchVerificationException) {
-              semanticUnconfirmed = error.status;
-            }
             AppLogger.instance.warn('התקנת הקובץ הנלווה "$name" נכשלה: $error');
           },
           onLog: AppLogger.instance.info,
@@ -1850,23 +1745,15 @@ class LibraryModuleController extends ChangeNotifier
       // "יש עדכון" — והמשתמש קיבל את אותה הצעה בכל פתיחה בלי הודעה ובלי
       // שגיאה. עכשיו נאמר לו מה נכשל, ונדלקת הצעת ההרשאות כשזו הסיבה.
       if (companionFailures.isNotEmpty &&
-          (status == LibraryModuleStatus.updateAvailable ||
-              companionFailures.containsKey(
-                  AppL10n.strings.libraryDomain.companionSemanticName))) {
-        errorMessage = applyNote =
-            _companionFailureNote(companionFailures, semanticUnconfirmed);
+          status == LibraryModuleStatus.updateAvailable) {
+        errorMessage = applyNote = _companionFailureNote(companionFailures);
         needsElevation = companionFailures.values.any(Elevation.isAccessDenied);
-        if (companionFailures
-            .containsKey(AppL10n.strings.libraryDomain.companionSemanticName)) {
-          status = LibraryModuleStatus.error;
-          canRetryWithFullDownload = false;
-        }
       }
       // מצב שאינו כשל אך אינו "הושלם": מה שהחיפוש החכם עוד חסר נאמר, לא נבלע.
       // בדיקה שנכשלה אחרי ההחלה: המסד הוחלף, אבל החיפוש החכם לא אומת.
       applyNote ??= _lastCheck == null
           ? AppL10n.strings.libraryDomain.semanticStatusCheckFailed
-          : semanticOpenNote;
+          : semanticNote;
       // גובר על אזהרת הנלווים: ספרייה שאוצריא לא תמצא בכלל היא התקלה
       // הגדולה מבין השתיים.
       final notSet = locationNotSetFor;
@@ -1891,43 +1778,13 @@ class LibraryModuleController extends ChangeNotifier
     notifyListeners();
   }
 
-  /// Why smart search is open, for "update here" and the final screen;
-  /// "ready on the drive" is the consent flow's, unless consent is given.
-  String? get semanticOpenNote {
-    if (_semanticHandedToOtzaria &&
-        semanticState == SmartSearchState.readyOnDrive) {
-      return AppL10n.strings.libraryDomain.semanticByOtzariaNote;
-    }
-    return switch (semanticState) {
-      null || SmartSearchState.installedVerified => null,
-      SmartSearchState.notInUse => null,
-      SmartSearchState.readyOnDrive when !semanticConsentGranted => null,
-      _ => semanticNote,
-    };
-  }
-
-  String _companionFailureNote(
-    Map<String, Object> failures,
-    SmartSearchStatus? unconfirmed,
-  ) {
-    final t = AppL10n.strings.libraryDomain;
-    final semantic = t.companionSemanticName;
-    final others = failures.keys.where((name) => name != semantic);
-    final unconfirmedNote =
-        unconfirmed == null ? null : smartSearchNote(unconfirmed);
-    // בלי הסיבה עצמה המשתמש רואה רק "נכשלה", ואין לו מה לתקן או לדווח.
-    final reasons = [
-      for (final MapEntry(:key, :value) in failures.entries)
-        if (key != semantic || unconfirmedNote == null)
+  String _companionFailureNote(Map<String, Object> failures) => [
+        AppL10n.strings.libraryDomain
+            .companionsInstallFailed(failures.keys.join(', ')),
+        // בלי הסיבה עצמה המשתמש רואה רק "נכשלה", ואין לו מה לתקן או לדווח.
+        for (final MapEntry(:key, :value) in failures.entries)
           '$key: ${_failureReason(value)}',
-    ];
-    return [
-      if (others.isNotEmpty) t.companionsInstallFailed(others.join(', ')),
-      if (failures.containsKey(semantic))
-        unconfirmedNote ?? t.companionsInstallFailed(semantic),
-      ...reasons,
-    ].join('\n');
-  }
+      ].join('\n');
 
   static String _failureReason(Object error) => switch (error) {
         StateError(:final message) => message,

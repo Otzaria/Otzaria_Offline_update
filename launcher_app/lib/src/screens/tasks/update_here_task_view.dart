@@ -367,9 +367,6 @@ class UpdateHereTaskView extends StatelessWidget {
 
   String? _libraryDetail(BuildContext context) {
     final t = context.strings.task;
-    if (task.librarySemanticOnly) {
-      return context.strings.libraryDomain.companionSemanticName;
-    }
     return task.firstInstall
         ? t.libraryFull
         : task.libraryVersion == null

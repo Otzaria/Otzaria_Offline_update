@@ -11,14 +11,14 @@ import 'package:library_manager/library_manager.dart';
 import 'package:library_manager/src/services/semantic_catalog_support.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
-import 'package:otzaria_manager/otzaria_manager.dart'
-    show OtzariaCapabilities, OtzariaDataRoot;
+import 'package:otzaria_manager/otzaria_manager.dart' show OtzariaDataRoot;
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import 'support/biographies_fixture.dart';
 import 'support/db_fixtures.dart';
+import 'support/keyed_github.dart';
 import 'support/semantic_fixtures.dart';
 import 'support/zstd_fixtures.dart';
 
@@ -40,7 +40,10 @@ void main() {
     await Directory(dataDir).create(recursive: true);
   });
 
-  String catalogExecutable() => p.join(tempDir.path, 'app', 'otzaria');
+  /// Posix even on Windows: these tests run as Linux, and a backslash path
+  /// would resolve the bundle against the working directory.
+  String catalogExecutable() =>
+      p.posix.join(tempDir.path.replaceAll(r'\', '/'), 'app', 'otzaria');
 
   Future<void> writeCatalogBundle({
     bool supported = true,
@@ -1807,47 +1810,6 @@ void main() {
       expect(await File(dbPath).exists(), isTrue);
       expect(reader.reads, {settingsRoot: 1});
     });
-
-    test('החיפוש החכם ב-applyUpdate', () async {
-      if (await const OtzariaProcessGuard().isAnyRunning(
-        OtzariaProcessGuard.processNamesFor(Platform.operatingSystem),
-      )) {
-        markTestSkipped('אוצריא פתוחה — ההחלה נחסמת בכוונה');
-        return;
-      }
-      final dbPath = await installExistingDb(5, appliedTag: 'v5');
-      final reader = _CountingSettingsReader(
-        settings: const OtzariaSettings(
-          searchFeedbackConsent: 'granted',
-          searchFeedbackConsentVersion: 1,
-        ),
-      );
-      final warnings = <String>[];
-
-      await _withoutNetwork((_) async {
-        final manager = hermeticManager(settingsReader: reader);
-        addTearDown(manager.dispose);
-        await manager.applyUpdate(
-          LibraryUpdateCheckResult(
-            dbPath: dbPath,
-            semanticPending: true,
-            semanticConsentGranted: true,
-          ),
-          onCompanionWarning: (_, error) => warnings.add('$error'),
-        );
-      });
-
-      expect(
-        warnings,
-        isNot(
-          anyElement(
-            contains(AppL10n.strings.libraryDomain.semanticConsentRequired),
-          ),
-        ),
-      );
-      expect(reader.reads, isNotEmpty);
-      expect(reader.reads.values, everyElement(1));
-    });
   });
 
   group('mirrorReadOnly reaches the applier', () {
@@ -1894,234 +1856,19 @@ void main() {
     }
   });
 
-  group('smart-search on an unchanged local library', () {
-    test(
-      'a downgraded app cannot report a matching installed set as all clear',
-      () async {
-        await writeCatalogBundle(supported: false);
-        final db = await installExistingDb(30, appliedTag: 'v30');
-        await writeMirror(tag: 'v30', compressedDb: Uint8List.fromList([1]));
-        await installModels(p.dirname(db));
-        await writeInstalledSet(p.join(tempDir.path, 'vectors'), version: 30);
-        final github = FakeVectorsGithub()..base(30);
-        addTearDown(github.client.close);
-        final online = SemanticSearchAssets(httpClient: github.client);
-        addTearDown(online.dispose);
-        await online.sync(
-          mirrorDir: p.join(dataDir, 'mirror', 'semantic'),
-          libraryTag: libraryTagOf(30),
-        );
-        final manager = LibraryManager(
-          dataDir: dataDir,
-          operatingSystem: 'linux',
-          environment: hermeticEnvironment(),
-          processGuard: const _NeverRunningGuard(),
-          settingsReader: _CountingSettingsReader(
-            settings: const OtzariaSettings(
-              searchFeedbackConsent: 'granted',
-              searchFeedbackConsentVersion: 1,
-              semanticModelQuantization: 'int8',
-              semanticDataEnabled: true,
-            ),
-          ),
-          otzariaAppVersion: () async => '0.9.98.2',
-          otzariaLaunchPath: () async => catalogExecutable(),
-        );
-        addTearDown(manager.dispose);
-        await _withoutNetwork((_) async {
-          final check = await manager.checkForUpdate();
-          expect(check.semanticAllClear, isFalse);
-          expect(check.semanticStatus?.state, SmartSearchState.unsupported);
-          expect(
-            check.semanticStatus?.present,
-            containsAll(SmartSearchPart.values),
-          );
-          expect(
-            check.semanticIncompatibility?.reason,
-            SemanticIncompatibilityReason.updateOtzaria,
-          );
-        });
-      },
-    );
-
-    for (final mirroredVersion in [0, 29, 30]) {
-      test('uses local v30 with a v$mirroredVersion library mirror', () async {
-        await writeCatalogBundle();
-        await installExistingDb(30, appliedTag: 'v30');
-        await writeMirror(
-          tag: 'v$mirroredVersion',
-          compressedDb: Uint8List.fromList([1]),
-        );
-        final github = FakeVectorsGithub()..base(30);
-        addTearDown(github.client.close);
-        final online = SemanticSearchAssets(httpClient: github.client);
-        addTearDown(online.dispose);
-        await online.sync(
-          mirrorDir: p.join(dataDir, 'mirror', 'semantic'),
-          libraryTag: libraryTagOf(30),
-        );
-
-        await _withoutNetwork((_) async {
-          final manager = LibraryManager(
-            dataDir: dataDir,
-            operatingSystem: 'linux',
-            processGuard: const _NeverRunningGuard(),
-            environment: hermeticEnvironment(),
-            settingsReader: _CountingSettingsReader(
-              settings: const OtzariaSettings(
-                searchFeedbackConsent: 'granted',
-                searchFeedbackConsentVersion: 1,
-              ),
-            ),
-            otzariaAppVersion: () async => '0.9.98.2',
-            otzariaLaunchPath: () async => catalogExecutable(),
-            semanticAssetsFactory: (_) => SemanticSearchAssets(),
-          );
-          addTearDown(manager.dispose);
-          final check = await manager.checkForUpdate();
-          expect(check.plan?.kind, LibraryUpdatePlanKind.none);
-          expect(check.semanticPending, isTrue);
-          expect(check.semanticIncompatibility, isNull);
-        });
-      });
-    }
-  });
-
-  group('an Otzaria that installs keyed vectors by itself', () {
-    /// Its vectors on the drive, beside (or without) today's set.
-    Future<LibraryUpdateCheckResult> checkWith({
-      required bool keyedApp,
-      required bool segmentsOnDrive,
-    }) async {
-      await writeCatalogBundle(keyed: keyedApp);
-      await installExistingDb(30, appliedTag: 'v30');
+  group('the smart search of the installed Otzaria', () {
+    late String vectors;
+    late String db;
+    setUp(() async {
+      vectors = p.join(tempDir.path, 'vectors');
+      db = await installExistingDb(30, appliedTag: 'v30');
       await writeMirror(tag: 'v30', compressedDb: Uint8List.fromList([1]));
-      if (segmentsOnDrive) {
-        final github = FakeVectorsGithub()..base(30);
-        addTearDown(github.client.close);
-        final online = SemanticSearchAssets(httpClient: github.client);
-        addTearDown(online.dispose);
-        await online.sync(
-          mirrorDir: p.join(dataDir, 'mirror', 'semantic'),
-          libraryTag: libraryTagOf(30),
-        );
-      }
-      final record = File(
-        p.join(
-          dataDir,
-          'mirror',
-          KeyedMirrorRecord.folderName,
-          KeyedMirrorRecord.fileName,
-        ),
-      );
-      await record.create(recursive: true);
-      await record.writeAsString(
-        jsonEncode(
-          const KeyedMirrorRecord(
-            apps: {'1.0.0': 'https://example.com/catalog.json'},
-            files: [],
-            releases: [],
-          ).toJson(),
-        ),
-      );
-      late LibraryUpdateCheckResult result;
-      await _withoutNetwork((_) async {
-        final manager = LibraryManager(
-          dataDir: dataDir,
-          operatingSystem: 'linux',
-          processGuard: const _NeverRunningGuard(),
-          environment: hermeticEnvironment(),
-          settingsReader: _CountingSettingsReader(
-            settings: const OtzariaSettings(
-              searchFeedbackConsent: 'granted',
-              searchFeedbackConsentVersion: 1,
-              semanticDataEnabled: true,
-            ),
-          ),
-          otzariaAppVersion: () async => '0.9.98.2',
-          otzariaLaunchPath: () async => catalogExecutable(),
-          semanticAssetsFactory: (_) => SemanticSearchAssets(),
-        );
-        addTearDown(manager.dispose);
-        result = await manager.checkForUpdate();
-      });
-      return result;
-    }
-
-    test('is offered no segment vectors, even with a set for them', () async {
-      final result = await checkWith(keyedApp: true, segmentsOnDrive: true);
-      expect(result.semanticState, SmartSearchState.notInUse);
-      expect(result.semanticPending, isFalse);
-      expect(result.semanticIncompatibility, isNull);
     });
 
-    test(
-      'a drive with its vectors alone asks today\'s Otzaria to update',
-      () async {
-        final result = await checkWith(keyedApp: false, segmentsOnDrive: false);
-        expect(result.semanticState, SmartSearchState.unsupported);
-        expect(result.semanticPending, isFalse);
-        expect(
-          result.semanticIncompatibility?.reason,
-          SemanticIncompatibilityReason.updateOtzaria,
-        );
-      },
-    );
+    Future<void> keyedOnDrive() =>
+        storeKeyedApp(p.join(dataDir, 'mirror', KeyedMirrorRecord.folderName));
 
-    test('today\'s set on the same drive still installs', () async {
-      final result = await checkWith(keyedApp: false, segmentsOnDrive: true);
-      expect(result.semanticPending, isTrue);
-      expect(result.semanticIncompatibility, isNull);
-    });
-  });
-
-  group('an Otzaria that updates smart search from the drive itself', () {
-    // $HOME/.local/share/otzaria is the data root of catalogExecutable().
-    const declaring = {'appVersion': '0.9.98.2', 'semanticFromMirror': 1};
-
-    Future<LibraryUpdateCheckResult> checkAs({
-      Map<String, Object?>? capabilities = declaring,
-      String installed = '0.9.98.2',
-      int? setVersion = 29,
-      bool consent = true,
-      String? exePath,
-    }) async {
-      await writeCatalogBundle();
-      final db = await installExistingDb(30, appliedTag: 'v30');
-      await writeMirror(tag: 'v30', compressedDb: Uint8List.fromList([1]));
-      final github = FakeVectorsGithub()..base(30);
-      addTearDown(github.client.close);
-      final online = SemanticSearchAssets(httpClient: github.client);
-      addTearDown(online.dispose);
-      await online.sync(
-        mirrorDir: p.join(dataDir, 'mirror', 'semantic'),
-        libraryTag: libraryTagOf(30),
-      );
-      await installModels(p.dirname(db));
-      if (setVersion != null) {
-        await writeInstalledSet(
-          p.join(tempDir.path, 'vectors'),
-          version: setVersion,
-        );
-      }
-      if (capabilities != null) {
-        final file = File(
-          p.join(
-            hermeticEnvironment()['HOME']!,
-            '.local',
-            'share',
-            'otzaria',
-            OtzariaCapabilities.fileName,
-          ),
-        );
-        await file.parent.create(recursive: true);
-        await file.writeAsString(
-          jsonEncode({
-            'exePath': exePath ?? catalogExecutable(),
-            ...capabilities,
-          }),
-        );
-      }
+    Future<SmartSearchStatus?> status({bool inUse = true}) async {
       late LibraryUpdateCheckResult result;
       await _withoutNetwork((_) async {
         final manager = LibraryManager(
@@ -2131,431 +1878,79 @@ void main() {
           environment: hermeticEnvironment(),
           settingsReader: _CountingSettingsReader(
             settings: OtzariaSettings(
-              searchFeedbackConsent: consent ? 'granted' : null,
-              searchFeedbackConsentVersion: consent ? 1 : null,
-              semanticDataEnabled: true,
+              semanticModelQuantization: inUse ? 'int8' : null,
+              semanticDataEnabled: inUse ? true : null,
             ),
           ),
-          otzariaAppVersion: () async => installed,
           otzariaLaunchPath: () async => catalogExecutable(),
-          semanticAssetsFactory: (_) => SemanticSearchAssets(),
         );
         addTearDown(manager.dispose);
         result = await manager.checkForUpdate();
       });
-      return result;
+      expect(result.semanticAllClear, result.semanticStatus?.allClear);
+      return result.semanticStatus;
     }
 
-    test('an older installed set is left to it', () async {
-      final result = await checkAs();
-      expect(result.semanticState, SmartSearchState.readyOnDrive);
-      expect(result.semanticPending, isTrue);
-      expect(result.semanticStatus?.otzariaCanUpdate, isTrue);
-      expect(result.semanticByOtzaria, isTrue);
+    test('an Otzaria that installs keyed vectors is left to itself', () async {
+      await writeCatalogBundle(keyed: true);
+      await keyedOnDrive();
+
+      expect((await status())?.state, SmartSearchState.notInUse);
     });
 
-    test('without the capability the launcher installs, as before', () async {
-      final result = await checkAs(capabilities: {'appVersion': '0.9.98.2'});
-      expect(result.semanticPending, isTrue);
-      expect(result.semanticStatus?.otzariaCanUpdate, isTrue);
-      expect(result.semanticByOtzaria, isFalse);
-    });
+    for (final (what, supported) in [
+      ('a catalogue that names segments', true),
+      ('no catalogue', false),
+    ]) {
+      test('one with $what is asked to update once the drive holds keyed '
+          'vectors', () async {
+        await writeCatalogBundle(supported: supported);
+        expect((await status())?.state, SmartSearchState.notInUse);
 
-    test('no capabilities file at all: the launcher installs', () async {
-      final result = await checkAs(capabilities: null);
-      expect(result.semanticPending, isTrue);
-      expect(result.semanticByOtzaria, isFalse);
-    });
+        await keyedOnDrive();
 
-    test('a first install stays the launcher\'s', () async {
-      final result = await checkAs(setVersion: null);
-      expect(result.semanticPending, isTrue);
-      expect(result.semanticStatus?.otzariaCanUpdate, isFalse);
-      expect(result.semanticByOtzaria, isFalse);
-    });
-
-    test('an older app\'s file does not speak for the installed one', () async {
-      final result = await checkAs(
-        installed: '0.9.99',
-        capabilities: {...declaring, 'appVersion': '0.9.98.2'},
-      );
-      expect(result.semanticByOtzaria, isFalse);
-    });
-
-    test(
-      'a file written for another exe does not speak for this one',
-      () async {
-        final result = await checkAs(exePath: '/elsewhere/otzaria');
-        expect(result.semanticByOtzaria, isFalse);
-      },
-    );
-
-    test(
-      'without consent Otzaria does not update, so neither is it left to it',
-      () async {
-        final result = await checkAs(consent: false);
-        expect(result.semanticByOtzaria, isFalse);
-      },
-    );
-
-    test('nothing pending: nothing to leave to it', () async {
-      final result = await checkAs(setVersion: 30);
-      expect(result.semanticState, SmartSearchState.installedVerified);
-      expect(result.semanticByOtzaria, isFalse);
-    });
-  });
-
-  group('old smart-search leftovers', () {
-    late String semanticDir;
-    late File leftover;
-    late Directory oldModel;
-
-    setUp(() async {
-      semanticDir = p.join(dataDir, 'mirror', 'semantic');
-      leftover = File(p.join(semanticDir, 'semantic-incompatible.json'));
-      oldModel = Directory(
-        p.join(semanticDir, libraryTagOf(30), 'meivin-round2-onnx'),
-      );
-      await installExistingDb(30, appliedTag: 'v30');
-      await writeMirror(tag: 'v30', compressedDb: Uint8List.fromList([1]));
-      await writeCatalogBundle();
-    });
-
-    LibraryManager newManager({bool readOnly = false}) {
-      final manager = LibraryManager(
-        dataDir: dataDir,
-        mirrorReadOnly: readOnly,
-        operatingSystem: 'linux',
-        processGuard: const _NeverRunningGuard(),
-        environment: hermeticEnvironment(),
-        settingsReader: _CountingSettingsReader(
-          settings: const OtzariaSettings(
-            searchFeedbackConsent: 'granted',
-            searchFeedbackConsentVersion: 1,
-          ),
-        ),
-        otzariaAppVersion: () async => '0.9.98.2',
-        otzariaLaunchPath: () async => catalogExecutable(),
-        semanticAssetsFactory: (_) => SemanticSearchAssets(),
-      );
-      addTearDown(manager.dispose);
-      return manager;
-    }
-
-    Future<LibraryUpdateCheckResult> check(LibraryManager manager) async {
-      late LibraryUpdateCheckResult result;
-      await _withoutNetwork(
-        (_) async => result = await manager.checkForUpdate(),
-      );
-      return result;
-    }
-
-    Future<void> fillDrive() async {
-      final github = FakeVectorsGithub()..base(30);
-      addTearDown(github.client.close);
-      final online = SemanticSearchAssets(httpClient: github.client);
-      addTearDown(online.dispose);
-      await online.sync(mirrorDir: semanticDir, libraryTag: libraryTagOf(30));
-    }
-
-    Future<void> plantLeftover() async {
-      await leftover.parent.create(recursive: true);
-      await leftover.writeAsString(
-        jsonEncode({
-          'engine': {'lineTextVersion': 4, 'keyVersion': 1},
-          'releases': {
-            'vectors-${libraryTagOf(30)}': {
-              'key': 'k',
-              'lineTextVersion': 3,
-              'keyVersion': 1,
-            },
-          },
-        }),
-      );
-      await File(p.join(oldModel.path, 'model.json')).create(recursive: true);
-    }
-
-    test(
-      'are removed once, when the drive holds the catalogue model',
-      () async {
-        await fillDrive();
-        final manager = newManager();
-        await plantLeftover();
-
-        final result = await check(manager);
-        expect(result.semanticStatus?.state, SmartSearchState.readyOnDrive);
-        expect(leftover.existsSync(), isFalse);
-        expect(oldModel.existsSync(), isFalse);
-
-        await plantLeftover();
-        await check(manager);
-        expect(leftover.existsSync(), isTrue, reason: 'one pass per manager');
-      },
-    );
-
-    test('stay while the drive holds nothing of the catalogue model', () async {
-      await storeCatalog(semanticDir);
-      final manager = newManager();
-      await plantLeftover();
-
-      final result = await check(manager);
-
-      expect(
-        result.semanticStatus?.state,
-        isNot(SmartSearchState.readyOnDrive),
-      );
-      expect(leftover.existsSync(), isTrue);
-      expect(oldModel.existsSync(), isTrue);
-    });
-
-    test('stay when a refreshed catalogue never got its sync', () async {
-      await fillDrive();
-      await storeCatalog(semanticDir, model: FixtureModel('b'), revision: 2);
-      final manager = newManager();
-      await plantLeftover();
-
-      final result = await check(manager);
-
-      expect(result.semanticStatus?.state, SmartSearchState.driveNotMatching);
-      expect(leftover.existsSync(), isTrue);
-      expect(oldModel.existsSync(), isTrue);
-    });
-
-    test('are left alone on a read-only mirror', () async {
-      await fillDrive();
-      await plantLeftover();
-      final manager = newManager(readOnly: true);
-
-      await check(manager);
-      await check(manager);
-
-      expect(leftover.existsSync(), isTrue);
-      expect(oldModel.existsSync(), isTrue);
-    });
-
-    test('a link inside the mirror is never followed', () async {
-      await fillDrive();
-      await plantLeftover();
-      final outside = File(p.join(tempDir.path, 'outside', 'precious.txt'))
-        ..createSync(recursive: true);
-      try {
-        Link(p.join(oldModel.path, 'link')).createSync(outside.parent.path);
-      } on FileSystemException {
-        markTestSkipped('symbolic links are not available here');
-        return;
-      }
-
-      await check(newManager());
-
-      expect(outside.existsSync(), isTrue);
-      expect(
-        oldModel.existsSync(),
-        isTrue,
-        reason: 'kept whole, with its link',
-      );
-    });
-  });
-
-  group('smart-search install against the target Otzaria', () {
-    void guardedTest(String name, Future<void> Function() body) =>
-        test(name, () async {
-          if (await const OtzariaProcessGuard().isAnyRunning(
-            OtzariaProcessGuard.processNamesFor(Platform.operatingSystem),
-          )) {
-            markTestSkipped('אוצריא פתוחה — ההחלה נחסמת בכוונה');
-            return;
-          }
-          await body();
-        });
-    Future<({List<Object> warnings, FakeVectorsEngine engine, String vectors})>
-    applyWith({
-      String? installed,
-      String? launchPath,
-      String? capabilitiesJson,
-      bool catalogSupport = true,
-    }) async {
-      await writeCatalogBundle(supported: catalogSupport);
-      final dbPath = await installExistingDb(30, appliedTag: 'v30');
-      final github = FakeVectorsGithub()..base(30);
-      addTearDown(github.client.close);
-      final online = SemanticSearchAssets(httpClient: github.client);
-      addTearDown(online.dispose);
-      await online.sync(
-        mirrorDir: p.join(dataDir, 'mirror', 'semantic'),
-        libraryTag: libraryTagOf(30),
-      );
-      if (capabilitiesJson != null) {
-        final capabilities = File(
-          p.join(
-            hermeticEnvironment()['HOME']!,
-            '.local',
-            'share',
-            'otzaria',
-            OtzariaCapabilities.fileName,
-          ),
-        );
-        await capabilities.parent.create(recursive: true);
-        await capabilities.writeAsString(capabilitiesJson);
-      }
-      final vectors = p.join(tempDir.path, 'vectors');
-      final engine = FakeVectorsEngine(present: false);
-      final warnings = <Object>[];
-      await _withoutNetwork((_) async {
-        final manager = LibraryManager(
-          dataDir: dataDir,
-          operatingSystem: 'linux',
-          processGuard: const _NeverRunningGuard(),
-          environment: hermeticEnvironment(),
-          settingsReader: _CountingSettingsReader(
-            settings: const OtzariaSettings(
-              searchFeedbackConsent: 'granted',
-              searchFeedbackConsentVersion: 1,
-            ),
-          ),
-          otzariaAppVersion: () async => installed,
-          otzariaLaunchPath: () async => launchPath ?? catalogExecutable(),
-          semanticAssetsFactory: (_) =>
-              SemanticSearchAssets(engineFactory: (_) async => engine),
-        );
-        addTearDown(manager.dispose);
-        await manager.applyUpdate(
-          LibraryUpdateCheckResult(
-            dbPath: dbPath,
-            semanticPending: true,
-            semanticConsentGranted: true,
-          ),
-          onCompanionWarning: (_, error) => warnings.add(error),
-        );
+        expect((await status())?.state, SmartSearchState.unsupported);
       });
-      return (warnings: warnings, engine: engine, vectors: vectors);
     }
 
-    Matcher blockedAs(SemanticIncompatibilityReason reason) =>
-        isA<SemanticEngineIncompatibleException>().having(
-          (e) => e.reason,
-          'reason',
-          reason,
-        );
+    test('a build that cannot be read is not called unsupported', () async {
+      await keyedOnDrive();
 
-    void expectBlocked(
-      ({List<Object> warnings, FakeVectorsEngine engine, String vectors}) run,
-      SemanticIncompatibilityReason reason,
-    ) {
-      expect(run.warnings, [blockedAs(reason)]);
-      expect(run.engine.installs, isEmpty);
-      expect(File(p.join(run.vectors, 'CURRENT')).existsSync(), isFalse);
-    }
-
-    guardedTest('a catalogue-capable bundle and current engine install without '
-        'a capabilities file', () async {
-      final run = await applyWith(installed: '0.9.98.2');
-      expect(run.engine.installs, hasLength(1));
-      expect(
-        run.warnings.whereType<SemanticEngineIncompatibleException>(),
-        isEmpty,
-      );
+      expect((await status())?.state, SmartSearchState.unverified);
     });
 
-    guardedTest(
-      'text-4 alone cannot prove catalogue support after a downgrade',
-      () async {
-        final run = await applyWith(
-          installed: '0.9.98.2',
-          catalogSupport: false,
-        );
-        expectBlocked(run, SemanticIncompatibilityReason.updateOtzaria);
-      },
-    );
+    test('one that never used it hears nothing, and an installed set counts '
+        'as use', () async {
+      await writeCatalogBundle(supported: false);
+      await keyedOnDrive();
+      expect((await status(inUse: false))?.state, SmartSearchState.notInUse);
 
-    guardedTest(
-      'a recognised old version is blocked as updateOtzaria',
-      () async {
-        final run = await applyWith(installed: '0.9.98');
-        expectBlocked(run, SemanticIncompatibilityReason.updateOtzaria);
-        expect(
-          '${run.warnings.single}',
-          AppL10n.strings.libraryDomain.semanticIncompatibleUpdateOtzaria,
-        );
-      },
-    );
+      await File(p.join(vectors, 'CURRENT')).create(recursive: true);
 
-    guardedTest('an unknown version is blocked as unproven', () async {
-      final run = await applyWith();
-      expectBlocked(run, SemanticIncompatibilityReason.otzariaUnproven);
+      expect((await status(inUse: false))?.state, SmartSearchState.unsupported);
     });
 
-    guardedTest('a newer capabilities file does not prove an older installed '
-        'Otzaria', () async {
-      final run = await applyWith(
-        installed: '0.9.98',
-        capabilitiesJson: '{"appVersion":"0.9.99"}',
-      );
-      expectBlocked(run, SemanticIncompatibilityReason.updateOtzaria);
-    });
+    test('an installed set and model stay as they are', () async {
+      await writeCatalogBundle(supported: false);
+      await keyedOnDrive();
+      final installed = [
+        File(p.join(vectors, 'CURRENT')),
+        File(p.join(vectors, 'v29', 'set.oxv')),
+        File(p.join(p.dirname(db), fixtureModel.folder, 'model.json')),
+      ];
+      for (final file in installed) {
+        await file.create(recursive: true);
+        await file.writeAsString(file.path);
+      }
+      await _withoutNetwork((_) async {
+        final manager = hermeticManager();
+        addTearDown(manager.dispose);
+        await manager.applyUpdate(LibraryUpdateCheckResult(dbPath: db));
+      });
 
-    guardedTest(
-      'an older capabilities file does not hold back a newer installed '
-      'Otzaria',
-      () async {
-        final run = await applyWith(
-          installed: '0.9.98.2',
-          capabilitiesJson: '{"appVersion":"0.9.97"}',
-        );
-        expect(run.engine.installs, hasLength(1));
-      },
-    );
-
-    guardedTest(
-      'a capabilities file of another executable proves nothing',
-      () async {
-        final run = await applyWith(
-          launchPath: catalogExecutable(),
-          capabilitiesJson:
-              '{"appVersion":"0.9.99","exePath":"/elsewhere/otzaria"}',
-        );
-        expectBlocked(run, SemanticIncompatibilityReason.otzariaUnproven);
-      },
-    );
-    guardedTest('a capabilities file of the same executable proves the '
-        'version when none is installed', () async {
-      final run = await applyWith(
-        launchPath: catalogExecutable(),
-        capabilitiesJson: jsonEncode({
-          'appVersion': '0.9.98.2',
-          'exePath': catalogExecutable(),
-        }),
-      );
-      expect(run.engine.installs, hasLength(1));
-    });
-  });
-
-  group('an install is only done when the final check says so', () {
-    test('confirmed, partial and unconfirmed writes', () {
-      const confirmed = SmartSearchStatus(
-        state: SmartSearchState.installedVerified,
-      );
-      expect(LibraryManager.unconfirmedSemanticInstall(confirmed), isNull);
-      const half = SmartSearchStatus(
-        state: SmartSearchState.readyOnDrive,
-        missing: {SmartSearchPart.vectors},
-        present: {SmartSearchPart.model},
-      );
-      final partial = LibraryManager.unconfirmedSemanticInstall(half)!;
-      expect(partial.state, SmartSearchState.partial);
-      expect(partial.reason, SmartSearchReason.verificationFailed);
-      expect(partial.missing, {SmartSearchPart.vectors});
-      expect(partial.allClear, isFalse);
-      const none = SmartSearchStatus(
-        state: SmartSearchState.driveNotMatching,
-        reason: SmartSearchReason.driveOtherGeneration,
-      );
-      final unconfirmed = LibraryManager.unconfirmedSemanticInstall(none)!;
-      expect(unconfirmed.state, SmartSearchState.driveNotMatching);
-      expect(unconfirmed.reason, SmartSearchReason.verificationFailed);
-      expect(
-        '${SmartSearchVerificationException(partial)}',
-        AppL10n.strings.libraryDomain.semanticStatusVerificationFailed,
-      );
+      for (final file in installed) {
+        expect(await file.readAsString(), file.path);
+      }
     });
   });
 
@@ -2832,7 +2227,9 @@ void main() {
       Future<void> Function() body,
     ) async {
       final vectorTags = <String>[];
-      await storeCatalog(p.join(dataDir, 'mirror', 'semantic'));
+      await storeKeyedApp(
+        p.join(dataDir, 'mirror', KeyedMirrorRecord.folderName),
+      );
       await http.runWithClient(
         body,
         () => MockClient((request) async {
@@ -2844,7 +2241,10 @@ void main() {
             return http.Response(jsonEncode(releases), 200);
           }
           final vectorsPrefix =
-              '/repos/Otzaria/SeforimLibrary/releases/tags/${fixtureModel.prefix}';
+              '/repos/Otzaria/SeforimLibrary/releases/tags/${KeyedGithub().model.prefix}';
+          if (path.startsWith('/repos/Otzaria/otzaria/releases/tags/')) {
+            return http.Response('', 404);
+          }
           if (path.startsWith(vectorsPrefix)) {
             vectorTags.add(path.substring(vectorsPrefix.length));
             return http.Response('', 404);

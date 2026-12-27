@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:launcher_app/src/services/app_logger.dart';
 import 'package:launcher_app/src/services/mirror_download_undo.dart';
 import 'package:launcher_app/src/services/mirror_junk_sweeper.dart';
-import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
@@ -53,14 +52,11 @@ void main() {
     'sweep',
     'undo-existing',
     'undo-new-root',
-    'semantic'
   ]) {
-    for (final relative in cleanup == 'semantic'
-        ? ['companions/semantic/v29-20260920000000/nested/asset']
-        : [
-            'library/assets/old/nested/asset',
-            'companions/obsolete/nested/asset',
-          ]) {
+    for (final relative in [
+      'library/assets/old/nested/asset',
+      'companions/obsolete/nested/asset',
+    ]) {
       test('$cleanup preserves a live lock outside the manifest: $relative',
           () async {
         final temp = Directory.systemTemp.createTempSync('mirror-lock');
@@ -125,14 +121,6 @@ void main() {
               },
             }));
             await MirrorJunkSweeper(dataDir: temp.path).sweep();
-          } else if (cleanup == 'semantic') {
-            final assets = SemanticSearchAssets();
-            try {
-              await assets.pruneOldGenerations(
-                  p.join(root, 'semantic'), 'v30-20261018000000');
-            } finally {
-              assets.dispose();
-            }
           } else {
             await undo.revert();
           }

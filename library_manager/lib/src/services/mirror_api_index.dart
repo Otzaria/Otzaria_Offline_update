@@ -127,9 +127,11 @@ class MirrorApiIndexWriter {
   static const String librarySourceKey = 'libraryReleases';
   static const String companionsSourceKey = 'companionsManifest';
   static const String changesSourceKey = 'changesNotes';
-  static const String semanticSourceKey = 'semanticManifest';
-  static const String semanticFolder = 'semantic';
   static const String keyedSourceKey = 'keyedVectors';
+
+  /// Earlier versions recorded the old smart-search set here. Such an index
+  /// still holds, on a locked drive too, while the files it lists exist.
+  static const String _segmentsSourceKey = 'semanticManifest';
   static const String talmudRepositorySlug = 'Otzaria/otzaria-library';
   static const String catalogRepositorySlug = 'Otzaria/otzar-HB_catalog';
   static const String dictionaryRepositorySlug = 'Otzaria/SeforimMagicIndexer';
@@ -146,10 +148,6 @@ class MirrorApiIndexWriter {
   static final RegExp _slug = RegExp(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$');
   static final RegExp _sha256 = RegExp(r'^[0-9a-f]{64}$');
 
-  // Otzaria joins these names into its download path and reads a single
-  // segment straight from the drive.
-  static final RegExp _plainName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._+-]*$');
-
   String get _indexPath => p.join(mirrorRoot, indexFileName);
 
   static String releasesPathOf(String slug) => 'api/$slug/releases.json';
@@ -162,9 +160,6 @@ class MirrorApiIndexWriter {
 
   static String _companionsSourcePath(String mirrorRoot) =>
       p.join(mirrorRoot, 'companions', CompanionMirrorManifest.fileName);
-
-  static String _semanticSourcePath(String mirrorRoot) =>
-      p.join(mirrorRoot, semanticFolder, SemanticSearchAssets.manifestFileName);
 
   static File _keyedSourceFile(String mirrorRoot) => File(
     p.join(
@@ -207,16 +202,11 @@ class MirrorApiIndexWriter {
           ),
           if (await _companionsSource(mirrorRoot) case final bytes?)
             companionsSourceKey: _fingerprint(companionsSourceKey, bytes),
-          if (await _optionalSource(
-                mirrorRoot,
-                File(_semanticSourcePath(mirrorRoot)),
-              )
-              case final bytes?)
-            semanticSourceKey: _fingerprint(semanticSourceKey, bytes),
           if (await _keyedSource(mirrorRoot) case final bytes?)
             keyedSourceKey: _fingerprint(keyedSourceKey, bytes),
           ...await _changesSource(mirrorRoot),
         };
+        recorded.remove(_segmentsSourceKey);
         if (recorded.length != current.length) return false;
         for (final MapEntry(:key, :value) in current.entries) {
           if (recorded[key] case {
@@ -356,25 +346,11 @@ class MirrorApiIndexWriter {
       final library = await libraryRepository();
       final companions = await companionsDerived();
       final notes = await _changesDerived();
-      final semantic = await semanticDerived();
       final keyed = await keyedDerived();
       await _write(
-        [
-          _withVectors(library, [...semantic.vectors, ...keyed.vectors]),
-          ...companions.repositories,
-        ],
-        files: [
-          ...companions.files,
-          ...notes.files,
-          ...semantic.files,
-          ...keyed.files,
-        ],
-        sources: [
-          ...companions.sources,
-          ...notes.sources,
-          ...semantic.sources,
-          ...keyed.sources,
-        ],
+        [_withVectors(library, keyed.vectors), ...companions.repositories],
+        files: [...companions.files, ...notes.files, ...keyed.files],
+        sources: [...companions.sources, ...notes.sources, ...keyed.sources],
       );
     } catch (_) {
       await _deleteQuietly(File(_indexPath));
@@ -830,125 +806,6 @@ class MirrorApiIndexWriter {
       size: size,
       path: 'companions/$fileName',
       sha256: hex,
-    );
-  }
-
-  /// ה-base מ-`semantic.json` כ-release של הספרייה; סט פגום נשמט כולו. המודל
-  /// אינו נכנס: אוצריא מעדכנת רק התקנה קיימת.
-  Future<MirrorApiDerived> semanticDerived() async {
-    final file = File(_semanticSourcePath(mirrorRoot));
-    final bytes = await _optionalSource(mirrorRoot, file);
-    if (bytes == null) {
-      if (await file.exists()) {
-        onLog?.call('mirror API index: semantic.json left out');
-      }
-      return const MirrorApiDerived();
-    }
-    final assets = SemanticSearchAssets();
-    SemanticMirrorBase? base;
-    MirrorApiRelease? release;
-    try {
-      final dir = p.join(mirrorRoot, semanticFolder);
-      base = await assets.mirroredBase(dir);
-      if (base == null) {
-        onLog?.call('mirror API index: semantic.json names no usable base');
-      } else {
-        release = await _vectorsRelease(base, assets, dir);
-      }
-    } on FileSystemException catch (e) {
-      onLog?.call('mirror API index: vectors left out: $e');
-    } catch (e) {
-      onLog?.call('mirror API index: semantic.json left out: $e');
-      release = null;
-    } finally {
-      assets.dispose();
-    }
-    return MirrorApiDerived(
-      vectors: [
-        if (release != null) (libraryTag: base!.libraryTag, release: release),
-      ],
-      sources: [_fingerprint(semanticSourceKey, bytes)],
-    );
-  }
-
-  /// ה-release של [base]: המניפסט (נבדק מול ה-SHA-256 שב-`semantic.json`)
-  /// והקבצים שהוא מונה, כל אחד עם digest.
-  Future<MirrorApiRelease?> _vectorsRelease(
-    SemanticMirrorBase base,
-    SemanticSearchAssets assets,
-    String semanticDir,
-  ) async {
-    final tag = base.releaseTag;
-    final manifest = base.manifest;
-    if (!_isSafeSegment(base.libraryTag) ||
-        !_isSafeSegment(base.vectorsFolder) ||
-        !_plainName.hasMatch(manifest.name)) {
-      return _drop(tag, manifest.name, 'unsafe file name');
-    }
-    final dir = '$semanticFolder/${base.libraryTag}/${base.vectorsFolder}';
-    final List<int> bytes;
-    try {
-      final file = _mirrorFile('$dir/${manifest.name}');
-      if (await _regularLength(mirrorRoot, file) > _maxVectorsManifestBytes) {
-        return _drop(tag, manifest.name, 'too large');
-      }
-      bytes = await file.readAsBytes();
-    } on FileSystemException {
-      return _drop(tag, manifest.name, 'not on the drive');
-    }
-    if (bytes.length != manifest.size ||
-        sha256.convert(bytes).toString() != manifest.sha256) {
-      return _drop(tag, manifest.name, 'does not match semantic.json');
-    }
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(utf8.decode(bytes));
-    } on FormatException {
-      return _drop(tag, manifest.name, 'not valid JSON');
-    }
-    final problem = assets.mirroredManifestProblem(semanticDir, base, decoded);
-    if (problem != null) return _drop(tag, manifest.name, problem);
-    final listed = decoded is Map ? decoded['files'] : null;
-    if (listed is! List || listed.isEmpty) {
-      return _drop(tag, manifest.name, 'no files listed');
-    }
-    final out = [
-      MirrorApiAsset(
-        name: manifest.name,
-        size: manifest.size,
-        path: '$dir/${manifest.name}',
-        sha256: manifest.sha256,
-      ),
-    ];
-    for (final entry in listed) {
-      final (name, size, hash) = switch (entry) {
-        {
-          'file': final String name,
-          'size': final int size,
-          'sha256': final String hash,
-        } =>
-          (name, size, hash.toLowerCase()),
-        _ => (null, 0, ''),
-      };
-      if (name == null ||
-          !_plainName.hasMatch(name) ||
-          !_isSafeSegment(name) ||
-          size <= 0 ||
-          !_sha256.hasMatch(hash) ||
-          out.any((a) => a.name.toLowerCase() == name.toLowerCase())) {
-        return _drop(tag, '$name', 'unusable manifest entry');
-      }
-      final path = '$dir/$name';
-      if (!await _hasSize(path, size)) {
-        return _drop(tag, name, 'missing or not $size bytes');
-      }
-      out.add(MirrorApiAsset(name: name, size: size, path: path, sha256: hash));
-    }
-    return MirrorApiRelease(
-      tag: tag,
-      prerelease: false,
-      publishedAt: null,
-      assets: out,
     );
   }
 

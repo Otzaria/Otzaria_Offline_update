@@ -664,31 +664,6 @@ void main() {
     await drive.resolveSource();
     expect(locator.probes, 2);
   });
-
-  test(
-      'grant while Otzaria runs does not touch settings or resolve launch path',
-      () async {
-    final temporary =
-        await Directory.systemTemp.createTemp('feedback-consent-');
-    addTearDown(() => temporary.delete(recursive: true));
-    final settings = File(p.join(temporary.path, 'settings.hive'));
-    await settings.writeAsBytes([1, 2, 3]);
-    var launchReads = 0;
-    final guarded = SearchFeedbackController.forDrive(
-      dataDir: p.join(temporary.path, 'drive'),
-      stateDir: temporary.path,
-      runningLocator: const _RunningOtzaria(),
-      launchPath: () async {
-        launchReads++;
-        return p.join(temporary.path, 'otzaria.exe');
-      },
-    );
-    addTearDown(guarded.dispose);
-    expect(await guarded.grantConsent(), ConsentWrite.failed);
-    expect(launchReads, 0);
-    expect(await settings.readAsBytes(), [1, 2, 3]);
-    expect(await Directory(p.join(temporary.path, 'drive')).exists(), false);
-  });
 }
 
 class _CountingOtzaria extends RunningOtzariaLocator {

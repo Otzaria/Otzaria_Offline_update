@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:otzaria_l10n/otzaria_l10n.dart';
-import 'package:otzaria_search_engine/otzaria_search_engine.dart'
-    show SemanticError, SemanticErrorKind;
 import 'package:path/path.dart' as p;
 
 /// [error] כ-[StorageFullException] כשהוא כשל "הכונן מלא"; אחרת כפי שהוא.
@@ -98,31 +96,3 @@ Never throwStorageAware(Object error, StackTrace stack, String fallbackDir) {
     stack,
   );
 }
-
-/// The native engine reports a full drive as `InsufficientDiskSpace`, or as an
-/// `Internal` error whose text carries the OS code (`os error 112`).
-StorageFullException? storageFullFromEngine(Object error, String dir) {
-  if (error is! SemanticError) return null;
-  if (error.kind == SemanticErrorKind.insufficientDiskSpace) {
-    return StorageFullException(dir: dir, cause: error);
-  }
-  final errno = _nativeStorageErrno(error);
-  return errno != null && isStorageFullErrno(errno)
-      ? StorageFullException(dir: dir, cause: error)
-      : null;
-}
-
-IOException? storageFailureFromEngine(Object error, String dir) {
-  final full = storageFullFromEngine(error, dir);
-  if (full != null) return full;
-  final errno = _nativeStorageErrno(error);
-  return errno != null && isStorageCorruptErrno(errno)
-      ? StorageCorruptException(dir: dir, cause: error, errno: errno)
-      : null;
-}
-
-int? _nativeStorageErrno(Object error) => error is SemanticError
-    ? int.tryParse(
-        RegExp(r'os error (\d+)').firstMatch(error.message)?.group(1) ?? '',
-      )
-    : null;

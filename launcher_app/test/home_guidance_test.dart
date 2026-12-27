@@ -445,34 +445,6 @@ void main() {
         here: [_app, _plugins],
         banner: true,
       ),
-      _case(
-        'עדכון ספרייה בזמן שממתינה הסכמה — נכלל בעדכון כאן',
-        const GuidanceFacts(
-          online: false,
-          libraryStatus: LibraryStatusFact.updateAvailable,
-          semanticConsentRequired: true,
-        ),
-        GuidancePrimary.updateHere,
-        here: [_library],
-      ),
-      // גם אחרי עדכון לבד: הוא מחיל רק "עדכון", והחלון נפתח רק בלחיצה.
-      _case(
-        'רק החיפוש החכם מחכה לתשובה — "עדכון המחשב הזה" על הספרייה',
-        const GuidanceFacts(online: false, semanticConsentRequired: true),
-        GuidancePrimary.updateHere,
-        here: [_library],
-      ),
-      _case(
-        'הסכמה חסרה בלי אוצריא מותקנת — אין לאן לכתוב, לא בגיבור',
-        const GuidanceFacts(
-          online: false,
-          otzariaInstalled: false,
-          otzariaStatus: AppStatusFact.needsDownload,
-          semanticConsentRequired: true,
-        ),
-        GuidancePrimary.upToDate,
-        secondary: GuidanceSecondary.offlineHint,
-      ),
     ];
     _runCases(cases);
   });
@@ -747,16 +719,6 @@ void main() {
     });
   });
 
-  test('הסכמה ממתינה: האריח והגיבור מסכימים על העדכון', () {
-    const facts = GuidanceFacts(
-      online: false,
-      libraryStatus: LibraryStatusFact.updateAvailable,
-      semanticConsentRequired: true,
-    );
-    expect(deriveHomeGuidance(facts).hereItems, contains(_library));
-    expect(deriveTileStatus(_library, facts), TileStatus.updateHere);
-  });
-
   group('דורש תשומת לב', () {
     for (final (status, item) in [
       (const GuidanceFacts(libraryStatus: LibraryStatusFact.error), _library),
@@ -879,7 +841,6 @@ void main() {
     test('ספרייה', () {
       TileStatus library(
         LibraryStatusFact s, {
-        bool consent = false,
         bool applying = false,
         bool fresh = false,
       }) =>
@@ -887,7 +848,6 @@ void main() {
             _library,
             GuidanceFacts(
               libraryStatus: s,
-              semanticConsentRequired: consent,
               libraryApplyActive: applying,
               libraryFreshInstall: fresh,
             ),
@@ -896,23 +856,6 @@ void main() {
       expect(
         library(LibraryStatusFact.upToDate, applying: true),
         TileStatus.working,
-      );
-      // רק החיפוש החכם מחכה לתשובה: כמו הגיבור, "עדכון המחשב הזה".
-      expect(
-        library(LibraryStatusFact.upToDate, consent: true),
-        TileStatus.updateHere,
-      );
-      expect(
-        library(LibraryStatusFact.error, consent: true),
-        TileStatus.needsConsent,
-      );
-      expect(
-        library(LibraryStatusFact.updating, consent: true),
-        TileStatus.working,
-      );
-      expect(
-        library(LibraryStatusFact.updateAvailable, consent: true),
-        TileStatus.updateHere,
       );
       expect(library(LibraryStatusFact.idle), TileStatus.unknown);
       expect(library(LibraryStatusFact.updateAvailable), TileStatus.updateHere);
@@ -977,7 +920,7 @@ void main() {
       );
     });
 
-    test('פעולה רצה, בדיקה, תקלה והסכמה גוברות על "יש עדכון להוריד לכונן"', () {
+    test('פעולה רצה, בדיקה ותקלה גוברות על "יש עדכון להוריד לכונן"', () {
       TileStatus app(AppStatusFact s) => deriveTileStatus(
             _app,
             GuidanceFacts(otzariaStatus: s),
@@ -986,18 +929,6 @@ void main() {
       expect(app(AppStatusFact.installing), TileStatus.working);
       expect(app(AppStatusFact.checking), TileStatus.checking);
       expect(app(AppStatusFact.error), TileStatus.attention);
-      expect(
-        deriveTileStatus(
-          _library,
-          const GuidanceFacts(
-            semanticConsentRequired: true,
-            otzariaInstalled: false,
-            libraryStatus: LibraryStatusFact.needsDownload,
-          ),
-          download: const [_library],
-        ),
-        TileStatus.needsConsent,
-      );
     });
 
     test('הגיבור והאריח מסכימים: כל מה שבהורדה מסומן באריח', () {

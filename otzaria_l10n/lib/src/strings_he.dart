@@ -254,9 +254,6 @@ class _Home extends HomeStrings {
   const _Home();
 
   @override
-  String get otzariaOpenSnack => 'אוצריא פתוחה — יש לסגור אותה ואז לנסות שוב.';
-
-  @override
   String get doNotRemoveDriveWarning => 'אל תנתק את הכונן עד שהעדכון יסתיים.';
 
   @override
@@ -578,9 +575,6 @@ class _Task extends TaskStrings {
   String get libraryAwaitsApp =>
       'הספרייה ממתינה לעדכון התוכנה, שעוד לא אפשר להתקין — אפשר לנסות שוב אחר כך';
   @override
-  String get semanticAwaitsClose =>
-      'החיפוש החכם לא הופעל כי אוצריא נשארה פתוחה — אפשר להפעיל אותו אחר כך מדף הבית';
-  @override
   String get libraryByOtzariaBody =>
       'אוצריא מעדכנת את הספרייה מהכונן, בחלון משלה: אשר את העדכון שם, וההתקדמות מוצגת בו. אפשר לסגור את הכלי — העדכון באוצריא ימשיך.';
   @override
@@ -855,22 +849,6 @@ class _Pages extends PageStrings {
       'תוכנת אוצריא מותקנת, אבל הספרייה לא נמצאת במקום הרגיל. אם העברת אותה, בחר איפה היא עכשיו.';
   @override
   String get libPickFolderButton => 'בחירת מיקום ספריית אוצריא';
-  @override
-  String get libSemanticTitle => 'חיפוש לפי משמעות';
-  @override
-  String get libSemanticBody =>
-      'חיפוש חכם מוצא מקורות גם כשהמילים שונות ממה שחיפשת. כדי להפעיל אותו '
-      'צריך להסכים שאוצריא תשמור את מילות החיפוש ואילו תוצאות עזרו לך. הכלי '
-      'הזה יעביר אותן למפתחים דרך הכונן, יחד עם הדיווחים.';
-  @override
-  String get libSemanticGrant => 'הסכמה והפעלה';
-  @override
-  String get libSemanticClosedNote => 'אוצריא צריכה להיות סגורה כדי להפעיל.';
-  @override
-  String get libSemanticActive => 'פעיל';
-  @override
-  String get libSemanticActiveBody =>
-      'ההסכמה פעילה. אפשר לבטל אותה בהגדרות של אוצריא.';
   @override
   String get libLocationTitle => 'מיקום ספריית אוצריא במחשב הזה';
   @override
@@ -1357,10 +1335,6 @@ class _Guide extends GuidanceStrings {
   String get libraryCompanionsAbsentBody =>
       'בכונן אין את התלמוד הבבלי, רשימת הספרים והמילון, ולכן הם לא יותקנו. '
       'הורדה חוזרת לכונן תביא אותם.';
-  @override
-  String get semanticConsentBody =>
-      'חיפוש חכם נמצא בכונן. כדי להפעיל אותו צריך להסכים שאוצריא תשמור את מילות '
-      'החיפוש ואילו תוצאות עזרו לך.';
 
   @override
   String get tilesLabel => 'מה יש בכונן ובמחשב הזה';
@@ -1393,17 +1367,10 @@ class _Guide extends GuidanceStrings {
   @override
   String get chipSmartSearchOpen => 'החיפוש החכם דורש טיפול';
   @override
-  String get smartSearchReadyTitle => 'החיפוש החכם ממתין להתקנה';
-  @override
-  String get smartSearchNotMatchingTitle =>
-      'החיפוש החכם שבכונן אינו מתאים למחשב הזה';
-  @override
   String get smartSearchUnsupportedTitle =>
       'אי אפשר להתאים חיפוש חכם לאוצריא המותקנת';
   @override
   String get smartSearchUnverifiedTitle => 'החיפוש החכם לא נבדק';
-  @override
-  String get smartSearchPartialTitle => 'החיפוש החכם הותקן חלקית';
   @override
   String chipPluginUpdates(int count) =>
       count == 1 ? '1 עדכון בכונן' : '$count עדכונים בכונן';
@@ -1903,18 +1870,6 @@ class _Settings extends SettingsScreenStrings {
   @override
   String get defenderPageSubtitle =>
       'עדכון חתימות הווירוסים ממה שבכונן, וסריקת הכונן.';
-  @override
-  String get semanticConsentRowTitle => 'חיפוש חכם במחשב הזה';
-  @override
-  String get semanticConsentRowOn =>
-      'פועל: ההסכמה לשליחת נתוני אימון פעילה באוצריא. ביטול רק בהגדרות של '
-      'אוצריא: "מערכת" ← "חיפוש חכם (ניסיוני)" ← "שיפור המנגנון".';
-  @override
-  String get semanticConsentRowOff =>
-      'כבוי: החיפוש החכם שבכונן יותקן בעדכון הבא רק אחרי הסכמה לשליחת נתוני '
-      'אימון. אוצריא צריכה להיות סגורה.';
-  @override
-  String get semanticConsentRowEnable => 'הפעלת החיפוש החכם';
 
   @override
   String get personalModeDialogTitle => 'להוריד רק מה שחסר למחשב שלך?';
@@ -3834,109 +3789,20 @@ class _LibraryDomain extends LibraryDomainStrings {
   @override
   String get companionSemanticName => 'החיפוש החכם';
   @override
-  String get semanticIncompatibleUpdateTool =>
-      'קובצי החיפוש החכם שבכונן נבנו עבור מנוע חיפוש חדש יותר מזה שבגרסה הזאת '
-      'של הכלי. הורדה חוזרת לא תועיל — עדכן את הכלי לגרסה חדשה יותר. החיפוש '
-      'החכם שכבר מותקן נשאר כפי שהוא.';
-  @override
   String get semanticIncompatibleUpdateOtzaria =>
       'קובצי החיפוש החכם שבכונן דורשים גרסה חדשה יותר של אוצריא מזו שמותקנת '
-      'במחשב הזה. עדכן את אוצריא ואז התקן את החיפוש החכם. החיפוש החכם שכבר '
-      'מותקן נשאר כפי שהוא.';
-  @override
-  String get semanticIncompatibleRepublish =>
-      'קובצי החיפוש החכם שפורסמו לספריית אוצריא נבנו עבור גרסה ישנה יותר של '
-      'מנוע החיפוש, ולכן אי אפשר להתקין אותם. הורדה חוזרת לא תועיל — צריך '
-      'להמתין לפרסום קובצי חיפוש חכם חדשים. החיפוש החכם שכבר מותקן נשאר כפי '
-      'שהוא.';
-  @override
-  String get semanticIncompatibleOtzariaUnproven =>
-      'לא ניתן לוודא שאוצריא במחשב הזה קוראת את קובצי החיפוש החכם שבכונן, ולכן '
-      'הם לא הותקנו. התקן או עדכן את אוצריא מהכונן ונסה שוב. החיפוש החכם שכבר '
-      'מותקן נשאר כפי שהוא.';
+      'במחשב הזה. אחרי העדכון, אוצריא תתקין אותם בעצמה מהכונן. החיפוש החכם '
+      'שכבר מותקן נשאר כפי שהוא.';
   @override
   String get libraryChangesNotesName => 'רשימת "מה חדש בספריית אוצריא"';
   @override
   String get semanticDownloading => 'מוריד את קובצי החיפוש החכם';
   @override
-  String get semanticInstalling => 'מתקין את החיפוש החכם';
-  @override
-  String get semanticConsentTitle => 'שיפור החיפוש החכם';
-  @override
-  String get semanticConsentTerms =>
-      'זהו חיפוש ניסיוני, והחיפושים בו עוזרים לשפר אותו. לכן השימוש בו מותנה בהסכמה לשליחת נתוני שימוש: מילות החיפוש, התוצאות שהוצגו ודירוגן, הקטעים שנפתחו או שסומנו (אהבתי / לא אהבתי) וזמן העיון בהם, וכן גרסת התוכנה ומערכת ההפעלה. תוכן מספרים אישיים אינו נשלח. כתובות דוא"ל ונתיבי קבצים מזוהים מוסווים בטקסט החיפוש, אך פרטים אישיים אחרים עלולים להישלח. אין לכלול פרטים אישיים בטקסט החיפוש. אפשר לבטל את ההסכמה בכל עת בהגדרות של אוצריא, והביטול חוסם את מצב החיפוש הזה.';
-  @override
-  String get semanticConsentText =>
-      'זהו חיפוש ניסיוני, והחיפושים בו עוזרים לשפר אותו. לכן השימוש בו מותנה בהסכמה לשליחת נתוני שימוש: מילות החיפוש, התוצאות שהוצגו ודירוגן, הקטעים שנפתחו או שסומנו (אהבתי / לא אהבתי) וזמן העיון בהם, וכן גרסת התוכנה ומערכת ההפעלה. תוכן מספרים אישיים אינו נשלח. כתובות דוא"ל ונתיבי קבצים מזוהים מוסווים בטקסט החיפוש, אך פרטים אישיים אחרים עלולים להישלח. אין לכלול פרטים אישיים בטקסט החיפוש. אפשר לבטל את ההסכמה בכל עת בהגדרות, והביטול חוסם את מצב החיפוש הזה.\n\nהאישור מפעיל את ההסכמה בהגדרות אוצריא. מרגע זה התוכנה אוספת את הנתונים לכונן ושולחת אותם לאוצריא כשיש חיבור לאינטרנט, אוטומטית וללא הודעות. הנתונים, כולל מילות החיפוש, נשמרים בכונן ללא הצפנה עד שליחתם, יחד עם המפתח האנונימי שחותם עליהם.';
-  @override
-  String get semanticAskTitle => 'חיפוש חכם במחשב הזה';
-  @override
-  String get semanticAskIntro =>
-      'בכונן יש גם חיפוש חכם: חיפוש לפי משמעות, שמוצא מקורות גם כשהמילים '
-      'שונות ממה שחיפשת. אפשר להתקין אותו עכשיו, יחד עם העדכון.';
-  @override
-  String get semanticAskLater =>
-      'השאלה לא תחזור במחשב הזה. אפשר להפעיל אחר כך בהגדרות של הכלי הזה; '
-      'הביטול — בהגדרות של אוצריא.';
-  @override
-  String get semanticConsentNotSaved =>
-      'לא הצלחתי לשמור את ההסכמה בהגדרות אוצריא — החיפוש החכם לא הותקן. אפשר '
-      'לנסות שוב.';
-  @override
-  String get semanticConsentBlocked =>
-      'שרת אוצריא חסם את שליחת נתוני האימון מהמחשב הזה, ולכן אי אפשר להפעיל '
-      'כאן את החיפוש החכם.';
-  @override
-  String get semanticAskApprove => 'הסכמה והתקנת החיפוש החכם';
-  @override
-  String get semanticAskDecline => 'המשך בלי חיפוש חכם';
-  @override
-  String get semanticConsentConfirm => 'אישור ההסכמה';
-  @override
-  String get semanticFeedbackFailed =>
-      'שליחת נתוני האימון לא הושלמה. אפשר לנסות שוב; הפרטים נשמרו ביומן.';
-  @override
-  String get semanticConsentRequired =>
-      'קובצי החיפוש החכם נמצאים בכונן. לפני התקנתם יש לאשר איסוף נתוני אימון. אפשר לאשר כאן כשאוצריא סגורה, או להפעיל את ההסכמה בהגדרות אוצריא ולבדוק שוב.';
-  @override
-  String get semanticStatusDriveOtherVersion =>
-      'נתוני החיפוש החכם שבכונן שייכים לגרסה אחרת של ספריית אוצריא מזו שתהיה מותקנת במחשב הזה. הורדה לכונן במחשב מחובר תביא את הנתונים שמתאימים.';
-  @override
   String semanticNotPublishedYet(int version) =>
       'עדיין לא פורסם חיפוש חכם שמתאים לספריית אוצריא שבכונן (גרסה ${_ltr('$version')}). כשיתפרסם, הורדה לכונן תביא אותו.';
   @override
-  String get semanticStatusDriveNotMatching =>
-      'נתוני החיפוש החכם שבכונן אינם מתאימים לאוצריא המותקנת (מודל אחר מזה שאוצריא קוראת). יש להוריד שוב חיפוש חכם לכונן במחשב מחובר.';
-  @override
-  String get semanticStatusVerificationFailed =>
-      'החיפוש החכם נכתב, אך הבדיקה שלאחר מכן לא אישרה שאוצריא המותקנת יכולה להשתמש בו.';
-  @override
-  String get semanticStatusDriveUnreadable =>
-      'בכונן יש קובץ חיפוש חכם שהכלי לא הצליח לקרוא (פגום או מגרסה חדשה יותר), ולכן לא ידוע אם החיפוש החכם מעודכן. יש לעדכן את הכלי או להוריד שוב חיפוש חכם לכונן במחשב מחובר.';
-  @override
-  String get semanticStatusNeedsDriveDownload =>
-      'בכונן אין נתוני חיפוש חכם לספרייה הזו. יש להוריד אותם לכונן במחשב מחובר לרשת; אי אפשר להביא אותם מכאן.';
-  @override
   String get semanticStatusCheckFailed =>
       'בדיקת החיפוש החכם לא הושלמה, ולכן לא ידוע אם הוא מעודכן. אפשר לבדוק שוב.';
-  @override
-  String get semanticStatusAppCannotRead =>
-      'אוצריא המותקנת ישנה מדי, או שלא הוכח שהיא יכולה לקרוא את נתוני החיפוש החכם שבכונן. יש לעדכן את אוצריא מהכונן או את הכלי, ולבדוק שוב.';
-  @override
-  String get semanticStatusReadyOnDrive =>
-      'בכונן יש נתוני חיפוש חכם מתאימים, והם עוד לא הותקנו במחשב הזה.';
-  @override
-  String get semanticPartModel => 'המודל';
-  @override
-  String get semanticPartVectors => 'הווקטורים';
-  @override
-  String get semanticPartPreferences => 'הגדרות אוצריא';
-  @override
-  String semanticStatusPartial(String missing) =>
-      'החיפוש החכם הותקן חלקית. חסר: $missing.';
-  @override
-  String get semanticFullDownloadNeeded =>
-      'החיפוש החכם במחשב זה אינו בגרסה שהעדכון החלקי שבכונן ממשיך ממנה, ולכן לא הותקן. בהורדה הבאה במחשב המקוון תירד חבילת החיפוש החכם המלאה.';
   @override
   String companionChecking(String name) => 'בודק $name...';
   @override
@@ -3966,14 +3832,6 @@ class _LibraryDomain extends LibraryDomainStrings {
   String companionsInstallFailed(String names) =>
       'ספריית אוצריא עודכנה, אך התקנת הקבצים הנלווים ($names) נכשלה — ולכן ההצעה לעדכן '
       'את ספריית אוצריא תחזור.';
-  @override
-  String get semanticSettingsWriteFailed =>
-      'לא ניתן היה להפעיל את החיפוש החכם בהגדרות של אוצריא. '
-      'יש לפתוח את אוצריא פעם אחת, לסגור אותה ולנסות שוב.';
-  @override
-  String semanticFolderNotOwned(String path) =>
-      'בתיקייה ${_ltr(path)} יש קבצים שאינם של החיפוש החכם, '
-      'ולכן היא לא נדרסה.';
   @override
   String libraryLocationNeedsManualSetting(String dbPath) =>
       'ספריית אוצריא הותקנה ב-${_ltr(dbPath)}, אך לא ניתן היה לעדכן את ההגדרות של אוצריא. '
@@ -4051,10 +3909,6 @@ class _LibraryDomain extends LibraryDomainStrings {
   @override
   String get handoffIndexStale =>
       'תיאור הכונן לאוצריא אינו מעודכן ולא ניתן להתאימו, ולכן העדכון לא נמסר לה';
-
-  @override
-  String get semanticByOtzariaNote =>
-      'אוצריא תנסה לעדכן את החיפוש החכם בעצמה מהכונן; אם לא, הכלי יתקין אותו בהרצה הבאה';
 
   @override
   String get handoffWaitingForUser => 'ממתין לאישור בחלון של אוצריא';

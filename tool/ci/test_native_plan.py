@@ -33,7 +33,7 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual((plan.macos, plan.macos_build, plan.windows_build), (True, False, False))
 
     def test_macos_test_fixtures_still_run_tests(self):
-        self.assertTrue(classify_paths(["library_manager/test/support/native_vector_set/model.json"]).macos)
+        self.assertTrue(classify_paths(["library_manager/test/support/semantic_fixtures.dart"]).macos)
 
     def test_downloads_test_runs_macos_without_rebuilding(self):
         plan = classify_paths(["otzaria_downloads/test/write_behind_test.dart"])

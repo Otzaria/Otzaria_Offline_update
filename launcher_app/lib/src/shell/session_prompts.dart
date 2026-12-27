@@ -41,11 +41,6 @@ abstract interface class SessionPrompts {
   /// (גם סגירת הדיאלוג) חוזרים לכלי.
   Future<bool> keepWaitingForDeliveries();
 
-  Future<bool> confirmSemanticConsent();
-
-  /// לפני "עדכון המחשב הזה": `true` הסכמה, `false` בלי חיפוש חכם, `null` חזרה.
-  Future<bool?> askSemanticConsentBeforeUpdate();
-
   Future<bool> confirmLibraryReindex();
 
   /// "מחשבים מרובים או רק המחשב שלי"; `null` — בלי תשובה.

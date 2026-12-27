@@ -17,32 +17,72 @@
     ]
   },
   {
-    "tag_name": "vectors-qa491-v40-20261201064231",
-    "name": "vectors-qa491-v40-20261201064231",
+    "tag_name": "vectors-qa-m-keyed-v40-20261201064231",
+    "name": "vectors-qa-m-keyed-v40-20261201064231",
     "draft": false,
     "prerelease": false,
     "created_at": "2026-12-01T06:42:31.000Z",
     "published_at": "2026-12-01T06:42:31.000Z",
     "assets": [
       {
-        "id": 92550045143947,
+        "id": 175820773651601,
         "name": "otzaria-vectors-0e87cbd9-v40-base.manifest.json",
         "state": "uploaded",
         "content_type": "application/json",
-        "size": 2856,
-        "digest": "sha256:542c7c90938be2dff4358a6555b38ee3785a8b1f5093cf113aa3da6d077967f7",
+        "size": 483,
+        "digest": "sha256:9fe876c1f4915076c7918d80241f2b7005921cfa243966e30da8fa8afaa2c3a6",
         "updated_at": "2026-12-01T06:42:31.000Z",
-        "browser_download_url": "https://github.com/Otzaria/SeforimLibrary/releases/download/vectors-qa491-v40-20261201064231/otzaria-vectors-0e87cbd9-v40-base.manifest.json"
+        "browser_download_url": "https://github.com/Otzaria/SeforimLibrary/releases/download/vectors-qa-m-keyed-v40-20261201064231/otzaria-vectors-0e87cbd9-v40-base.manifest.json"
       },
       {
-        "id": 55401515525923,
-        "name": "otzaria-vectors-0e87cbd9-v40-base.oxv.zst",
+        "id": 193010803200154,
+        "name": "otzaria-vectors-0e87cbd9-v40-base.ivf.faiss.zst.part-000",
         "state": "uploaded",
-        "content_type": "application/zstd",
+        "content_type": "application/octet-stream",
         "size": 7,
-        "digest": "sha256:32632ba72723025128afcf72a793cae2b80ced6409b6746017a12c58af5dd0a7",
+        "digest": "sha256:af8ad45cd09a7e745ae05ea511b55c57d459ec28e8f37e9eb36c7247f6a33a3a",
         "updated_at": "2026-12-01T06:42:31.000Z",
-        "browser_download_url": "https://github.com/Otzaria/SeforimLibrary/releases/download/vectors-qa491-v40-20261201064231/otzaria-vectors-0e87cbd9-v40-base.oxv.zst"
+        "browser_download_url": "https://github.com/Otzaria/SeforimLibrary/releases/download/vectors-qa-m-keyed-v40-20261201064231/otzaria-vectors-0e87cbd9-v40-base.ivf.faiss.zst.part-000"
+      },
+      {
+        "id": 250151642523874,
+        "name": "otzaria-vectors-0e87cbd9-v40-base.ivf.faiss.zst.part-001",
+        "state": "uploaded",
+        "content_type": "application/octet-stream",
+        "size": 7,
+        "digest": "sha256:e382f7cae8e2c37dc0ec70c2148d42964ef4ba2ebe18e7208900f9e2c5b0bd43",
+        "updated_at": "2026-12-01T06:42:31.000Z",
+        "browser_download_url": "https://github.com/Otzaria/SeforimLibrary/releases/download/vectors-qa-m-keyed-v40-20261201064231/otzaria-vectors-0e87cbd9-v40-base.ivf.faiss.zst.part-001"
+      },
+      {
+        "id": 261842036160808,
+        "name": "otzaria-vectors-0e87cbd9-v40-base.ivf.rot",
+        "state": "uploaded",
+        "content_type": "application/octet-stream",
+        "size": 8,
+        "digest": "sha256:ee24d98d79286134ececf51b296527109210c8706dddf379fb65b3aca1e99f2e",
+        "updated_at": "2026-12-01T06:42:31.000Z",
+        "browser_download_url": "https://github.com/Otzaria/SeforimLibrary/releases/download/vectors-qa-m-keyed-v40-20261201064231/otzaria-vectors-0e87cbd9-v40-base.ivf.rot"
+      },
+      {
+        "id": 70138164514954,
+        "name": "keys.olk",
+        "state": "uploaded",
+        "content_type": "application/octet-stream",
+        "size": 4,
+        "digest": "sha256:3fca5061908ac4a1a1fbe16e0a5d102a311828c04a7ce2a3174a80983daa7d90",
+        "updated_at": "2026-12-01T06:42:31.000Z",
+        "browser_download_url": "https://github.com/Otzaria/SeforimLibrary/releases/download/vectors-qa-m-keyed-v40-20261201064231/keys.olk"
+      },
+      {
+        "id": 133345556033609,
+        "name": "keys.oka",
+        "state": "uploaded",
+        "content_type": "application/octet-stream",
+        "size": 9,
+        "digest": "sha256:7946ee7ff049db3527bae5e7ba6823b61570d5ea82fdea39e227d9e223023921",
+        "updated_at": "2026-12-01T06:42:31.000Z",
+        "browser_download_url": "https://github.com/Otzaria/SeforimLibrary/releases/download/vectors-qa-m-keyed-v40-20261201064231/keys.oka"
       }
     ]
   }

@@ -1,0 +1,17 @@
+{
+  "kind": "base",
+  "toLibraryVersion": 40,
+  "libraryReleaseTag": "v40-20261201064231",
+  "files": [
+    {
+      "file": "otzaria-vectors-0e87cbd9-v40-base.ivf.faiss.zst.part-000",
+      "size": 7,
+      "sha256": "af8ad45cd09a7e745ae05ea511b55c57d459ec28e8f37e9eb36c7247f6a33a3a"
+    },
+    {
+      "file": "otzaria-vectors-0e87cbd9-v40-base.ivf.faiss.zst.part-001",
+      "size": 7,
+      "sha256": "e382f7cae8e2c37dc0ec70c2148d42964ef4ba2ebe18e7208900f9e2c5b0bd43"
+    }
+  ]
+}

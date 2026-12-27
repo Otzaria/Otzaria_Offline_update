@@ -285,10 +285,6 @@ class AppSession extends ChangeNotifier {
   bool get isActive => !_disposed;
 
   Future<void> _errorReportsIntro = Future<void>.value();
-  Future<void>? _semanticAnswerLoad;
-
-  /// `null` — עוד לא נקרא; עד אז הבית שקט, בלי "עדכון" שמהבהב בעלייה.
-  bool? _semanticConsentAnswered;
   bool _reportsIntroPending = false;
   bool _autoInstallSkipped = false;
   int _errorReportsToCollect = 0;
@@ -535,7 +531,6 @@ class AppSession extends ChangeNotifier {
     unawaited(_errorReports.refreshOutbox());
     if (!reportsBlocked) _errorReports.startAutomaticPluginUpload();
     _errorReportsIntro = _loadReportsIntro();
-    unawaited(loadSemanticConsentAnswer());
     settings.addListener(_onChange);
     _applySettings(s);
 
@@ -681,26 +676,6 @@ class AppSession extends ChangeNotifier {
   Future<void> _loadReportsIntro() async {
     final seen = await _notices.hasSeen(NoticesSeenStore.errorReportsIntro);
     if (!seen && isActive) _update(() => _reportsIntroPending = true);
-  }
-
-  /// נקרא פעם אחת (בעלייה, או בלחיצה הראשונה כשהעלייה לא רצה).
-  Future<void> loadSemanticConsentAnswer() => _semanticAnswerLoad ??= () async {
-        final answered =
-            await _notices.hasSeen(NoticesSeenStore.semanticConsentAnswered);
-        if (isActive) {
-          _update(() => _semanticConsentAnswered ??= answered);
-        }
-      }();
-
-  /// הסכמה חסרה שעוד לא נענתה בחלון שלפני העדכון — אחרי תשובה הבית שקט,
-  /// וההפעלה נשארת בהגדרות ובדף הספרייה.
-  bool get semanticConsentUnanswered =>
-      _library.semanticConsentRequired && _semanticConsentAnswered == false;
-
-  Future<void> _recordSemanticConsentAnswer() async {
-    await loadSemanticConsentAnswer();
-    _update(() => _semanticConsentAnswered = true);
-    await _notices.markSeen(NoticesSeenStore.semanticConsentAnswered);
   }
 
   /// "הבנתי" בהודעה — נרשם רק עכשיו, ולא כשהיא הופיעה.
@@ -1045,42 +1020,6 @@ class AppSession extends ChangeNotifier {
 
   void _requestFeedbackSync() {
     if (!reportsBlocked && isActive) unawaited(_feedbackSync.request());
-  }
-
-  Future<void> grantSemanticConsent() async {
-    if (await refreshProcessState()) {
-      UiSnack.showError(AppL10n.strings.home.otzariaOpenSnack);
-      return;
-    }
-    if (!isActive) return;
-    final agreed = await prompts.confirmSemanticConsent();
-    if (!agreed || !isActive) return;
-    await _writeSemanticConsent();
-  }
-
-  /// מחזיר מה לומר כשלא נכתבה ([snack] — גם כהודעה צפה). מפתח שהשרת חסם
-  /// אינו נפתח בהסכמה חדשה, ולכן גם הוא תשובה: לא שואלים עליו שוב.
-  Future<String?> _writeSemanticConsent({bool snack = true}) async {
-    final t = AppL10n.strings.libraryDomain;
-    String? problem;
-    try {
-      switch (await _searchFeedback.grantConsent()) {
-        case ConsentWrite.failed:
-          problem = t.semanticConsentNotSaved;
-        case ConsentWrite.blocked:
-          problem = t.semanticConsentBlocked;
-          await _recordSemanticConsentAnswer();
-        case ConsentWrite.granted:
-          _requestFeedbackSync();
-          await _recordSemanticConsentAnswer();
-          await _library.checkForUpdate(fresh: true);
-      }
-    } catch (error, stack) {
-      AppLogger.instance.error('כתיבת ההסכמה לחיפוש החכם נכשלה', error, stack);
-      problem = t.semanticConsentNotSaved;
-    }
-    if (problem != null && snack) UiSnack.showError(problem);
-    return problem;
   }
 
   Future<void> uploadReports({bool confirmLargeBatch = true}) =>
@@ -1745,23 +1684,6 @@ class AppSession extends ChangeNotifier {
       !exitPending &&
       !(tasks.downloadInProgress && !tasks.downloadHidden);
 
-  /// הכפתור שבהודעה בבית: אותו חלון ואותה זרימה כמו "עדכון המחשב הזה".
-  /// בלי אוצריא אין לאן לכתוב — וזרימה בלעדיה הייתה מריצה את מתקין התוכנה.
-  Future<void> answerSemanticConsent() async {
-    if (!_canStartUpdateHere) return;
-    if (_otzaria.currentVersion == null) return;
-    if (installsBlockedByDownload.contains(GuidanceItem.library)) {
-      UiSnack.show(AppL10n.strings.task.installWaitsForDownloadSnack);
-      return;
-    }
-    if (await _updateHere.run(const [GuidanceItem.library],
-            blocked: () => installsBlockedByDownload) ||
-        !isActive) {
-      return;
-    }
-    await grantSemanticConsent();
-  }
-
   /// למה שלבים שנבחרו ממתינים, או `null`: הורדה שכותבת את המראה, או פעולה
   /// בחנות (סנכרון, העתקה, מסירות שעוד נשלחות) כשאין הורדה.
   String? _waitReason(Iterable<GuidanceItem> items) {
@@ -2141,24 +2063,6 @@ class _SessionUpdateHost implements UpdateHereHost {
   @override
   void closeFailed() =>
       UiSnack.showError(AppL10n.strings.common.closeOtzariaFailedSnack);
-
-  @override
-  Future<bool> semanticConsentUnanswered() async {
-    await _session.loadSemanticConsentAnswer();
-    return _session.semanticConsentUnanswered;
-  }
-
-  @override
-  Future<bool?> askSemanticConsent() =>
-      _session.prompts.askSemanticConsentBeforeUpdate();
-
-  @override
-  Future<void> declineSemanticConsent() =>
-      _session._recordSemanticConsentAnswer();
-
-  @override
-  Future<String?> grantSemanticConsent() =>
-      _session._writeSemanticConsent(snack: false);
 }
 
 class _SessionLauncherHost implements LauncherUpdateHost {

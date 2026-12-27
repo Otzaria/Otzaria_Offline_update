@@ -28,9 +28,9 @@ import 'package:seforim_library_updater/seforim_library_updater.dart'
 import 'support/biographies_fixture.dart';
 import 'support/failing_writes.dart';
 import 'support/keyed_github.dart';
-import 'support/semantic_fixtures.dart';
 
 const _libraryReleasesPath = '/repos/Otzaria/SeforimLibrary/releases';
+const _app = OneKeyedApp.tag;
 const _talmudPath = '/repos/Otzaria/otzaria-library/releases/latest';
 const _catalogPath = '/repos/Otzaria/otzar-HB_catalog/releases/latest';
 const _biographiesPath =
@@ -447,8 +447,10 @@ void main() {
     for (final personal in [false, true]) {
       test('download progress includes smart search before showing a known '
           'total (personal up to date: $personal, issue #156)', () async {
-        final vectors = FakeVectorsGithub()..base(2);
-        addTearDown(vectors.client.close);
+        final vectors = KeyedGithub(tagOf: (v) => 'v$v-20261011');
+        vectors
+          ..app(_app, 'ab' * 20, catalog: vectors.model.catalogJson())
+          ..base(2);
         await online(() async {
           if (personal) {
             await LibraryStateStore(
@@ -461,6 +463,7 @@ void main() {
           final manager = LibraryManager(
             dataDir: dataDir,
             personalUpdateMode: personal,
+            mirroredAppTags: () async => {_app},
             semanticAssetsFactory: (scheduler) => _RealVectorsAssets(
               vectors.client,
               scheduler,
@@ -478,10 +481,13 @@ void main() {
 
           expect(warnings, isEmpty);
           expect(outcome.upToDate, personal);
-          expect(vectors.downloads, contains(baseSegmentName(2)));
-          // The one request the catalogue adds: it is fetched once per download
-          // so the drive carries the model the offline install will use.
-          expect(vectors.catalogRequests, 1);
+          expect(vectors.downloads, contains(keyedPartName(2)));
+          expect(
+            vectors.requests.where(
+              (r) => r == KeyedGithub.catalogUrl('ab' * 20),
+            ),
+            hasLength(1),
+          );
           final beforeSemantic = progress.where((sample) => !sample.$3);
           expect(beforeSemantic, isNotEmpty);
           expect(
@@ -544,16 +550,15 @@ void main() {
     }
 
     test('the download brings the vectors the carried Otzaria reads', () async {
-      const app = '1.0.0+900';
       final vectors = KeyedGithub(tagOf: (v) => 'v$v-20261011');
       vectors
-        ..app(app, 'ab' * 20, catalog: vectors.model.catalogJson())
+        ..app(_app, 'ab' * 20, catalog: vectors.model.catalogJson())
         ..base(2);
       await online(() async {
         final warnings = <Object>[];
         final manager = LibraryManager(
           dataDir: dataDir,
-          mirroredAppTags: () async => {app},
+          mirroredAppTags: () async => {_app},
           semanticAssetsFactory: (scheduler) => SemanticSearchAssets(
             scheduler: scheduler,
             httpClient: vectors.client,
@@ -569,23 +574,22 @@ void main() {
 
         expect(warnings, isEmpty);
         final record = KeyedMirrorRecord.load(manager.keyedVectorsMirrorDir)!;
-        expect(record.apps.keys, [app]);
+        expect(record.apps.keys, [_app]);
         expect(record.releases.single.libraryTag, 'v2-20261011');
       });
     });
 
     test('an unanswered Otzaria release is a warning beside a whole library, '
         'and the next download brings its vectors', () async {
-      const app = '1.0.0+900';
       final vectors = KeyedGithub(tagOf: (v) => 'v$v-20261011');
       vectors
         ..base(2)
-        ..answers[KeyedGithub.appUrl(app)] = 503;
+        ..answers[KeyedGithub.appUrl(_app)] = 503;
       await online(() async {
         final warnings = <String>[];
         final manager = LibraryManager(
           dataDir: dataDir,
-          mirroredAppTags: () async => {app},
+          mirroredAppTags: () async => {_app},
           semanticAssetsFactory: (scheduler) => SemanticSearchAssets(
             scheduler: scheduler,
             httpClient: vectors.client,
@@ -609,13 +613,13 @@ void main() {
         expect(Directory(manager.keyedVectorsMirrorDir).existsSync(), isFalse);
 
         warnings.clear();
-        vectors.app(app, 'ab' * 20, catalog: vectors.model.catalogJson());
+        vectors.app(_app, 'ab' * 20, catalog: vectors.model.catalogJson());
         await download();
 
         expect(warnings, isEmpty);
         expect(
           KeyedMirrorRecord.load(manager.keyedVectorsMirrorDir)!.apps.keys,
-          [app],
+          [_app],
         );
       });
     });
@@ -1215,7 +1219,7 @@ void main() {
     test('personal mode already up to date takes the smart-search tag from the '
         'same list', () async {
       await online(() async {
-        await storeCatalog(p.join(dataDir, 'mirror', 'semantic'));
+        await storeKeyedApp(p.join(dataDir, 'mirror', 'semantic-keyed'));
         await LibraryStateStore(
           p.join(dataDir, 'library_state.json'),
         ).recordKnownDbVersion(await LibraryStateStore.currentMachineKey(), 2);
@@ -1232,14 +1236,13 @@ void main() {
         );
 
         expect(outcome.upToDate, isTrue);
-        // The second one looks for an older set, as this version has none.
-        expect(github.count(_libraryReleasesPath), 2);
+        expect(github.count(_libraryReleasesPath), 1);
         expect(
           github.requests.where(
             (u) =>
                 u.path ==
                 '/repos/Otzaria/SeforimLibrary/releases/tags/'
-                    '${fixtureModel.prefix}v2-20261011',
+                    '${KeyedGithub().model.prefix}v2-20261011',
           ),
           isNotEmpty,
         );
@@ -1348,11 +1351,14 @@ void main() {
 
     test('a disk-full write inside the real smart-search downloader crosses '
         'the boundary as StorageFullException', () async {
-      final vectors = FakeVectorsGithub()..base(2);
-      addTearDown(vectors.client.close);
+      final vectors = KeyedGithub(tagOf: (v) => 'v$v-20261011');
+      vectors
+        ..app(_app, 'ab' * 20, catalog: vectors.model.catalogJson())
+        ..base(2);
       await online(() async {
         final manager = LibraryManager(
           dataDir: dataDir,
+          mirroredAppTags: () async => {_app},
           semanticAssetsFactory: (scheduler) =>
               _RealVectorsAssets(vectors.client, scheduler),
         );
@@ -1367,7 +1373,7 @@ void main() {
               includeSemanticSearch: true,
               onCompanionWarning: (name, _) => warnings.add(name),
             ),
-            matches: (path) => p.basename(path) == baseSegmentName(2),
+            matches: (path) => p.basename(path) == keyedPartName(2),
           ).then(
             (_) => finished.complete(null),
             onError: (Object error) => finished.complete(error),
@@ -1751,21 +1757,6 @@ void main() {
         );
       });
     });
-
-    test('the light check exposes why nothing is offered', () async {
-      await online(() async {
-        final manager = LibraryManager(
-          dataDir: dataDir,
-          semanticAssetsFactory: (_) => _UnreadableSemanticAssets(),
-        );
-        addTearDown(manager.dispose);
-        expect(manager.peekedSemanticIncompatibility, isNull);
-
-        expect(await manager.peekPendingSemanticSearch(), isFalse);
-
-        expect(manager.peekedSemanticIncompatibility?.lineTextVersion, 1);
-      });
-    });
   });
 }
 
@@ -1781,9 +1772,13 @@ class _FailingSemanticAssets extends SemanticSearchAssets {
   final (int, int?)? progressBeforeFailure;
 
   @override
-  Future<void> sync({
-    required String mirrorDir,
+  Future<void> syncSets({
+    required Set<String> appTags,
+    required Map<String, KeyedApp?> knownApps,
+    required String segmentsDir,
+    required String keyedDir,
     required String libraryTag,
+    required Future<List<String>> Function() libraryTags,
     void Function(String)? onStage,
     void Function(int, int?)? onBytesProgress,
     bool Function()? isCancelled,
@@ -1795,24 +1790,7 @@ class _FailingSemanticAssets extends SemanticSearchAssets {
   }
 }
 
-/// בדיקה קלה שמצהירה שהווקטורים שפורסמו אינם קריאים למנוע.
-class _UnreadableSemanticAssets extends SemanticSearchAssets {
-  @override
-  SemanticEngineIncompatibleException? get peekedIncompatibility =>
-      const SemanticEngineIncompatibleException(
-        lineTextVersion: 1,
-        keyVersion: 1,
-      );
-
-  @override
-  Future<bool> peekPending({
-    required String mirrorDir,
-    required String libraryTag,
-  }) async => false;
-}
-
-/// The real downloader against the in-memory vectors release of the library
-/// tag the fixtures use.
+/// The real downloader, telling when it starts.
 class _RealVectorsAssets extends SemanticSearchAssets {
   _RealVectorsAssets(
     http.Client client,
@@ -1827,17 +1805,25 @@ class _RealVectorsAssets extends SemanticSearchAssets {
   final void Function()? onSync;
 
   @override
-  Future<void> sync({
-    required String mirrorDir,
+  Future<void> syncSets({
+    required Set<String> appTags,
+    required Map<String, KeyedApp?> knownApps,
+    required String segmentsDir,
+    required String keyedDir,
     required String libraryTag,
+    required Future<List<String>> Function() libraryTags,
     void Function(String)? onStage,
     void Function(int, int?)? onBytesProgress,
     bool Function()? isCancelled,
   }) {
     onSync?.call();
-    return super.sync(
-      mirrorDir: mirrorDir,
-      libraryTag: libraryTagOf(2),
+    return super.syncSets(
+      appTags: appTags,
+      knownApps: knownApps,
+      segmentsDir: segmentsDir,
+      keyedDir: keyedDir,
+      libraryTag: libraryTag,
+      libraryTags: libraryTags,
       onStage: onStage,
       onBytesProgress: onBytesProgress,
       isCancelled: isCancelled,

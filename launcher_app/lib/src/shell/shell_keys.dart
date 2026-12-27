@@ -27,8 +27,6 @@ abstract final class ShellKeys {
   static const heroAppError = ValueKey('home.hero.appError');
   static const heroAppErrorNote = ValueKey('home.hero.appErrorNote');
   static const heroAppAdvanced = ValueKey('home.hero.appAdvanced');
-  static const semanticConsentWhatIsSent =
-      ValueKey('home.notice.semanticConsent.whatIsSent');
 
   static const readOnlyNotice = ValueKey('home.notice.readOnly');
   static const driveFullNotice = ValueKey('home.notice.driveFull');
@@ -46,13 +44,6 @@ abstract final class ShellKeys {
   static const libraryNotFoundNotice = ValueKey('home.notice.libraryNotFound');
   static const libraryElsewhereNotice =
       ValueKey('home.notice.libraryElsewhere');
-  static const semanticConsentNotice = ValueKey('home.notice.semanticConsent');
-  static const semanticAskDialog = ValueKey('dialog.semanticAsk');
-  static const semanticAskApprove = ValueKey('dialog.semanticAsk.approve');
-  static const semanticAskDecline = ValueKey('dialog.semanticAsk.decline');
-  static const semanticAskWhatIsSent =
-      ValueKey('dialog.semanticAsk.whatIsSent');
-  static const settingsSemanticConsent = ValueKey('settings.semanticConsent');
 
   static const settingsDefender = ValueKey('settings.defender');
   static const settingsDefenderPeriod = ValueKey('settings.defender.period');
@@ -90,9 +81,6 @@ abstract final class ShellKeys {
   static const libraryFull = ValueKey('library.full');
   static const libraryPersonal = ValueKey('library.personal');
   static const librarySource = ValueKey('library.source');
-  static const libraryConsent = ValueKey('library.consent');
-  static const libraryConsentWhatIsSent =
-      ValueKey('library.consent.whatIsSent');
   static const libraryInstallNote = ValueKey('library.installNote');
   static const libraryApplyEstimate = ValueKey('library.applyEstimate');
   static const reportsSend = ValueKey('reports.send');

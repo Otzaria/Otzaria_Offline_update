@@ -1,8 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:library_manager/src/services/semantic_model_catalog.dart';
+import 'package:library_manager/src/services/semantic_search_assets.dart';
+import 'package:path/path.dart' as p;
 
 import 'semantic_fixtures.dart';
 
@@ -225,4 +229,110 @@ class KeyedGithub {
       _ => http.Response('', 404),
     };
   });
+}
+
+/// The first index part of the base of library [v].
+String keyedPartName(int v) =>
+    'otzaria-vectors-aaaaaaaa-v$v-base.ivf.faiss.zst.part-000';
+String keyedManifestName(int v) =>
+    'otzaria-vectors-aaaaaaaa-v$v-base.manifest.json';
+
+/// The drive of one released Otzaria, whose catalogue is already known.
+extension OneKeyedApp on SemanticSearchAssets {
+  static const tag = '1.0.0+900';
+  static final _model = KeyedGithub().model;
+
+  static Map<String, KeyedApp?> get _known {
+    final catalog = _model.catalogJson();
+    return {
+      tag: (
+        tag: tag,
+        catalogUrl: KeyedGithub.catalogUrl('ab' * 20),
+        catalogJson: catalog,
+        spec: SemanticModelSpec.fromProfile(
+          SemanticModelCatalog.parse(catalog).preferred!,
+        ),
+      ),
+    };
+  }
+
+  /// The earlier tool's folder is `semantic`, beside [keyedDir].
+  Future<void> syncOne(
+    String keyedDir,
+    String libraryTag, {
+    void Function(String)? onStage,
+    void Function(int, int?)? onBytesProgress,
+    bool Function()? isCancelled,
+  }) => syncSets(
+    appTags: {tag},
+    knownApps: _known,
+    segmentsDir: p.join(p.dirname(keyedDir), 'semantic'),
+    keyedDir: keyedDir,
+    libraryTag: libraryTag,
+    libraryTags: () async => [libraryTag],
+    onStage: onStage,
+    onBytesProgress: onBytesProgress,
+    isCancelled: isCancelled,
+  );
+
+  Future<bool> peekOne(String keyedDir, String libraryTag) => peekSets(
+    appTags: {tag},
+    knownApps: _known,
+    keyedDir: keyedDir,
+    libraryTag: libraryTag,
+    libraryTags: () async => [libraryTag],
+  );
+}
+
+/// Records [OneKeyedApp] on the drive, for a GitHub that does not answer for it.
+Future<void> storeKeyedApp(String keyedDir) async {
+  final app = OneKeyedApp._known.values.single!;
+  final bytes = utf8.encode(app.catalogJson);
+  final record = KeyedMirrorRecord(
+    apps: {app.tag: app.catalogUrl},
+    files: [
+      (
+        url: app.catalogUrl,
+        path: 'catalog.json',
+        size: bytes.length,
+        sha256: hashOf(bytes),
+      ),
+    ],
+    releases: const [],
+  );
+  await Directory(keyedDir).create(recursive: true);
+  await File(p.join(keyedDir, 'catalog.json')).writeAsBytes(bytes);
+  await File(
+    p.join(keyedDir, KeyedMirrorRecord.fileName),
+  ).writeAsString(jsonEncode(record.toJson()));
+}
+
+/// GitHub for [OneKeyedApp], with the base of library [version].
+KeyedGithub keyedGithub(int version, {int size = 1000}) {
+  final github = KeyedGithub()..base(version, size: size);
+  return github..app(OneKeyedApp.tag, 'ab' * 20);
+}
+
+/// What a sync of library [version] writes, by file name, relative to the
+/// keyed folder. The releases' folders are named by their content.
+Future<Map<String, String>> keyedPaths(KeyedGithub github, int version) async {
+  final scratch = await Directory.systemTemp.createTemp('keyed-paths-');
+  final assets = SemanticSearchAssets(
+    httpClient: github.client,
+    freeBytesFor: (_) => null,
+    removableProbe: (_) => false,
+  );
+  try {
+    final dir = p.join(scratch.path, 'keyed');
+    await assets.syncOne(dir, libraryTagOf(version));
+    return {
+      for (final entry in Directory(dir).listSync(recursive: true))
+        if (entry is File)
+          p.basename(entry.path): p.relative(entry.path, from: dir),
+    };
+  } finally {
+    assets.dispose();
+    github.requests.clear();
+    await scratch.delete(recursive: true);
+  }
 }
