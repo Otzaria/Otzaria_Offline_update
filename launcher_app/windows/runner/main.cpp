@@ -27,6 +27,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   splash::Show();
 
   flutter::DartProject project(L"data");
+  // ל-Impeller אין נפילה לציור בתוכנה; כשהוא לא עולה, התהליך יוצא בשקט (#440).
+  project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
