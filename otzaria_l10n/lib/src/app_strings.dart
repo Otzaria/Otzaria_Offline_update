@@ -32,6 +32,7 @@ abstract class AppStrings {
   ReadOnlyDriveStrings get readOnlyDrive;
   ElevationStrings get elevation;
   PayloadMismatchStrings get payloadMismatch;
+  StartupFailureStrings get startupFailure;
   LauncherUpdateStrings get launcherUpdate;
   DefenderStrings get defender;
   UnitStrings get units;
@@ -1663,6 +1664,18 @@ abstract class PayloadMismatchStrings {
   String get whatToDo;
   String get runningVersionTitle;
   String get expectedVersionTitle;
+  String get closeButton;
+}
+
+// ── כשל בעלייה ────────────────────────────────────────────────────────────────
+
+/// שגיאה שעצרה את העלייה לפני שנבנה ממשק.
+abstract class StartupFailureStrings {
+  const StartupFailureStrings();
+
+  String get title;
+  String get explanation;
+  String get logFileTitle;
   String get closeButton;
 }
 

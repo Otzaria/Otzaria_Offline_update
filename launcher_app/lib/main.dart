@@ -17,6 +17,7 @@ import 'src/controllers/app_reports_controller.dart';
 import 'src/screens/app_shell.dart';
 import 'src/screens/payload_mismatch_screen.dart';
 import 'src/screens/setup_error_screen.dart';
+import 'src/screens/startup_failure_screen.dart';
 import 'src/self_update/launcher_install_layout.dart';
 import 'src/self_update/launcher_version.dart';
 import 'src/self_update/payload_check.dart';
@@ -27,6 +28,7 @@ import 'src/services/instance_lock.dart';
 import 'src/services/native_sha256_sink.dart';
 import 'src/services/netfree_certificates.dart';
 import 'src/services/startup_diagnostics.dart';
+import 'src/services/startup_failure.dart';
 import 'src/settings/app_settings.dart';
 import 'src/settings/settings_controller.dart';
 import 'src/theme/theme_exports.dart';
@@ -36,21 +38,8 @@ void main() {
   // מה שהעלייה הזו כותבת ליומן לפני בדיקת הקריסה אינו ראיה נגד ההפעלה הקודמת.
   LauncherCrashSession.processStartedAt = DateTime.now();
 
-  // ה-logger נוצר בתוך ה-zone אבל נדרש גם למטפל השגיאות שלו — ולכן מוחזק
-  // כאן, מחוץ. nullable כי שגיאה יכולה לקרות עוד לפני שהוא נבנה.
-  AppLogger? logger;
-
-  void report(String context, Object error, StackTrace? stackTrace) {
-    // העתקה מקומית: `logger` הוא משתנה שנתפס ומשתנה, ולכן promotion ל-non-null
-    // לא חל עליו ישירות.
-    final log = logger;
-    if (log != null) {
-      log.error(context, error, stackTrace);
-    } else {
-      // עוד אין לאן לכתוב — לפחות שזה יגיע ל-stderr ולקונסולת הדיבאגר.
-      debugPrint('$context (לפני אתחול הלוג): $error\n$stackTrace');
-    }
-  }
+  final startup = StartupErrors();
+  final report = startup.report;
 
   // **כל** האתחול חייב לרוץ בתוך אותו zone שממנו נקרא `runApp`. קודם
   // `ensureInitialized()` נקרא מחוץ ל-`runZonedGuarded`, וזה הפיל assertion
@@ -62,158 +51,163 @@ void main() {
   // שנכשל) נתפסים ונרשמים, במקום להפיל את האפליקציה בשקט לפני שיש לוג.
   runZonedGuarded(
     () async {
-      WidgetsFlutterBinding.ensureInitialized();
+      try {
+        WidgetsFlutterBinding.ensureInitialized();
 
-      // שפת המחשב, עוד לפני שההגדרות נטענו: כשל באתחול (למשל [AppPaths])
-      // מנסח את הודעתו מ-`AppL10n` ברגע הזריקה. `SettingsController` יחליף
-      // אם המשתמש בחר שפה מפורשת.
-      AppL10n.use(systemLanguage());
-      downloads.startSha256 = NativeSha256Sink.new;
-      downloads.aroundChildStart = BackgroundPriority.instance.aroundChildStart;
-      OtzariaInstaller.sha256OfFile = nativeFileSha256;
+        // שפת המחשב, עוד לפני שההגדרות נטענו: כשל באתחול (למשל [AppPaths])
+        // מנסח את הודעתו מ-`AppL10n` ברגע הזריקה. `SettingsController` יחליף
+        // אם המשתמש בחר שפה מפורשת.
+        AppL10n.use(systemLanguage());
+        downloads.startSha256 = NativeSha256Sink.new;
+        downloads.aroundChildStart =
+            BackgroundPriority.instance.aroundChildStart;
+        OtzariaInstaller.sha256OfFile = nativeFileSha256;
 
-      // תופס שגיאות שה-widgets framework עצמו זורק (למשל בתוך build/layout).
-      FlutterError.onError = (details) {
-        report(
-          LauncherLogFormat.uncaughtMessage(
-            LauncherLogFormat.flutterError,
+        // תופס שגיאות שה-widgets framework עצמו זורק (למשל בתוך build/layout).
+        FlutterError.onError = (details) {
+          report(
+            LauncherLogFormat.uncaughtMessage(
+              LauncherLogFormat.flutterError,
+              details.exception,
+            ),
             details.exception,
-          ),
-          details.exception,
-          details.stack,
-        );
-        FlutterError.presentError(details);
-      };
-      // שגיאות שאינן עוברות ב-zone (קריאות חוזרות מהפלטפורמה). הכותרת היא
-      // ראיה לקריסה בזיהוי היציאה הלא נקייה — ראו `LauncherLogFormat`.
-      PlatformDispatcher.instance.onError = (error, stack) {
-        report(
-          LauncherLogFormat.uncaughtMessage(
-            LauncherLogFormat.platformError,
+            details.stack,
+          );
+          FlutterError.presentError(details);
+        };
+        // שגיאות שאינן עוברות ב-zone (קריאות חוזרות מהפלטפורמה). הכותרת היא
+        // ראיה לקריסה בזיהוי היציאה הלא נקייה — ראו `LauncherLogFormat`.
+        PlatformDispatcher.instance.onError = (error, stack) {
+          report(
+            LauncherLogFormat.uncaughtMessage(
+              LauncherLogFormat.platformError,
+              error,
+            ),
             error,
+            stack,
+          );
+          return true;
+        };
+
+        await _prepareWindow();
+
+        // תיקיית הנתונים צמודה לתוכנה ואינה ניתנת לשינוי. כשאי אפשר לכתוב בה
+        // אבל יש בה מראה, ההרצה נמשכת במצב קריאה — הלוג והמצב עוברים לתיקיית
+        // המשתמש שבמחשב הזה (ראו [AppPaths.resolve]). כשגם זה אינו אפשרי אין
+        // לאן לשמור *כלום*, ולכן זו לא שגיאה שאפשר לרשום ולהמשיך: מציגים מסך
+        // הסבר ועוצרים.
+        final AppPaths paths;
+        try {
+          paths = await AppPaths.resolve();
+        } on AppPathsException catch (e) {
+          await _showSetupError(startup, e);
+          return;
+        }
+        final instanceLock = await InstanceLock.acquire(paths.stateFilesDir);
+        final machineLock = instanceLock == InstanceLockResult.heldElsewhere
+            ? instanceLock
+            : await InstanceLock.acquireMachineWide();
+        if (machineLock == InstanceLockResult.heldElsewhere) {
+          debugPrint(
+              '${InstanceLock.fileName} held by another launcher, exiting');
+          InstanceLock.focusOtherInstance();
+          exit(0);
+        }
+        // לפני טעינת ההגדרות: במצב קריאה הן נקראות מתיקיית המחשב, ובלי
+        // ההעתקה הזו הרצה ראשונה שם הייתה מתחילה מברירות המחדל.
+        try {
+          await paths.seedPreferences();
+          await paths.migrateStateFiles();
+          await paths.seedStateFromMachine();
+        } on AppPathsException catch (e) {
+          await _showSetupError(startup, e);
+          return;
+        }
+
+        // שני אלה נוגעים בדיסק ואינם תלויים זה בזה. בטור, על כונן USB איטי,
+        // זה היה שני סבבי I/O לפני הפריים הראשון; במקביל — סבב אחד.
+        final settings = SettingsController(dataDir: paths.prefsDir);
+        final initialized = await Future.wait([
+          AppLogger.init(
+            paths.stateDir,
+            version: launcherVersion,
+            payloadVersion: PayloadCheck.stubPayloadVersion(),
           ),
-          error,
-          stack,
-        );
-        return true;
-      };
+          settings.load(),
+          trustNetfreeCertificates(),
+        ]);
+        startup.flushTo(initialized.first as AppLogger);
+        installTimingSink = (stage, seconds) => AppLogger.instance.info(
+              'שלב התקנה: $stage נמשך ${seconds.toStringAsFixed(1)}s',
+            );
 
-      await _prepareWindow();
-
-      // תיקיית הנתונים צמודה לתוכנה ואינה ניתנת לשינוי. כשאי אפשר לכתוב בה
-      // אבל יש בה מראה, ההרצה נמשכת במצב קריאה — הלוג והמצב עוברים לתיקיית
-      // המשתמש שבמחשב הזה (ראו [AppPaths.resolve]). כשגם זה אינו אפשרי אין
-      // לאן לשמור *כלום*, ולכן זו לא שגיאה שאפשר לרשום ולהמשיך: מציגים מסך
-      // הסבר ועוצרים.
-      final AppPaths paths;
-      try {
-        paths = await AppPaths.resolve();
-      } on AppPathsException catch (e) {
-        await _showSetupError(e);
-        return;
-      }
-      final instanceLock = await InstanceLock.acquire(paths.stateFilesDir);
-      final machineLock = instanceLock == InstanceLockResult.heldElsewhere
-          ? instanceLock
-          : await InstanceLock.acquireMachineWide();
-      if (machineLock == InstanceLockResult.heldElsewhere) {
-        debugPrint(
-            '${InstanceLock.fileName} held by another launcher, exiting');
-        InstanceLock.focusOtherInstance();
-        exit(0);
-      }
-      // לפני טעינת ההגדרות: במצב קריאה הן נקראות מתיקיית המחשב, ובלי
-      // ההעתקה הזו הרצה ראשונה שם הייתה מתחילה מברירות המחדל.
-      try {
-        await paths.seedPreferences();
-        await paths.migrateStateFiles();
-        await paths.seedStateFromMachine();
-      } on AppPathsException catch (e) {
-        await _showSetupError(e);
-        return;
-      }
-
-      // שני אלה נוגעים בדיסק ואינם תלויים זה בזה. בטור, על כונן USB איטי,
-      // זה היה שני סבבי I/O לפני הפריים הראשון; במקביל — סבב אחד.
-      final settings = SettingsController(dataDir: paths.prefsDir);
-      final initialized = await Future.wait([
-        AppLogger.init(
-          paths.stateDir,
-          version: launcherVersion,
-          payloadVersion: PayloadCheck.stubPayloadVersion(),
-        ),
-        settings.load(),
-        trustNetfreeCertificates(),
-      ]);
-      logger = initialized.first as AppLogger;
-      installTimingSink = (stage, seconds) => AppLogger.instance.info(
-            'שלב התקנה: $stage נמשך ${seconds.toStringAsFixed(1)}s',
-          );
-
-      // מיד אחרי שיש לוג: משם והלאה כל שלב בעלייה מותיר עקבות, כולל הפריים
-      // הראשון שהוצג — בלעדיו "מסך שחור" ו"תקוע" נראים אותו דבר (issue #28).
-      StartupDiagnostics.start();
-      if (instanceLock == InstanceLockResult.unavailable) {
-        AppLogger.instance.warn(
-          '${InstanceLock.fileName} unavailable, running without the single-instance guard',
-        );
-      }
-
-      if (paths.readOnly) {
-        final where = 'dataDir=${paths.dataDir} stateDir=${paths.stateDir} '
-            'prefsDir=${paths.prefsDir}';
-        if (paths.mirrorLocked) {
+        // מיד אחרי שיש לוג: משם והלאה כל שלב בעלייה מותיר עקבות, כולל הפריים
+        // הראשון שהוצג — בלעדיו "מסך שחור" ו"תקוע" נראים אותו דבר (issue #28).
+        StartupDiagnostics.start();
+        if (instanceLock == InstanceLockResult.unavailable) {
           AppLogger.instance.warn(
-            'מראה נעולה, הנתונים כתיבים — הגדרות נשמרות במחשב הזה: $where',
-          );
-        } else if (paths.driveFull) {
-          AppLogger.instance.warn(
-            'הכונן מלא — מצב והגדרות נשמרים במחשב הזה: $where',
-          );
-        } else {
-          AppLogger.instance.warn(
-            'הכונן מוגן מכתיבה — מצב והגדרות נשמרים במחשב הזה: $where',
+            '${InstanceLock.fileName} unavailable, running without the single-instance guard',
           );
         }
-      }
 
-      // ערמת קבצים שאינה שייכת לקובץ ההרצה שלצידה קורסת בדרכים שאי אפשר
-      // לרשום אחר כך — לכן נעצרים כאן, אחרי שיש לוג ולפני שנוגעים בעוד משהו.
-      final mismatch = PayloadCheck.detect(
-        layout: LauncherInstallLayout.resolve(),
-      );
-      if (mismatch != null) {
-        AppLogger.instance
-            .error('ערמת הקבצים אינה תואמת לקובץ ההרצה: $mismatch');
-        await PayloadCheck.requestReextract(mismatch);
-        runApp(PayloadMismatchApp(mismatch: mismatch));
-        return;
-      }
+        if (paths.readOnly) {
+          final where = 'dataDir=${paths.dataDir} stateDir=${paths.stateDir} '
+              'prefsDir=${paths.prefsDir}';
+          if (paths.mirrorLocked) {
+            AppLogger.instance.warn(
+              'מראה נעולה, הנתונים כתיבים — הגדרות נשמרות במחשב הזה: $where',
+            );
+          } else if (paths.driveFull) {
+            AppLogger.instance.warn(
+              'הכונן מלא — מצב והגדרות נשמרים במחשב הזה: $where',
+            );
+          } else {
+            AppLogger.instance.warn(
+              'הכונן מוגן מכתיבה — מצב והגדרות נשמרים במחשב הזה: $where',
+            );
+          }
+        }
 
-      // נעילת ההפעלה ויומן הלאנצ'ר באותה תיקייה — ראו `LauncherCrashSession`.
-      final appReports = AppReportsController.forState(
-        stateDir: paths.stateDir,
-        logsDirectory: AppLogger.instance.logDir,
-        settings: settings,
-        machineDir: AppPaths.machineStateDir(
-          Platform.environment,
-          isWindows: Platform.isWindows,
-          isMacOS: Platform.isMacOS,
-        ),
-      );
-      // הנעילה נפתחת כאן, לא אחרי הפריים: עלייה שנתקעת לפניו תישאר עם ראיה.
-      // הזיהוי והכתיבה אסינכרוניים ואינם עוצרים את הפריים (§5.9).
-      unawaited(
-        LauncherCrashSession.begin(
+        // ערמת קבצים שאינה שייכת לקובץ ההרצה שלצידה קורסת בדרכים שאי אפשר
+        // לרשום אחר כך — לכן נעצרים כאן, אחרי שיש לוג ולפני שנוגעים בעוד משהו.
+        final mismatch = PayloadCheck.detect(
+          layout: LauncherInstallLayout.resolve(),
+        );
+        if (mismatch != null) {
+          AppLogger.instance
+              .error('ערמת הקבצים אינה תואמת לקובץ ההרצה: $mismatch');
+          await PayloadCheck.requestReextract(mismatch);
+          runApp(PayloadMismatchApp(mismatch: mismatch));
+          return;
+        }
+
+        // נעילת ההפעלה ויומן הלאנצ'ר באותה תיקייה — ראו `LauncherCrashSession`.
+        final appReports = AppReportsController.forState(
+          stateDir: paths.stateDir,
           logsDirectory: AppLogger.instance.logDir,
-          version: launcherVersion,
-        ),
-      );
-      await LauncherCrashSession.installCloseHooks();
+          settings: settings,
+          machineDir: AppPaths.machineStateDir(
+            Platform.environment,
+            isWindows: Platform.isWindows,
+            isMacOS: Platform.isMacOS,
+          ),
+        );
+        // הנעילה נפתחת כאן, לא אחרי הפריים: עלייה שנתקעת לפניו תישאר עם ראיה.
+        // הזיהוי והכתיבה אסינכרוניים ואינם עוצרים את הפריים (§5.9).
+        unawaited(
+          LauncherCrashSession.begin(
+            logsDirectory: AppLogger.instance.logDir,
+            version: launcherVersion,
+          ),
+        );
+        await LauncherCrashSession.installCloseHooks();
 
-      runApp(
-        LauncherApp(paths: paths, settings: settings, appReports: appReports),
-      );
+        runApp(
+          LauncherApp(paths: paths, settings: settings, appReports: appReports),
+        );
+      } catch (error, stackTrace) {
+        await _showStartupFailure(startup, error, stackTrace);
+      }
     },
     // תופס שגיאות אסינכרוניות שלא נתפסו ע"י שום try/catch — רשת חיצונית
     // (defense in depth): גם אם ניצור בעתיד בטעות עוד קריסת isolate/async
@@ -226,10 +220,36 @@ void main() {
   );
 }
 
-Future<void> _showSetupError(AppPathsException error) async {
+Future<void> _showStartupFailure(
+  StartupErrors startup,
+  Object error,
+  StackTrace stackTrace,
+) async {
+  debugPrint('העלייה נכשלה: $error\n$stackTrace');
+  final logPath = await startup.recordFailure(
+    error,
+    stackTrace,
+    version: launcherVersion,
+  );
+  try {
+    WidgetsFlutterBinding.ensureInitialized();
+    await _prepareWindow();
+    runApp(StartupFailureApp(error: error, logPath: logPath));
+  } catch (e) {
+    // בלי מסך ובלי יציאה היה נשאר ה-splash לבדו.
+    debugPrint('הצגת מסך הכשל נכשלה: $e');
+    exit(1);
+  }
+}
+
+Future<void> _showSetupError(
+  StartupErrors startup,
+  AppPathsException error,
+) async {
   debugPrint('$error');
   try {
     await AppLogger.init(Directory.systemTemp.path, version: launcherVersion);
+    startup.flushTo(AppLogger.instance);
     AppLogger.instance.error('מסך עצירה בעלייה (${error.kind.name}): $error');
   } catch (_) {}
   runApp(SetupErrorApp(error: error));
@@ -291,6 +311,23 @@ class LauncherApp extends StatelessWidget {
       },
     );
   }
+}
+
+class StartupFailureApp extends StatelessWidget {
+  const StartupFailureApp({
+    super.key,
+    required this.error,
+    required this.logPath,
+  });
+
+  final Object error;
+  final String? logPath;
+
+  @override
+  Widget build(BuildContext context) => _materialApp(
+        home: StartupFailureScreen(error: error, logPath: logPath),
+        language: AppL10n.language,
+      );
 }
 
 /// עוטף את [SetupErrorScreen] ב-MaterialApp משלו — ההגדרות עוד לא נטענו
