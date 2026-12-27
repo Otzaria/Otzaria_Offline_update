@@ -188,16 +188,34 @@ String crashSessionExcerpt(
 }) {
   final missing =
       session.where((block) => !included.contains(block.text)).toList();
-  final kept = <LauncherLogBlock>{};
+  final kept = <LauncherLogBlock, String>{};
   var bytes = 0;
   for (final block in [...missing.crashEvidence.reversed, ...missing]) {
-    if (kept.contains(block)) continue;
-    final size = utf8.encode(block.text).length + 1;
+    if (kept.containsKey(block)) continue;
+    var text = block.text;
+    var size = utf8.encode(text).length + 1;
+    // רשומה שגדולה מהתקציב כולו נחתכת ולא נעלמת: ראשה הוא החשוב.
+    if (size > maxBytes) {
+      text = _head(text, maxBytes ~/ 2);
+      size = utf8.encode(text).length + 1;
+    }
     if (bytes + size > maxBytes) continue;
-    kept.add(block);
+    kept[block] = text;
     bytes += size;
   }
-  return missing.where(kept.contains).map((b) => b.text).join('\n');
+  return [
+    for (final block in missing)
+      if (kept[block] case final text?) text,
+  ].join('\n');
+}
+
+String _head(String text, int maxBytes) {
+  final bytes = utf8.encode(text);
+  if (maxBytes <= 0) return '';
+  final cut = utf8.decode(bytes.sublist(0, maxBytes), allowMalformed: true);
+  // רק בגבול מילה: מייל חתוך באמצע לא היה מזוהה בהסתרה.
+  final end = cut.lastIndexOf(RegExp(r'\s'));
+  return end > 0 ? cut.substring(0, end) : cut;
 }
 
 extension LauncherLogBlocks on List<LauncherLogBlock> {

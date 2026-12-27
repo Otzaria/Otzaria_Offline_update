@@ -80,10 +80,14 @@ class UncleanExitDetector {
     String? currentHost,
     DateTime? processStartedAt,
     DateTime Function()? clock,
+    this.currentHeaderAt,
   })  : _isProcessAlive = isProcessAlive ?? defaultIsProcessAlive,
         _currentPid = currentPid ?? pid,
         _currentHost = currentHost ?? localHost(),
         _processStartedAt = processStartedAt ?? (clock ?? DateTime.now)();
+
+  /// חותמת כותרת היומן של ההפעלה הזו; ייתכן שהיא עדיין לא בדיסק.
+  final DateTime? currentHeaderAt;
 
   static const String lockFileName = 'session.lock';
 
@@ -215,6 +219,7 @@ class UncleanExitDetector {
       fresh.join('\n'),
       since,
       _processStartedAt,
+      currentHeaderAt,
     );
   }
 
@@ -224,9 +229,11 @@ class UncleanExitDetector {
     String fresh,
     DateTime since,
     DateTime until,
+    DateTime? currentHeaderAt,
   ) =>
       Isolate.run(() {
-        final session = _sessionBlocks(parseLauncherLog(content), since, until);
+        final session = _sessionBlocks(
+            parseLauncherLog(content), since, until, currentHeaderAt);
         if (session != null) return session;
         final blocks = parseLauncherLog(fresh)
             .where(
@@ -254,13 +261,17 @@ class UncleanExitDetector {
     List<LauncherLogBlock> blocks,
     DateTime since,
     DateTime until,
+    DateTime? currentHeaderAt,
   ) {
     bool startedWithin(DateTime? at, DateTime from) =>
         at != null && !at.isBefore(from) && at.difference(from) < _headerDelay;
 
-    // הכותרת האחרונה שנכתבה בעליית ההפעלה הזו היא שלה עצמה.
-    final current = blocks.lastIndexWhere(
-        (b) => b.isSessionStart && startedWithin(b.timestamp, until));
+    // בלי חותמת ידועה: הכותרת האחרונה שנכתבה בעליית ההפעלה הזו היא שלה.
+    final current = blocks.lastIndexWhere((b) =>
+        b.isSessionStart &&
+        (currentHeaderAt == null
+            ? startedWithin(b.timestamp, until)
+            : b.timestamp == currentHeaderAt));
     int? start;
     Duration? best;
     for (var i = 0; i < blocks.length; i++) {

@@ -41,7 +41,11 @@ class AppLogger {
     final file = File(p.join(await _resolveLogDir(dataDir), 'launcher.log'));
     final logger = AppLogger._(file);
     _instance = logger;
-    logger.info(startLine(version: version, payloadVersion: payloadVersion));
+    // דרך המחרוזת: כך החותמת זהה לזו שתפוענח מהקובץ.
+    final startedAt = DateTime.parse(DateTime.now().toIso8601String());
+    logger.headerAt = startedAt;
+    logger._write('INFO',
+        startLine(version: version, payloadVersion: payloadVersion), startedAt);
     // **הנתיב, בכל הרצה.** הלוג נודד לתיקיית המחשב כשהכונן מוגן מכתיבה, ואז
     // התיקייה שעל הכונן קופאת בלי שדבר יעיד על כך — משתמש שנשאל "שלח לוג"
     // שולח קובץ בן חודשיים ומדווח בצדק "התוכנה לא כותבת ללוג".
@@ -98,6 +102,9 @@ class AppLogger {
 
   final File _file;
 
+  /// חותמת שורת הפתיחה של ההפעלה הזו.
+  DateTime? headerAt;
+
   String get filePath => _file.path;
   String get logDir => p.dirname(_file.path);
 
@@ -128,8 +135,8 @@ class AppLogger {
   Future<void>? _drain;
   IOSink? _sink;
 
-  void _write(String level, String message) {
-    final line = '${DateTime.now().toIso8601String()} [$level] '
+  void _write(String level, String message, [DateTime? at]) {
+    final line = '${(at ?? DateTime.now()).toIso8601String()} [$level] '
         '${withoutBidiMarks(message)}\n';
     if (kDebugMode) {
       // ignore: avoid_print

@@ -1007,12 +1007,23 @@ error: A RenderFlex overflowed by 4 pixels
     String header(DateTime at) =>
         line(at, 'INFO', '${LauncherLogFormat.sessionStartTag} (0.30) ---');
 
-    UncleanExitDetector detectorStartedAt(DateTime at) => UncleanExitDetector(
+    UncleanExitDetector detectorStartedAt(DateTime at, {DateTime? headerAt}) =>
+        UncleanExitDetector(
+          currentHeaderAt: headerAt,
           logsDirectory: logs.path,
           isProcessAlive: (_) => false,
           currentHost: 'PC1',
           processStartedAt: at,
         );
+
+    test('כותרת ההפעלה הנוכחית טרם בדיסק: הקודמת אינה נחשבת לה', () async {
+      writeLock();
+      final now = previousStart.subtract(const Duration(minutes: 2));
+      writeLog(header(previousStart) + stallAt(15));
+      final candidate =
+          await detectorStartedAt(now, headerAt: now).detectPreviousCrash();
+      expect(candidate!.hasStartupStall, isTrue);
+    });
 
     test('תקיעה של הפעלה אחרת אינה ראיה, גם כשהשעון שלה מקדים', () async {
       writeLock();
@@ -1085,6 +1096,14 @@ error: A RenderFlex overflowed by 4 pixels
             maxBytes: utf8.encode(two.last.text).length + 1),
         two.last.text,
       );
+    });
+
+    test('בקטע הדיווח: ראיה שגדולה מהתקציב נחתכת ולא נעלמת', () {
+      final big = parseLauncherLog('${stallAt(15)}${'x' * 500}\n');
+      final excerpt =
+          crashSessionExcerpt(big, included: const {}, maxBytes: 200);
+      expect(excerpt, contains(LauncherLogFormat.startupStallTag));
+      expect(utf8.encode(excerpt).length, lessThanOrEqualTo(200));
     });
 
     test('נעילה פגומה מתעלמת', () async {

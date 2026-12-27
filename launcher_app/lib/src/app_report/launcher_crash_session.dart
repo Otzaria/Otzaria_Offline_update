@@ -64,6 +64,7 @@ abstract final class LauncherCrashSession {
           logsDirectory: logsDirectory,
           isProcessAlive: isProcessAlive ?? LauncherCrashSession.isProcessAlive,
           processStartedAt: processStartedAt,
+          currentHeaderAt: AppLogger.maybeInstance?.headerAt,
         );
     CrashCandidate? candidate;
     try {
