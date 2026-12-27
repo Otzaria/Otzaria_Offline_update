@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:error_reports_manager/error_reports_manager.dart'
+    show LauncherLogFormat;
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
@@ -71,11 +73,12 @@ class AppLogger {
   /// עדכון שהותקן באמת עלה — וזו השאלה הראשונה בכל דיווח על עדכון שנתקע.
   /// גרסת ה-payload נוספת רק כשהיא שונה, וזו כבר עדות לתקלה (`PayloadCheck`).
   static String startLine({String? version, String? payloadVersion}) {
-    if (version == null) return '--- launcher started ---';
+    const tag = LauncherLogFormat.sessionStartTag;
+    if (version == null) return '$tag ---';
     if (payloadVersion == null || payloadVersion == version) {
-      return '--- launcher started ($version) ---';
+      return '$tag ($version) ---';
     }
-    return '--- launcher started ($version, stub carries $payloadVersion) ---';
+    return '$tag ($version, stub carries $payloadVersion) ---';
   }
 
   /// זורק [StateError] אם [init] עוד לא נקרא — עדיף להיכשל מוקדם וברור

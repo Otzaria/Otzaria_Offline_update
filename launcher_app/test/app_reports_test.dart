@@ -1627,6 +1627,35 @@ void main() {
     expect(log, isNot(contains('Volumes')));
   });
 
+  test('דיווח קריסה נושא את ראיית ההפעלה שקרסה גם כשהיא ישנה מהחלון', () async {
+    final tmp = Directory.systemTemp.createTempSync('launcher_crash_old_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final now = DateTime(2026, 10, 9, 12);
+    final old = now.subtract(const Duration(days: 400));
+    final line = '${old.toIso8601String()} [WARN] '
+        '${LauncherLogFormat.startupStallTag} no frame';
+    File(p.join(tmp.path, 'launcher.log')).writeAsStringSync('$line\n');
+    final collector = LauncherReportCollector(
+      logsDirectory: tmp.path,
+      state: () => const {},
+      crash: () => CrashCandidate(
+        previousSession:
+            SessionLock(pid: 1, version: '0.30', startedAt: old.toUtc()),
+        entries: parseLauncherLog(line),
+        signature: null,
+        hasStartupStall: true,
+      ),
+      environment: const {},
+      clock: () => now,
+    );
+    final attachments = await collector.collect();
+    expect(attachments.errorLog, line);
+    expect(attachments.diagnostics['crashedSession'], {
+      'startedAt': old.toUtc().toIso8601String(),
+      'version': '0.30',
+    });
+  });
+
   group('סיכום "שלח עכשיו" וחלון הניהול', () {
     Future<_MemoryService> openWithPending(WidgetTester tester) async {
       final service = _MemoryService()..pending.add(_report('p1'));

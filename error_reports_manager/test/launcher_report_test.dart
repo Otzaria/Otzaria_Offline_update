@@ -1004,6 +1004,89 @@ error: A RenderFlex overflowed by 4 pixels
       expect(candidate.signature!.exceptionType, 'StateError');
     });
 
+    String header(DateTime at) =>
+        line(at, 'INFO', '${LauncherLogFormat.sessionStartTag} (0.30) ---');
+
+    UncleanExitDetector detectorStartedAt(DateTime at) => UncleanExitDetector(
+          logsDirectory: logs.path,
+          isProcessAlive: (_) => false,
+          currentHost: 'PC1',
+          processStartedAt: at,
+        );
+
+    test('תקיעה של הפעלה אחרת אינה ראיה, גם כשהשעון שלה מקדים', () async {
+      writeLock();
+      writeLog(header(previousStart.subtract(const Duration(days: 3))) +
+          line(previousStart.add(const Duration(minutes: 30)), 'WARN',
+              '${LauncherLogFormat.startupStallTag} no frame') +
+          header(previousStart) +
+          line(previousStart.add(const Duration(seconds: 1)), 'INFO', 'ok'));
+      expect(await detector().detectPreviousCrash(), isNull);
+    });
+
+    test('שעון שהוחזר אחורה אחרי הקריסה: הראיה של ההפעלה נשמרת', () async {
+      writeLock();
+      writeLog(header(previousStart) + stallAt(15));
+      final candidate = await detectorStartedAt(
+        previousStart.subtract(const Duration(days: 30)),
+      ).detectPreviousCrash();
+      expect(candidate!.hasStartupStall, isTrue);
+    });
+
+    test('ההפעלה הנוכחית אינה נבחרת כהפעלה שקרסה', () async {
+      writeLock();
+      final now = previousStart.add(const Duration(minutes: 1));
+      writeLog(header(previousStart) + stallAt(15) + header(now));
+      final candidate = await detectorStartedAt(now).detectPreviousCrash();
+      expect(candidate!.entries, hasLength(2));
+    });
+
+    test('שעון שהוחזר: גם ה-mtime הישן אינו מסתיר את ההפעלה', () async {
+      writeLock();
+      writeLog(header(previousStart) + stallAt(15));
+      File(p.join(logs.path, 'launcher.log')).setLastModifiedSync(
+        previousStart.subtract(const Duration(days: 30)),
+      );
+      expect(await detector().detectPreviousCrash(), isNotNull);
+    });
+
+    test('שעון שתוקן אחורה בדקות: כותרת ההפעלה שקרסה אינה נפסלת', () async {
+      writeLock();
+      final now = previousStart.subtract(const Duration(minutes: 2));
+      writeLog(header(previousStart) + stallAt(15) + header(now));
+      final candidate = await detectorStartedAt(now).detectPreviousCrash();
+      expect(candidate!.hasStartupStall, isTrue);
+    });
+
+    test('כותרת בקובץ הסבב והמשך ההפעלה בקובץ הנוכחי', () async {
+      writeLock();
+      writeLog(header(previousStart), name: 'launcher.log.1');
+      writeLog(stallAt(15));
+      final candidate = await detector().detectPreviousCrash();
+      expect(candidate!.entries, hasLength(2));
+    });
+
+    test('בקטע הדיווח: רק רשומות ההפעלה שקרסה שהושמטו', () {
+      final session = parseLauncherLog(header(previousStart) + stallAt(15));
+      expect(
+        crashSessionExcerpt(session,
+            included: {for (final b in session) b.text}, maxBytes: 1000),
+        isEmpty,
+      );
+      expect(
+        crashSessionExcerpt(session, included: const {}, maxBytes: 100000),
+        contains(LauncherLogFormat.startupStallTag),
+      );
+      // תקציב צר: הראיה החדשה ביותר קודמת לשאר.
+      final two = parseLauncherLog(stallAt(15) + stallAt(16));
+      expect(
+        crashSessionExcerpt(two,
+            included: const {},
+            maxBytes: utf8.encode(two.last.text).length + 1),
+        two.last.text,
+      );
+    });
+
     test('נעילה פגומה מתעלמת', () async {
       File(p.join(logs.path, UncleanExitDetector.lockFileName))
           .writeAsStringSync('{not json');

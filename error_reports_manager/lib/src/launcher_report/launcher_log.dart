@@ -28,6 +28,9 @@ abstract final class LauncherLogFormat {
   /// נרשמת כשהפריים הראשון הוצג אחרי האזהרה; תקיעה שאחריה אינה ראיה לקריסה.
   static const String startupStallRecoveredTag = 'Startup stall recovered';
 
+  /// פתיחת שורת ההפעלה: מפרידה בין הפעלות ביומן.
+  static const String sessionStartTag = '--- launcher started';
+
   /// השורה שנושאת את הטיפוס בזמן ריצה, ואחריה `error:` של `AppLogger.error`.
   static const String typePrefix = 'type: ';
   static const String errorPrefix = 'error: ';
@@ -77,6 +80,9 @@ class LauncherLogBlock {
 
   bool get isStartupStallRecovered =>
       message.startsWith(LauncherLogFormat.startupStallRecoveredTag);
+
+  bool get isSessionStart =>
+      message.startsWith(LauncherLogFormat.sessionStartTag);
 
   /// שגיאה שלא נתפסה או תקיעה — ראיה לקריסה, בניגוד לשגיאה שטופלה.
   bool get isCrashEvidence => isFatalError || isStartupStall;
@@ -171,6 +177,27 @@ String recentLauncherLogExcerpt(
     bytes += size;
   }
   return kept.reversed.join('\n');
+}
+
+/// רשומות ההפעלה שקרסה שקטע השבוע האחרון ([included]) השמיט. הראיות
+/// נכנסות ראשונות, מהחדשה לישנה, אחריהן תחילת ההפעלה, בגבול [maxBytes].
+String crashSessionExcerpt(
+  List<LauncherLogBlock> session, {
+  required Set<String> included,
+  required int maxBytes,
+}) {
+  final missing =
+      session.where((block) => !included.contains(block.text)).toList();
+  final kept = <LauncherLogBlock>{};
+  var bytes = 0;
+  for (final block in [...missing.crashEvidence.reversed, ...missing]) {
+    if (kept.contains(block)) continue;
+    final size = utf8.encode(block.text).length + 1;
+    if (bytes + size > maxBytes) continue;
+    kept.add(block);
+    bytes += size;
+  }
+  return missing.where(kept.contains).map((b) => b.text).join('\n');
 }
 
 extension LauncherLogBlocks on List<LauncherLogBlock> {

@@ -16,6 +16,7 @@ class LauncherReportCollector implements AppReportAttachmentsCollector {
   LauncherReportCollector({
     required this.logsDirectory,
     required this.state,
+    this.crash,
     Map<String, String>? environment,
     DateTime Function()? clock,
   })  : _environment = _relevant(environment ?? _platformEnvironment()),
@@ -43,8 +44,12 @@ class LauncherReportCollector implements AppReportAttachmentsCollector {
   /// טווח הזמן של רשומות היומן שנכנסות לדיווח.
   static const Duration logWindow = Duration(days: 7);
   static const int maxLogBytes = 200 * 1000;
+  static const int maxCrashLogBytes = 50 * 1000;
 
   final String logsDirectory;
+
+  /// הקריסה שזוהתה בעלייה הזו, או `null`.
+  final CrashCandidate? Function()? crash;
 
   /// מצב המודולים בלבד — בלי נתיבים ושמות קבצים של המשתמש.
   final Map<String, dynamic> Function() state;
@@ -69,6 +74,11 @@ class LauncherReportCollector implements AppReportAttachmentsCollector {
       'appInfo': await _guard('appInfo', () async => appInfo()),
       'system': await _guard('system', () async => systemInfo()),
       'state': await _guard('state', () async => state()),
+      if (crash?.call()?.previousSession case final previous?)
+        'crashedSession': {
+          'startedAt': previous.startedAt.toUtc().toIso8601String(),
+          'version': previous.version,
+        },
     };
     try {
       return Map<String, dynamic>.from(
@@ -79,8 +89,8 @@ class LauncherReportCollector implements AppReportAttachmentsCollector {
     }
   }
 
-  /// רשומות `launcher.log` (וקובץ הסבב) מהשבוע האחרון, החדשות בגבול הגודל,
-  /// אחרי הסתרה וצמצום נתיבים לשם הקובץ. שמות קבצים עשויים להופיע בקטע.
+  /// רשומות `launcher.log` (וקובץ הסבב) מהשבוע האחרון ומההפעלה שקרסה,
+  /// בגבול הגודל, אחרי הסתרה וצמצום נתיבים לשם הקובץ. שמות קבצים עשויים להופיע בקטע.
   Future<String> collectLog() async {
     final since = _clock().subtract(logWindow);
     final parts = <String>[];
@@ -93,9 +103,10 @@ class LauncherReportCollector implements AppReportAttachmentsCollector {
         parts.add('[$name unavailable: $error]');
       }
     }
-    if (parts.isEmpty) return '';
+    final session = crash?.call()?.entries ?? const <LauncherLogBlock>[];
+    if (parts.isEmpty && session.isEmpty) return '';
     final content = parts.join('\n');
-    return _excerptInIsolate(content, since, _environment);
+    return _excerptInIsolate(content, since, session, _environment);
   }
 
   /// חיתוך, הסתרה וצמצום של 200KB בתוך isolate: regex על יומן שלם מקפיא את
@@ -103,14 +114,23 @@ class LauncherReportCollector implements AppReportAttachmentsCollector {
   static Future<String> _excerptInIsolate(
     String content,
     DateTime since,
+    List<LauncherLogBlock> session,
     Map<String, String> environment,
   ) =>
       Isolate.run(() {
-        final excerpt = recentLauncherLogExcerpt(
+        final recent = recentLauncherLogExcerpt(
           content,
           since: since,
-          maxBytes: maxLogBytes,
+          maxBytes:
+              session.isEmpty ? maxLogBytes : maxLogBytes - maxCrashLogBytes,
         );
+        final older = crashSessionExcerpt(
+          session,
+          included: {for (final b in parseLauncherLog(recent)) b.text},
+          maxBytes: maxCrashLogBytes,
+        );
+        final excerpt =
+            [older, recent].where((part) => part.isNotEmpty).join('\n');
         final redacted =
             AppReportRedactor(environment: environment).redactText(excerpt);
         return AppReportRedactor.reducePaths(redacted);

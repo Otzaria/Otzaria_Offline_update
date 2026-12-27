@@ -62,7 +62,7 @@ class CrashCandidate {
 
   final SessionLock previousSession;
 
-  /// רשומות היומן מאז תחילת ההפעלה הקודמת, מהישנה לחדשה.
+  /// רשומות היומן של ההפעלה הקודמת, מהישנה לחדשה.
   final List<LauncherLogBlock> entries;
 
   /// מראיית הקריסה החדשה ביותר.
@@ -195,27 +195,40 @@ class UncleanExitDetector {
 
   Future<List<LauncherLogBlock>> _blocksSince(DateTime since) async {
     final parts = <String>[];
+    final fresh = <String>[];
     for (final name in LauncherLogFormat.fileNames) {
       try {
         final file = File(p.join(logsDirectory, name));
         if (!await file.exists()) continue;
         final modified = (await file.stat()).modified;
-        if (modified.isBefore(since.subtract(_logModifiedSlack))) continue;
-        parts.add(await readTail(file, maxLogReadBytes));
+        final content = await readTail(file, maxLogReadBytes);
+        parts.add(content);
+        // רק לנפילה לפי זמנים: שעון שהוזז מקדים את ה-mtime של הקובץ.
+        if (!modified.isBefore(since.subtract(_logModifiedSlack))) {
+          fresh.add(content);
+        }
       } catch (_) {}
     }
     if (parts.isEmpty) return const [];
-    return _blocksInIsolate(parts.join('\n'), since, _processStartedAt);
+    return _blocksInIsolate(
+      parts.join('\n'),
+      fresh.join('\n'),
+      since,
+      _processStartedAt,
+    );
   }
 
   /// סטטית: סגירה בתוך מתודת מופע עלולה ללכוד את `this` שאינו ניתן להעברה.
   static Future<List<LauncherLogBlock>> _blocksInIsolate(
     String content,
+    String fresh,
     DateTime since,
     DateTime until,
   ) =>
       Isolate.run(() {
-        final blocks = parseLauncherLog(content)
+        final session = _sessionBlocks(parseLauncherLog(content), since, until);
+        if (session != null) return session;
+        final blocks = parseLauncherLog(fresh)
             .where(
               (b) =>
                   b.timestamp != null &&
@@ -232,6 +245,41 @@ class UncleanExitDetector {
             return byTime != 0 ? byTime : order[a]!.compareTo(order[b]!);
           });
       });
+
+  static const Duration _headerDelay = Duration(minutes: 5);
+
+  /// ההפעלה לפי מקומה בקובץ, לא לפי זמנים: הכונן נודד בין מחשבים ששעוניהם
+  /// שונים. `null` כשכותרת ההפעלה אינה ביומן.
+  static List<LauncherLogBlock>? _sessionBlocks(
+    List<LauncherLogBlock> blocks,
+    DateTime since,
+    DateTime until,
+  ) {
+    bool startedWithin(DateTime? at, DateTime from) =>
+        at != null && !at.isBefore(from) && at.difference(from) < _headerDelay;
+
+    // הכותרת האחרונה שנכתבה בעליית ההפעלה הזו היא שלה עצמה.
+    final current = blocks.lastIndexWhere(
+        (b) => b.isSessionStart && startedWithin(b.timestamp, until));
+    int? start;
+    Duration? best;
+    for (var i = 0; i < blocks.length; i++) {
+      final at = blocks[i].timestamp;
+      if (i == current ||
+          !blocks[i].isSessionStart ||
+          !startedWithin(at, since)) {
+        continue;
+      }
+      final delay = at!.difference(since);
+      if (best == null || delay <= best) {
+        start = i;
+        best = delay;
+      }
+    }
+    if (start == null) return null;
+    final next = blocks.indexWhere((b) => b.isSessionStart, start + 1);
+    return blocks.sublist(start, next < 0 ? blocks.length : next);
+  }
 
   /// סוף הקובץ בלבד: היומן גדל עד 2MB לפני סבב, והבדיקה רצה בעלייה.
   static Future<String> readTail(File file, int maxBytes) async {

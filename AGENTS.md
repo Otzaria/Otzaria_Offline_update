@@ -2543,7 +2543,8 @@ read-only drive it stays on that machine); a transient failure keeps it
 queued. Code: `lib/src/launcher_report/`, `launcher_app/lib/src/app_report/`.
 
 **A crash is a leftover `logs/session.lock` plus fatal evidence in
-`launcher.log`.** The lock is opened early (`LauncherCrashSession.begin`,
+`launcher.log`**, taken from the crashed session by file position, not by
+timestamps: drive hosts disagree on the clock (#501). The lock is opened early (`LauncherCrashSession.begin`,
 also when detection fails) and every orderly exit must clear it
 (`closeWindow`, `exitCleanly`, `onExitRequested`) — miss one and every run
 looks like a crash. A lock from another `host` is overwritten, never
