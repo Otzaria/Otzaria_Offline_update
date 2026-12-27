@@ -200,6 +200,23 @@ void main() {
       expect(SemanticCatalogStore(mirror).load()!.revision, 2);
     });
 
+    test('a model that only moved is not downloaded again', () async {
+      github = FakeVectorsGithub(
+        model: FixtureModel('a', '-windows-', 'otzaria-semantic-search'),
+      )..base(version);
+      await sync();
+      expect(github.downloads, contains('model.onnx'));
+
+      github = FakeVectorsGithub()
+        ..base(version)
+        ..catalogBody = fixtureModel.catalogJson(revision: 2);
+      await sync();
+
+      expect(github.downloads, isNot(contains('model.onnx')));
+      final stored = SemanticCatalogStore(mirror).load()!;
+      expect(stored.preferred!.baseUrl, fixtureModel.baseUrl);
+    });
+
     test('offline: the stored catalogue still serves the sync', () async {
       await sync();
       final before = semanticJson().readAsStringSync();

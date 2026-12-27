@@ -38,7 +38,8 @@ class KeyedGithub {
       '${Uri.encodeComponent(tag)}';
 
   /// The Otzaria release [tag], built from [commit] with [catalog] in it.
-  void app(String tag, String commit, {String? catalog}) {
+  /// The model is served from the address of [from].
+  void app(String tag, String commit, {String? catalog, FixtureModel? from}) {
     answers[appUrl(tag)] = utf8.encode(
       jsonEncode({'tag_name': tag, 'target_commitish': commit}),
     );
@@ -46,8 +47,9 @@ class KeyedGithub {
       answers[catalogUrl(commit)] = utf8.encode(catalog);
       answers[catalogApiUrl(commit)] = utf8.encode(catalog);
     }
-    for (final MapEntry(:key, :value) in model.bytes.entries) {
-      answers['${model.baseUrl}/$key'] = value;
+    final published = from ?? model;
+    for (final MapEntry(:key, :value) in published.bytes.entries) {
+      answers['${published.baseUrl}/$key'] = value;
     }
   }
 

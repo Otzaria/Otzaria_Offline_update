@@ -149,7 +149,8 @@ class SemanticCatalogStore {
         in (jsonDecode(catalog.rawJson) as Map)['profiles'] as List) {
       final entry = raw as Map<String, dynamic>;
       final id = entry['id'] as String;
-      if (history[id] != null && !_equality.equals(history[id], entry)) {
+      final known = history[id];
+      if (known != null && !isSameCatalogModel(known, entry)) {
         throw const FormatException('A catalogue profile ID is immutable');
       }
       history[id] = entry;

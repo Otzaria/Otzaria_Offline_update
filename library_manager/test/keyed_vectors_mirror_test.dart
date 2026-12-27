@@ -213,6 +213,64 @@ void main() {
     });
   });
 
+  group('a model whose address moved', () {
+    const movedApp = '1.0.1+901';
+    final movedCommit = 'ef' * 20;
+    final archived = FixtureModel('k', '-keyed-', 'otzaria-semantic-search');
+
+    setUp(() async {
+      await library([44]);
+      github
+        ..base(44)
+        ..app(
+          newApp,
+          newCommit,
+          catalog: archived.catalogJson(),
+          from: archived,
+        )
+        ..app(
+          movedApp,
+          movedCommit,
+          catalog: github.model.catalogJson(revision: 2),
+        );
+    });
+
+    List<String> installOf(String commit) => EngineMirrorReader(
+      root,
+    ).install(catalogUrl: KeyedGithub.catalogUrl(commit), version: 44);
+
+    test('is not downloaded again, and answers at the new address', () async {
+      await sync(44);
+      expect(installOf(newCommit), [KeyedGithub.baseTag(44)]);
+      github.requests.clear();
+
+      final offered = await peek(44, apps: {movedApp});
+      expect(offered.pending, isTrue);
+      expect(offered.bytes, github.model.catalogJson(revision: 2).length);
+      await sync(44, apps: {movedApp});
+
+      expect(github.downloads, isNot(contains('model.onnx')));
+      expect(installOf(movedCommit), [KeyedGithub.baseTag(44)]);
+      expect((await peek(44, apps: {movedApp})).pending, isFalse);
+    });
+
+    test('is one file for two apps that name both addresses', () async {
+      const apps = {newApp, movedApp};
+      final offered = await peek(44, apps: apps);
+      int? total;
+      await sync(44, apps: apps, onBytes: (_, t) => total = t);
+
+      expect(github.downloads.where((f) => f == 'model.onnx'), hasLength(1));
+      final small = filesIn(keyed)
+          .where((f) => f.endsWith('.manifest.json') || f.startsWith('catalog'))
+          .fold(0, (sum, f) => sum + File(p.join(keyed, f)).lengthSync());
+      expect(offered.bytes, total! + small);
+      expect(installOf(newCommit), [KeyedGithub.baseTag(44)]);
+      expect(installOf(movedCommit), [KeyedGithub.baseTag(44)]);
+      expect((await peek(44, apps: apps)).pending, isFalse);
+    });
+  });
+
   group('a keyed delta chain', () {
     test('every step back to the drive\'s oldest library release '
         '(locator.rs:410)', () async {
