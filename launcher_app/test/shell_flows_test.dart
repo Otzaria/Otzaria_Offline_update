@@ -101,6 +101,10 @@ class _FakeLibrary implements LibraryMirrorModule, AutoInstallLibrary {
   bool isFreshInstall = false;
   @override
   bool hasUpdateAvailable = true;
+  @override
+  bool companionsOnly = false;
+  @override
+  bool smartSearchOnly = false;
 
   bool? includedSemanticSearch;
   Future<void> Function()? onDownload;
@@ -1754,6 +1758,25 @@ void main() {
     test('a DB update Otzaria applies itself is left to "update here"',
         () async {
       library.otzariaUpdatesLibrary = true;
+
+      expect(await autoInstall().run(enabled: true), isFalse);
+      expect(log, isNot(contains('update library')));
+    });
+
+    test('companion files are still installed when Otzaria could take them',
+        () async {
+      library
+        ..companionsOnly = true
+        ..otzariaUpdatesLibrary = true;
+
+      await autoInstall().run(enabled: true);
+      expect(log, contains('update library'));
+    });
+
+    test('smart search alone waits for "update here"', () async {
+      library
+        ..companionsOnly = true
+        ..smartSearchOnly = true;
 
       expect(await autoInstall().run(enabled: true), isFalse);
       expect(log, isNot(contains('update library')));

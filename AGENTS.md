@@ -809,8 +809,9 @@ last, deletes it on failure and records `library/releases.json`'s sha256 for
 **Known limits of the mirror index, documented and not fixed.** A file over the
 FAT32 4GB limit cannot be on the drive, so only what exists is published (a
 split `.part-NNN` set is how a large file fits). Otzaria reads at most 300
-releases of a list; the writer writes them all. The hand-off stays centred on a
-pending DB update.
+releases of a list; the writer writes them all. The hand-off carries a pending
+DB update or missing smart search (§5.4); dictionary and biographies alone stay
+with this tool.
 
 **What goes into the mirror is decided by how long the update will take on the
 *offline* machine, not by which files are smaller.** A patch pays a full-database
@@ -1195,6 +1196,15 @@ the keyed set arrived**, or before it only if that is what makes room; its model
 is reused. "Up to date" is never said over a check that failed, or while the
 drive's set needs a newer Otzaria than the one here that uses smart search
 (`LibraryManager._semanticStatus`). Engine rules: `test/support/engine_mirror_reader.dart`.
+
+**With a current database, "update here" offers smart search only on proof:**
+Otzaria's capabilities file (`semanticFromMirror`) was written by the installed
+version, the user turned smart search on and consented, the drive holds the whole
+set for this library, and the engine's `CURRENT` names none or an older one
+(`SmartSearchStatus.driveSet`). Otzaria's final line does not say whether it
+installed the set, so the tool looks again; an offer it answered without
+installing stays silent until the drive's files or the app version change
+(`LibraryHandoffStore`), or it would return on every launch.
 
 **The offline machine picks the fastest route it has, and that route can be the full
 database.** `OfflineLibraryUpdatePlanner` used to take the delta chain whenever it reached

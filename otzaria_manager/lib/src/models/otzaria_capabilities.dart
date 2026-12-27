@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import 'otzaria_data_root.dart';
 import 'otzaria_release.dart';
+import 'otzaria_update_check_result.dart';
 
 class OtzariaCapabilities {
   const OtzariaCapabilities({
@@ -19,6 +20,7 @@ class OtzariaCapabilities {
     this.reportsQueueFormat,
     this.pluginInstallResults,
     this.libraryUpdateFromMirror,
+    this.semanticFromMirror,
     this.writtenAt,
   });
 
@@ -50,6 +52,9 @@ class OtzariaCapabilities {
   /// `>= 1`: Otzaria runs `library/update-from-mirror` itself.
   final int? libraryUpdateFromMirror;
 
+  /// `>= 1`: that run also installs the drive's smart-search set.
+  final int? semanticFromMirror;
+
   final DateTime? writtenAt;
 
   static OtzariaCapabilities? fromJson(Object? json) {
@@ -78,6 +83,7 @@ class OtzariaCapabilities {
       reportsQueueFormat: field<int>('reportsQueueFormat'),
       pluginInstallResults: field<int>('pluginInstallResults'),
       libraryUpdateFromMirror: field<int>('libraryUpdateFromMirror'),
+      semanticFromMirror: field<int>('semanticFromMirror'),
       writtenAt: writtenAt == null ? null : DateTime.tryParse(writtenAt),
     );
   }
@@ -159,6 +165,30 @@ class OtzariaCapabilities {
     if (p.equals(exe, launchPath)) return true;
     return p.isWithin(launchPath, exe) &&
         launchPath.toLowerCase().endsWith('.app');
+  }
+
+  /// Whether the Otzaria at [launchPath] installs smart search from the drive;
+  /// only a file written by the installed version answers for it.
+  static bool declaresSemanticFromMirror({
+    OtzariaCapabilities? capabilities,
+    String? launchPath,
+    String? installedVersion,
+  }) {
+    final writtenBy = capabilities?.appVersion;
+    if (capabilities == null ||
+        launchPath == null ||
+        installedVersion == null ||
+        writtenBy == null ||
+        (capabilities.semanticFromMirror ?? 0) < 1 ||
+        !capabilities.describesExe(launchPath)) {
+      return false;
+    }
+    // A release tag's build number is not the exe's, which carries the hotfix.
+    final installed =
+        OtzariaUpdateCheckResult.carriesVersionCode(installedVersion)
+            ? OtzariaUpdateCheckResult.versionFromDisk(installedVersion)
+            : installedVersion;
+    return OtzariaUpdateCheckResult.compareBases(installed, writtenBy) == 0;
   }
 
   static int? readableDbSchemaForAppVersion(String version) {

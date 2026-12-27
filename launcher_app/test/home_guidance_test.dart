@@ -999,6 +999,22 @@ void main() {
       expect(g.attentionItem, isNull);
     });
 
+    test('קובצי חיפוש חכם לבדם באים אחרי התוכנה, ובלעדיה לבד', () {
+      GuidanceFacts facts(AppStatusFact app) => GuidanceFacts(
+            otzariaStatus: app,
+            libraryStatus: LibraryStatusFact.updateAvailable,
+            librarySmartSearchOnly: true,
+          );
+      expect(
+        deriveHomeGuidance(facts(AppStatusFact.updateAvailable)).hereItems,
+        [_app, _library],
+      );
+      expect(
+        deriveHomeGuidance(facts(AppStatusFact.upToDate)).hereItems,
+        [_library],
+      );
+    });
+
     test('האריח של הספרייה אומר "עדכון כאן", לא תקלה', () {
       expect(deriveTileStatus(_library, waiting), TileStatus.updateHere);
     });

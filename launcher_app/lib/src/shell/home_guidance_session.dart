@@ -33,6 +33,7 @@ GuidanceFacts guidanceFactsFromSession(
     libraryStatus: LibraryStatusFact.values.byName(library.status.name),
     libraryFreshInstall: library.isFreshInstall,
     libraryAwaitsApp: library.awaitsOtzariaUpdate,
+    librarySmartSearchOnly: library.smartSearchOnly,
     smartSearch: smartSearchFactOf(library),
     pluginsLoading: pluginsLoading,
     pluginUpdatesOnDrive: pluginsReady ? plugins.deliverableUpdates.length : 0,

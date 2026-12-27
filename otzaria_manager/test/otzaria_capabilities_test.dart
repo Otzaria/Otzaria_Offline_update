@@ -79,4 +79,52 @@ void main() {
           Platform.environment['APPDATA'],
         ));
   });
+
+  group('declaresSemanticFromMirror', () {
+    const exe = '/opt/otzaria/otzaria';
+    bool declares(
+      Map<String, Object?> json, {
+      String? installed = '0.9.98.3',
+      String? launch = exe,
+    }) =>
+        OtzariaCapabilities.declaresSemanticFromMirror(
+          capabilities: OtzariaCapabilities.fromJson({
+            'exePath': exe,
+            'appVersion': '0.9.98.3',
+            'buildNumber': 99803,
+            'semanticFromMirror': 1,
+            ...json,
+          }),
+          launchPath: launch,
+          installedVersion: installed,
+        );
+
+    test('the installed version answers, however its hotfix is written', () {
+      expect(declares({}), isTrue);
+      expect(declares({}, installed: '0.9.98+99803'), isTrue);
+      expect(
+        declares({}, installed: '0.9.98.3+812'),
+        isTrue,
+        reason: 'the build number of a release tag is another count',
+      );
+    });
+
+    test('without the capability, or for another exe, nothing is declared', () {
+      expect(declares({'semanticFromMirror': null}), isFalse);
+      expect(declares({'semanticFromMirror': 0}), isFalse);
+      expect(declares({'semanticFromMirror': '1'}), isFalse);
+      expect(declares({'exePath': '/other/otzaria'}), isFalse);
+      expect(declares({'exePath': null}), isFalse);
+      expect(declares({}, launch: null), isFalse);
+      expect(OtzariaCapabilities.declaresSemanticFromMirror(), isFalse);
+    });
+
+    test('a file of another version does not speak for the installed one', () {
+      expect(declares({}, installed: '0.9.98.2'), isFalse);
+      expect(declares({}, installed: '0.9.98+99802'), isFalse);
+      expect(declares({}, installed: '0.9.99'), isFalse);
+      expect(declares({}, installed: null), isFalse);
+      expect(declares({'appVersion': null}), isFalse);
+    });
+  });
 }

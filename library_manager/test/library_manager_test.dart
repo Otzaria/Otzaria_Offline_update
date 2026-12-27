@@ -11,7 +11,8 @@ import 'package:library_manager/library_manager.dart';
 import 'package:library_manager/src/services/semantic_catalog_support.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
-import 'package:otzaria_manager/otzaria_manager.dart' show OtzariaDataRoot;
+import 'package:otzaria_manager/otzaria_manager.dart'
+    show OtzariaCapabilities, OtzariaDataRoot;
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
@@ -1877,10 +1878,7 @@ void main() {
           processGuard: const _NeverRunningGuard(),
           environment: hermeticEnvironment(),
           settingsReader: _CountingSettingsReader(
-            settings: OtzariaSettings(
-              semanticModelQuantization: inUse ? 'int8' : null,
-              semanticDataEnabled: inUse ? true : null,
-            ),
+            settings: OtzariaSettings(semanticDataEnabled: inUse ? true : null),
           ),
           otzariaLaunchPath: () async => catalogExecutable(),
         );
@@ -1951,6 +1949,220 @@ void main() {
       for (final file in installed) {
         expect(await file.readAsString(), file.path);
       }
+    });
+
+    group('the set Otzaria can take from the drive', () {
+      late String keyedDir;
+      late SemanticSearchAssets mirror;
+
+      Future<void> bring(int version, {int size = 1000}) async {
+        mirror = SemanticSearchAssets(
+          httpClient: keyedGithub(version, size: size).client,
+          freeBytesFor: (_) => null,
+          removableProbe: (_) => false,
+        );
+        addTearDown(mirror.dispose);
+        await mirror.syncOne(keyedDir, libraryTagOf(version));
+      }
+
+      Future<void> declare(Map<String, Object?> changes) async {
+        final root = OtzariaDataRoot.resolve(
+          catalogExecutable(),
+          operatingSystem: 'linux',
+          environment: hermeticEnvironment(),
+        )!;
+        await Directory(root).create(recursive: true);
+        await File(p.join(root, OtzariaCapabilities.fileName)).writeAsString(
+          jsonEncode({
+            'exePath': catalogExecutable(),
+            'appVersion': '0.9.98.3',
+            'buildNumber': 99803,
+            'semanticFromMirror': 1,
+            ...changes,
+          }),
+        );
+      }
+
+      /// As the engine records the live set of [version].
+      Future<void> install(
+        int version, {
+        String format = 'otzaria-keyed-set',
+        bool damaged = false,
+      }) async {
+        final set = utf8.encode(
+          jsonEncode({
+            'format': format,
+            'format_version': 1,
+            'generation': 7,
+            'library_version': version,
+            'segments': [
+              {
+                'id': 'base-30',
+                'index': {'sha256': 'named'},
+              },
+            ],
+          }),
+        );
+        final file = File(p.join(vectors, 'gen-000007', 'set.json'));
+        await file.create(recursive: true);
+        await file.writeAsBytes(damaged ? [...set, 32] : set);
+        await File(p.join(vectors, 'CURRENT')).writeAsString(
+          jsonEncode({
+            'generation': 7,
+            'set': 'gen-000007/set.json',
+            'set_sha256': hashOf(set),
+          }),
+        );
+      }
+
+      Future<SmartSearchDriveSet?> driveSet({
+        bool enabled = true,
+        bool consent = true,
+        String version = '0.9.98.3+812',
+      }) async {
+        late LibraryUpdateCheckResult result;
+        await _withoutNetwork((_) async {
+          final manager = LibraryManager(
+            dataDir: dataDir,
+            operatingSystem: 'linux',
+            processGuard: const _NeverRunningGuard(),
+            environment: hermeticEnvironment(),
+            settingsReader: _CountingSettingsReader(
+              settings: OtzariaSettings(
+                semanticDataEnabled: enabled,
+                searchFeedbackConsent: consent ? 'granted' : null,
+                searchFeedbackConsentVersion: 1,
+              ),
+            ),
+            otzariaLaunchPath: () async => catalogExecutable(),
+            otzariaAppVersion: () async => version,
+          );
+          addTearDown(manager.dispose);
+          result = await manager.checkForUpdate();
+        });
+        expect(result.dbUpdateAvailable, isFalse);
+        expect(result.semanticStatus?.error, isNull);
+        expect(result.semanticState, SmartSearchState.notInUse);
+        return result.semanticStatus?.driveSet;
+      }
+
+      setUp(() async {
+        keyedDir = p.join(dataDir, 'mirror', KeyedMirrorRecord.folderName);
+        await writeCatalogBundle(keyed: true);
+        await declare({});
+        await bring(30);
+      });
+
+      test('is missing here when none is installed, or an older one', () async {
+        expect((await driveSet())?.installed, isFalse);
+
+        await install(29);
+        expect((await driveSet())?.installed, isFalse);
+
+        // Otzaria does not read the old engine's set.
+        await install(30, format: 'otzaria-vector-set');
+        expect((await driveSet())?.installed, isFalse);
+      });
+
+      test('is installed once the engine records this library', () async {
+        await install(30);
+        expect((await driveSet())?.installed, isTrue);
+      });
+
+      test(
+        'is missing once the engine found the installed one damaged',
+        () async {
+          await install(30);
+          final verdict = File(p.join(vectors, 'segments', 'base-30.corrupt'));
+          await verdict.create(recursive: true);
+
+          for (final condemned in [
+            '{"sha256":"found","reason":"crc"}',
+            'crc',
+          ]) {
+            await verdict.writeAsString(condemned);
+            expect((await driveSet())?.installed, isFalse);
+          }
+
+          // A verdict on other bytes than the ones the set names now.
+          await verdict.writeAsString('{"sha256":"named","reason":"replaced"}');
+          expect((await driveSet())?.installed, isTrue);
+        },
+      );
+
+      test('is unknown when the engine\'s record cannot be read', () async {
+        await install(29, damaged: true);
+        expect(await driveSet(), isNull);
+
+        await install(29, format: 'a-later-format');
+        expect(await driveSet(), isNull);
+
+        await File(p.join(vectors, 'CURRENT')).writeAsString('{');
+        expect(await driveSet(), isNull);
+      });
+
+      test('is silent without smart search turned on and consent', () async {
+        expect(await driveSet(enabled: false), isNull);
+        expect(await driveSet(consent: false), isNull);
+      });
+
+      test('is silent unless the installed Otzaria takes it', () async {
+        await declare({'semanticFromMirror': null});
+        expect(await driveSet(), isNull);
+
+        await declare({});
+        expect(await driveSet(version: '0.9.98.2+807'), isNull);
+        expect(await driveSet(version: '0.9.98+99803'), isNotNull);
+      });
+
+      test('is silent when the drive is not whole', () async {
+        final record = KeyedMirrorRecord.load(keyedDir)!;
+        for (final path in [
+          p.join(record.releases.single.folder, keyedPartName(30)),
+          record.files.firstWhere((f) => f.url.endsWith('model.onnx')).path,
+        ]) {
+          final file = File(p.join(keyedDir, path));
+          final bytes = await file.readAsBytes();
+          await file.writeAsBytes(bytes.sublist(1));
+          expect(await driveSet(), isNull, reason: path);
+          await file.delete();
+          expect(await driveSet(), isNull, reason: path);
+          await file.writeAsBytes(bytes);
+          expect(await driveSet(), isNotNull, reason: path);
+        }
+      });
+
+      test('is silent for another library or another model', () async {
+        await bring(31);
+        expect(await driveSet(), isNull);
+
+        await bring(30);
+        final catalog = File(
+          p.join(
+            semanticCatalogAssetsRoot(
+              catalogExecutable(),
+              operatingSystem: 'linux',
+            )!,
+            'assets',
+            'semantic',
+            'catalog.json',
+          ),
+        );
+        await catalog.writeAsString(FixtureModel('z', '-keyed-').catalogJson());
+        expect(await driveSet(), isNull);
+      });
+
+      test('keeps its id until its files or the app change', () async {
+        final first = (await driveSet())!.id;
+        expect((await driveSet())!.id, first);
+
+        await declare({'appVersion': '0.9.98.4', 'buildNumber': 99804});
+        final otherApp = (await driveSet(version: '0.9.98.4'))!.id;
+        expect(otherApp, isNot(first));
+
+        await bring(30, size: 1200);
+        expect((await driveSet(version: '0.9.98.4'))!.id, isNot(otherApp));
+      });
     });
   });
 

@@ -54,10 +54,14 @@ abstract interface class UpdateHereLibrary {
   /// נבדקת מחדש רק אחרי שהתוכנה מותקנת.
   bool get awaitsAppUpdate;
 
+  /// ממתינים רק קובצי החיפוש החכם: אוצריא מתקינה אותם, ולכלי אין מה להחיל.
+  bool get smartSearchOnly;
+
   /// הכשל, אחרי [LibraryApplyResult.failed].
   String? get errorMessage;
 
-  /// אחרי [LibraryApplyResult.appliedWithNote] — ההערה עצמה.
+  /// אחרי [LibraryApplyResult.appliedWithNote] או
+  /// [LibraryHandoffEnd.smartSearchNotInstalled] — ההערה עצמה.
   String? get applyNote;
   bool get needsElevation;
 
@@ -75,10 +79,10 @@ abstract interface class UpdateHereLibrary {
   /// `false` — הבדיקה עצמה נכשלה ([errorMessage]); "אין עדכון" הוא `true`.
   Future<bool> recheck();
 
-  /// אוצריא מעדכנת את מסד הספרייה בעצמה מהכונן (ובו עדכון כזה ממתין).
+  /// אוצריא מתקינה בעצמה מהכונן את מה שממתין לה בו.
   Future<bool> canHandOffToOtzaria();
 
-  /// מוסר את עדכון המסד לאוצריא ומחכה לתוצאה שלה; אחריו המצב נבדק מחדש.
+  /// מוסר את העדכון לאוצריא ומחכה לתוצאה שלה; אחריו המצב נבדק מחדש.
   /// [laterWorkReadsDrive] — שלב של הכלי עוד יקרא מהכונן אחרי המסירה;
   /// [onDriveReleased] — אוצריא פסקה לקרוא ממנו (`true`), או שוב צריכה אותו.
   Future<LibraryHandoffEnd> handOffToOtzaria({
@@ -154,7 +158,9 @@ class UpdateHereFlow {
         _canInstallApp(reinstallApp);
     // תוכנית הספרייה נגזרת מהתוכנה שמותקנת: עד שהחדשה מותקנת אין מה להחיל,
     // ולכן היא רצה אחריה ולא בלחיצה נוספת.
-    final afterApp = installsApp && library.awaitsAppUpdate;
+    // וגם החיפוש החכם: התקנת התוכנה הייתה סוגרת את אוצריא באמצע.
+    final afterApp =
+        installsApp && (library.awaitsAppUpdate || library.smartSearchOnly);
     final installsLibrary = items.contains(GuidanceItem.library) &&
         (fullLibrary
             ? library.canApplyFull
@@ -292,13 +298,17 @@ class UpdateHereFlow {
         (fullLibrary ||
             library.hasUpdateAvailable ||
             (library.awaitsAppUpdate && app.hasUpdateAvailable));
+    final smartSearch =
+        libraryUpdate && !fullLibrary && library.smartSearchOnly;
     final id = _tasks.startUpdateHere(
       stages,
       firstInstall: !app.isInstalled,
       appVersion: hasApp ? app.versionToInstall : null,
-      libraryVersion: libraryUpdate ? library.targetVersion : null,
+      libraryVersion:
+          libraryUpdate && !smartSearch ? library.targetVersion : null,
       libraryMinutes:
           libraryUpdate ? library.applyEstimate(full: fullLibrary) : null,
+      librarySmartSearch: smartSearch,
       account: hasApp && app.elevatedAsOtherUser ? app.adminAccount : null,
       pluginNames: stages.contains(GuidanceItem.plugins)
           ? plugins.deliverableUpdates
@@ -462,6 +472,7 @@ class UpdateHereFlow {
     Future<bool> handsOff() async =>
         !full && !appFollows && await library.canHandOffToOtzaria();
     var viaOtzaria = false;
+    bool nothingToApply() => !viaOtzaria && !full && library.smartSearchOnly;
     if (afterApp) {
       // האשף אולי עוד מעתיק קבצים: הספרייה לא תוחל לפני שהתוכנה הותקנה.
       if (_appStoppedWaiting) {
@@ -484,16 +495,22 @@ class UpdateHereFlow {
         _tasks.stageFinished(
           GuidanceItem.library,
           StageOutcome.skipped,
-          note: library.semanticNote,
+          // אוצריא מצהירה מה היא מתקינה מהכונן רק אחרי שנפתחה.
+          note: _tasks.updateTask!.librarySmartSearch
+              ? AppL10n.strings.task.smartSearchAfterAppOpens
+              : library.semanticNote,
         );
         return true;
       }
+      final smartSearch = !full && library.smartSearchOnly;
       _tasks.libraryPlan(
-        version: updates ? library.targetVersion : null,
+        version: updates && !smartSearch ? library.targetVersion : null,
         minutes: updates ? library.applyEstimate(full: full) : null,
+        smartSearch: smartSearch,
       );
       viaOtzaria = await handsOff();
       if (!host.isActive) return false;
+      if (nothingToApply()) return _skipLibrary();
       // האשף פתח את אוצריא; סוגרים אותה לבד, ושואלים רק אם לא נסגרה.
       if (!viaOtzaria &&
           await host.isOtzariaRunning() &&
@@ -513,6 +530,7 @@ class UpdateHereFlow {
     } else {
       viaOtzaria = await handsOff();
       if (!host.isActive) return false;
+      if (nothingToApply()) return _skipLibrary();
       if (!viaOtzaria) {
         final closed = await _ensureClosed(ranAny: ranAny);
         if (closed != true) return closed;
@@ -548,7 +566,12 @@ class UpdateHereFlow {
     return true;
   }
 
-  /// מוסר את המסד לאוצריא ומתרגם את סיומו לשלב. `null` — אוצריא אמרה
+  bool _skipLibrary() {
+    _tasks.stageFinished(GuidanceItem.library, StageOutcome.skipped);
+    return true;
+  }
+
+  /// מוסר את העדכון לאוצריא ומתרגם את סיומו לשלב. `null` — אוצריא אמרה
   /// "מעודכנת" ובכל זאת יש מה להחיל: הכלי ממשיך בעצמו.
   Future<bool?> _handOff() async {
     final task = _tasks.updateTask!;
@@ -594,7 +617,7 @@ class UpdateHereFlow {
         );
         return true;
       case LibraryHandoffEnd.upToDate:
-        if (library.hasUpdateAvailable) {
+        if (library.hasUpdateAvailable && !library.smartSearchOnly) {
           _tasks.libraryDriveReleased(false);
           return null;
         }
@@ -602,6 +625,13 @@ class UpdateHereFlow {
           GuidanceItem.library,
           StageOutcome.skipped,
           note: AppL10n.strings.task.libraryAlreadyCurrent,
+        );
+        return true;
+      case LibraryHandoffEnd.smartSearchNotInstalled:
+        _tasks.stageFinished(
+          GuidanceItem.library,
+          StageOutcome.skipped,
+          note: library.applyNote,
         );
         return true;
       case LibraryHandoffEnd.declined:

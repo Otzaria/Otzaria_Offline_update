@@ -193,6 +193,7 @@ final class UpdateHereTask extends ShellTask {
     this.appVersion,
     this.libraryVersion,
     this.libraryMinutes,
+    this.librarySmartSearch = false,
     this.account,
     this.outcomes = const {},
     this.libraryNote,
@@ -220,6 +221,9 @@ final class UpdateHereTask extends ShellTask {
 
   /// אומדן ההחלה של הספרייה, בדקות, כשידוע.
   final ({int low, int high})? libraryMinutes;
+
+  /// הספרייה מעודכנת, ושלב הספרייה מביא רק את קובצי החיפוש החכם.
+  final bool librarySmartSearch;
 
   /// החשבון שהכלי רץ בו כמנהל — במסך "משתמש אחר", כשידוע.
   final String? account;
@@ -278,6 +282,7 @@ final class UpdateHereTask extends ShellTask {
         appVersion: appVersion,
         libraryVersion: libraryVersion,
         libraryMinutes: libraryMinutes,
+        librarySmartSearch: librarySmartSearch,
         account: account,
         outcomes: outcomes ?? this.outcomes,
         libraryNote: libraryNote ?? this.libraryNote,
@@ -485,6 +490,7 @@ class ShellTasks extends ChangeNotifier {
     String? appVersion,
     int? libraryVersion,
     ({int low, int high})? libraryMinutes,
+    bool librarySmartSearch = false,
     String? account,
     List<String> pluginNames = const [],
     UpdateHereRequest? request,
@@ -508,6 +514,7 @@ class ShellTasks extends ChangeNotifier {
       appVersion: appVersion,
       libraryVersion: libraryVersion,
       libraryMinutes: libraryMinutes,
+      librarySmartSearch: librarySmartSearch,
       account: account,
       plugins: [
         for (final name in pluginNames)
@@ -585,6 +592,7 @@ class ShellTasks extends ChangeNotifier {
   void libraryPlan({
     int? version,
     ({int low, int high})? minutes,
+    bool smartSearch = false,
   }) {
     final task = _updateTask();
     _setUpdate(UpdateHereTask(
@@ -597,6 +605,7 @@ class ShellTasks extends ChangeNotifier {
       appVersion: task.appVersion,
       libraryVersion: version,
       libraryMinutes: minutes,
+      librarySmartSearch: smartSearch,
       account: task.account,
       outcomes: task.outcomes,
       libraryNote: task.libraryNote,

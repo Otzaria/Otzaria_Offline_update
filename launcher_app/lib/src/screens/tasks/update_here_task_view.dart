@@ -369,9 +369,11 @@ class UpdateHereTaskView extends StatelessWidget {
     final t = context.strings.task;
     return task.firstInstall
         ? t.libraryFull
-        : task.libraryVersion == null
-            ? null
-            : t.libraryVersion(task.libraryVersion!);
+        : task.librarySmartSearch
+            ? t.librarySmartSearch
+            : task.libraryVersion == null
+                ? null
+                : t.libraryVersion(task.libraryVersion!);
   }
 
   Widget _done(BuildContext context) {
@@ -475,6 +477,7 @@ class UpdateHereTaskView extends StatelessWidget {
               firstInstall: task.firstInstall,
               app: appDone,
               library: libraryDone,
+              smartSearch: task.librarySmartSearch,
               plugins: pluginsSent,
               libraryNote: task.libraryNote != null,
             ),

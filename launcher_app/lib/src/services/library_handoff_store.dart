@@ -13,6 +13,7 @@ class PendingLibraryHandoff {
     this.fromVersion,
     this.latestVersion,
     this.latestContentTag,
+    this.smartSearchOffer,
   });
 
   final LibraryMirrorHandoff handoff;
@@ -20,6 +21,9 @@ class PendingLibraryHandoff {
   final int? fromVersion;
   final int? latestVersion;
   final String? latestContentTag;
+
+  /// The `SmartSearchDriveSet.id` handed over; the database was current then.
+  final String? smartSearchOffer;
 
   Map<String, Object?> toJson() => {
         'request': handoff.requestId,
@@ -29,6 +33,7 @@ class PendingLibraryHandoff {
         'fromVersion': fromVersion,
         'latestVersion': latestVersion,
         'latestContentTag': latestContentTag,
+        if (smartSearchOffer != null) 'smartSearchOffer': smartSearchOffer,
       };
 
   static PendingLibraryHandoff? fromJson(Object? json) {
@@ -46,6 +51,7 @@ class PendingLibraryHandoff {
     }
     int? number(String key) => json[key] is int ? json[key] as int : null;
     final tag = json['latestContentTag'];
+    final offer = json['smartSearchOffer'];
     return PendingLibraryHandoff(
       handoff: LibraryMirrorHandoff(
         requestId: request,
@@ -56,12 +62,14 @@ class PendingLibraryHandoff {
       fromVersion: number('fromVersion'),
       latestVersion: number('latestVersion'),
       latestContentTag: tag is String ? tag : null,
+      smartSearchOffer: offer is String ? offer : null,
     );
   }
 }
 
 /// The pending handoff of this machine — its Otzaria, so keyed per machine
-/// (AGENTS §5.3); read on the next launch if the tool closed meanwhile.
+/// (AGENTS §5.3); read on the next launch if the tool closed meanwhile. Beside
+/// it, the smart-search offer that this Otzaria already answered.
 class LibraryHandoffStore {
   LibraryHandoffStore(String stateFilesDir,
       {Future<String> Function()? machineKey})
@@ -69,40 +77,73 @@ class LibraryHandoffStore {
         _machineKey = machineKey ?? LibraryStateStore.currentMachineKey;
 
   static const String fileName = 'library_handoff.json';
+  static const String _pendingKey = 'machines';
+  static const String _answeredKey = 'answeredSmartSearch';
 
   final JsonStateStore _store;
   final Future<String> Function() _machineKey;
 
-  Future<PendingLibraryHandoff?> load() async {
-    final machines = (await _store.load())['machines'];
-    if (machines is! Map) return null;
-    return PendingLibraryHandoff.fromJson(machines[await _machineKey()]);
+  Future<PendingLibraryHandoff?> load() async =>
+      PendingLibraryHandoff.fromJson(await _own(_pendingKey));
+
+  Future<String?> answeredSmartSearch() async {
+    final offer = await _own(_answeredKey);
+    return offer is String ? offer : null;
+  }
+
+  /// Asks which machine this is only when something is recorded: it may start
+  /// a process, and this runs on every launch.
+  Future<Object?> _own(String field) async {
+    final machines = _machines(await _store.load(), field);
+    return machines.isEmpty ? null : machines[await _machineKey()];
+  }
+
+  Future<void> forgetAnsweredSmartSearch() async {
+    final key = await _machineKey();
+    await _store.update((json) {
+      final answered = _machines(json, _answeredKey);
+      if (answered.remove(key) == null) return null;
+      return {...json, _answeredKey: answered};
+    });
   }
 
   Future<void> save(PendingLibraryHandoff pending) async {
     final key = await _machineKey();
     await _store.update(
       (json) => {
-        'machines': {..._machines(json), key: pending.toJson()}
+        ...json,
+        _pendingKey: {..._machines(json, _pendingKey), key: pending.toJson()},
       },
       requiredWrite: true,
     );
   }
 
   /// Only [requestId]'s record: a newer handoff may have replaced it.
-  Future<void> clear(String requestId) async {
+  /// [answeredSmartSearch] — its offer, once Otzaria answered it.
+  Future<void> clear(String requestId, {String? answeredSmartSearch}) async {
     final key = await _machineKey();
     await _store.update((json) {
-      final machines = _machines(json);
+      final machines = _machines(json, _pendingKey);
       final own = machines[key];
       if (own is! Map || own['request'] != requestId) return null;
       machines.remove(key);
-      return {'machines': machines};
+      return {
+        ...json,
+        _pendingKey: machines,
+        if (answeredSmartSearch != null)
+          _answeredKey: {
+            ..._machines(json, _answeredKey),
+            key: answeredSmartSearch,
+          },
+      };
     });
   }
 
-  static Map<String, Object?> _machines(Map<String, dynamic> json) {
-    final machines = json['machines'];
+  static Map<String, Object?> _machines(
+    Map<String, dynamic> json,
+    String field,
+  ) {
+    final machines = json[field];
     return machines is Map ? Map<String, Object?>.from(machines) : {};
   }
 }

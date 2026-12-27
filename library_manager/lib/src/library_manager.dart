@@ -35,6 +35,7 @@ import 'services/readable_releases_client.dart';
 import 'services/readable_schema_limit.dart';
 import 'services/recent_library_releases_client.dart';
 import 'services/semantic_catalog_support.dart';
+import 'services/semantic_model_catalog.dart';
 import 'services/semantic_search_assets.dart';
 import 'services/zstd_file_decompressor.dart';
 
@@ -1909,7 +1910,7 @@ class LibraryManager {
       pendingCompanions: companions.pending,
       unavailableCompanions: companions.unavailable,
       mirroredCompanions: companions.mirrored,
-      semanticStatus: await _semanticStatus(locator, dbPath),
+      semanticStatus: await _semanticStatus(locator, dbPath, local),
       mirrorDownloadIncomplete: mirrorDownloadIncomplete,
       personalMirrorNeedsDownload: await _personalMirrorNeedsDownload(
         discoveryResult,
@@ -1925,34 +1926,85 @@ class LibraryManager {
   Future<SmartSearchStatus> _semanticStatus(
     LibraryDbLocator locator,
     String dbPath,
+    LocalDbVersion local,
   ) async {
     const nothing = SmartSearchStatus(SmartSearchState.notInUse);
     try {
-      if (KeyedMirrorRecord.load(keyedVectorsMirrorDir) == null) return nothing;
+      final record = KeyedMirrorRecord.load(keyedVectorsMirrorDir);
+      if (record == null) return nothing;
       final launch = await locator.otzariaLaunchPath?.call();
       if (launch == null) return nothing;
       final root = await locator.otzariaSettingsRoot(launch);
       final settings = root == null
           ? null
           : await locator.settingsReader.read(root);
-      final current = File(
-        p.join(_semanticVectorsRoot(settings, dbPath), 'vectors', 'CURRENT'),
-      );
-      if (!(settings?.semanticSearchReadyPreferences ?? false) &&
-          !await current.exists()) {
+      final vectors = p.join(_semanticVectorsRoot(settings, dbPath), 'vectors');
+      final wanted = settings?.semanticSearchReadyPreferences ?? false;
+      if (!wanted && !await File(p.join(vectors, 'CURRENT')).exists()) {
         return nothing;
       }
-      return switch (await bundlesKeyedCatalog(
+      final bundled = await bundledKeyedProfile(
         launch,
         operatingSystem: _operatingSystem,
-      )) {
-        true => nothing,
-        false => const SmartSearchStatus(SmartSearchState.unsupported),
-        null => const SmartSearchStatus(SmartSearchState.unverified),
-      };
+      );
+      if (bundled == null) {
+        return const SmartSearchStatus(SmartSearchState.unverified);
+      }
+      final catalog = bundled.keyed;
+      if (catalog == null) {
+        return const SmartSearchStatus(SmartSearchState.unsupported);
+      }
+      if (!wanted ||
+          !settings!.searchFeedbackGranted ||
+          !local.hasVersionMeta) {
+        return nothing;
+      }
+      return SmartSearchStatus(
+        SmartSearchState.notInUse,
+        driveSet: await _smartSearchDriveSet(
+          record,
+          catalog,
+          capabilities: await OtzariaCapabilities.read(root!),
+          launchPath: launch,
+          vectorsDir: vectors,
+          libraryVersion: local.dbVersion,
+        ),
+      );
     } on Exception catch (error) {
       return SmartSearchStatus(SmartSearchState.unverified, error: error);
     }
+  }
+
+  /// `null` unless Otzaria says it installs from the drive, the drive's set for
+  /// [libraryVersion] is whole, and what is installed here is known.
+  Future<SmartSearchDriveSet?> _smartSearchDriveSet(
+    KeyedMirrorRecord record,
+    SemanticCatalogProfile catalog, {
+    required OtzariaCapabilities? capabilities,
+    required String launchPath,
+    required String vectorsDir,
+    required int libraryVersion,
+  }) async {
+    if (!OtzariaCapabilities.declaresSemanticFromMirror(
+      capabilities: capabilities,
+      launchPath: launchPath,
+      installedVersion: await _otzariaAppVersion?.call(),
+    )) {
+      return null;
+    }
+    final base = await record.completeBase(
+      keyedVectorsMirrorDir,
+      catalog,
+      libraryVersion,
+    );
+    final installed = await installedKeyedVersion(vectorsDir);
+    if (base == null || installed == null) return null;
+    return (
+      id:
+          '${capabilities!.appVersion}+${capabilities.buildNumber} '
+          '${base.tag} ${base.folder}',
+      installed: installed >= libraryVersion,
+    );
   }
 
   Future<int?> _readableDbSchema(LibraryDbLocator locator) async {

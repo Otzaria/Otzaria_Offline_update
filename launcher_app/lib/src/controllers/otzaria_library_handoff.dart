@@ -5,11 +5,13 @@ import 'package:otzaria_manager/otzaria_manager.dart'
         LibraryMirrorUpdateResult;
 
 /// איך נגמר עדכון הספרייה שנמסר לאוצריא. [unconfirmed] — בלי שורה סופית:
-/// לעולם לא הצלחה. אחרי [failed] הנוסח ב-`errorMessage`.
+/// לעולם לא הצלחה. אחרי [failed] הנוסח ב-`errorMessage`, ואחרי
+/// [smartSearchNotInstalled] (אוצריא סיימה, והחיפוש החכם חסר) — ב-`applyNote`.
 enum LibraryHandoffEnd {
   completed,
   completedUnverified,
   upToDate,
+  smartSearchNotInstalled,
   declined,
   unconfirmed,
   failed,

@@ -1011,10 +1011,24 @@ class LibraryModuleController extends ChangeNotifier
   bool get companionsOnly =>
       status == LibraryModuleStatus.updateAvailable &&
       !(_lastCheck?.dbUpdateAvailable ?? false) &&
-      pendingCompanions.isNotEmpty;
+      (pendingCompanions.isNotEmpty || smartSearchPending);
+
+  /// `SmartSearchDriveSet.id` שמוצע עכשיו: בכונן, חסר כאן, ואוצריא תתקין אותו.
+  String? _smartSearchOffer;
+
+  bool get smartSearchPending =>
+      status == LibraryModuleStatus.updateAvailable &&
+      _smartSearchOffer != null;
+
+  /// אין מה שהכלי עצמו יתקין: את קובצי החיפוש החכם מתקינה רק אוצריא.
+  bool get smartSearchOnly => smartSearchPending && pendingCompanions.isEmpty;
 
   /// שמות הפריטים, מופרדים בפסיק — לתצוגה ולדיאלוג.
-  String get pendingCompanionNames => _companionNames(pendingCompanions);
+  String get pendingCompanionNames => [
+        if (pendingCompanions.isNotEmpty) _companionNames(pendingCompanions),
+        if (smartSearchPending)
+          AppL10n.strings.libraryDomain.companionSemanticName,
+      ].join(', ');
   String get unavailableCompanionNames =>
       _companionNames(unavailableCompanions);
 
@@ -1059,6 +1073,7 @@ class LibraryModuleController extends ChangeNotifier
     status = LibraryModuleStatus.checking;
     awaitsOtzariaUpdate = false;
     _awaitedOtzariaVersion = null;
+    _smartSearchOffer = null;
     needsElevation = false;
     errorMessage = null;
     canRetryWithFullDownload = false;
@@ -1121,7 +1136,8 @@ class LibraryModuleController extends ChangeNotifier
             status = LibraryModuleStatus.personalTargetElsewhere;
           }
         } else {
-          status = check.updateAvailable
+          _smartSearchOffer = await _smartSearchOfferOf(check);
+          status = check.updateAvailable || _smartSearchOffer != null
               ? LibraryModuleStatus.updateAvailable
               : LibraryModuleStatus.upToDate;
         }
@@ -1181,6 +1197,8 @@ class LibraryModuleController extends ChangeNotifier
       'companions=[${_companionNames(pendingCompanions)}] '
       'companionsMissingInMirror=[${_companionNames(unavailableCompanions)}] '
       'companionsInMirror=[${_companionNames(mirroredCompanions)}] '
+      'smartSearch=${check?.semanticStatus?.driveSet} '
+      'offered=${_smartSearchOffer != null} '
       'fresh=$isFreshInstall '
       'mirrorMissing=$mirrorMissing mirrorDamaged=$mirrorDamaged '
       'reindex=$hasPendingReindex db=$dbPath',
@@ -1308,22 +1326,44 @@ class LibraryModuleController extends ChangeNotifier
 
   void stopWaitingForOtzaria() => _stopOtzariaWait = true;
 
-  /// ההחלטה היחידה מי מחיל עדכון מסד ממתין: `true` — אוצריא.
-  /// קבצים נלווים לבדם נשארים של הכלי.
+  /// ההחלטה היחידה מי מחיל את מה שממתין: `true` — אוצריא.
+  /// קבצים נלווים לבדם נשארים של הכלי, והחיפוש החכם הוא רק שלה.
   Future<bool> canUpdateViaOtzaria() async {
     final check = _lastCheck;
-    final port = _otzariaHandoff;
-    if (port == null ||
-        _applying ||
+    if (_applying ||
         _otzariaUpdating ||
         _reconciling ||
         check == null ||
         isFreshInstall ||
         status != LibraryModuleStatus.updateAvailable ||
-        !check.dbUpdateAvailable ||
+        !(check.dbUpdateAvailable || smartSearchPending) ||
         _otzariaSaidCurrent == _handoffState(check)) {
       return false;
     }
+    return _otzariaCanTake(check);
+  }
+
+  /// מה להציע מקובצי החיפוש החכם שבכונן. מה שאוצריא כבר ענתה עליו אינו חוזר,
+  /// עד שהקבצים או גרסת אוצריא מתחלפים. התלמוד קודם: אותו אוצריא אינה מתקינה.
+  Future<String?> _smartSearchOfferOf(LibraryUpdateCheckResult check) async {
+    final set = check.semanticStatus?.driveSet;
+    if (set == null ||
+        check.dbUpdateAvailable ||
+        check.isFreshInstall ||
+        check.pendingCompanions.contains(CompanionAsset.talmud)) {
+      return null;
+    }
+    final answered = await _handoffStore.answeredSmartSearch();
+    if (set.installed) {
+      if (answered != null) await _handoffStore.forgetAnsweredSmartSearch();
+      return null;
+    }
+    return answered != set.id && await _otzariaCanTake(check) ? set.id : null;
+  }
+
+  Future<bool> _otzariaCanTake(LibraryUpdateCheckResult check) async {
+    final port = _otzariaHandoff;
+    if (port == null) return false;
     try {
       return await port.canUpdateLibraryFromMirror() &&
           check.dbPath != null &&
@@ -1336,11 +1376,11 @@ class LibraryModuleController extends ChangeNotifier
   }
 
   /// A hand-off needs an index that matches the drive; when it cannot be made
-  /// to, the tool applies the update itself.
+  /// to, the tool applies what it can itself.
   Future<bool> _indexReady() async {
     if (await _manager.ensureMirrorApiIndexCurrent()) return true;
     AppLogger.instance.warn('תיאור הכונן לאוצריא אינו מעודכן ולא ניתן '
-        'להתאימו; הכלי יחיל את העדכון בעצמו');
+        'להתאימו; העדכון לא יימסר לה');
     return false;
   }
 
@@ -1352,8 +1392,8 @@ class LibraryModuleController extends ChangeNotifier
         check.latestContentTag,
       );
 
-  /// מוסר את עדכון המסד לאוצריא ומחכה לשורה הסופית שלה. רק
-  /// [LibraryHandoffEnd.completed] אומר שהמסד עודכן.
+  /// מוסר את העדכון לאוצריא ומחכה לשורה הסופית שלה. רק
+  /// [LibraryHandoffEnd.completed] אומר שמה שנמסר הותקן.
   Future<LibraryHandoffEnd> updateViaOtzaria({
     bool laterWorkReadsDrive = false,
     void Function(bool released)? onDriveReleased,
@@ -1418,6 +1458,7 @@ class LibraryModuleController extends ChangeNotifier
                 local != null && local.hasVersionMeta ? local.dbVersion : null,
             latestVersion: check.latestVersion,
             latestContentTag: check.latestContentTag,
+            smartSearchOffer: _smartSearchOffer,
           );
           await _handoffStore.save(pending);
           savedPending = pending;
@@ -1587,6 +1628,26 @@ class LibraryModuleController extends ChangeNotifier
     if (isDisposed) return end;
     await checkForUpdate(fresh: true);
     final check = _lastCheck;
+    // Otzaria's line is the same whether or not it installed the smart search.
+    if (pending.smartSearchOffer != null && _answers(outcome)) {
+      switch (check?.semanticStatus?.driveSet?.installed) {
+        case true:
+          return LibraryHandoffEnd.completed;
+        case false:
+          final t = AppL10n.strings.task;
+          applyNote = [
+            t.smartSearchNotInstalled,
+            if (report.message case final message?) message,
+          ].join('\n');
+          AppLogger.instance.warn('אוצריא ענתה ${report.outcomeName} ולא '
+              'התקינה את החיפוש החכם שבכונן: ${report.message}');
+          return LibraryHandoffEnd.smartSearchNotInstalled;
+        case null when end != LibraryHandoffEnd.failed:
+          return LibraryHandoffEnd.unconfirmed;
+        case null:
+          break;
+      }
+    }
     if (end == LibraryHandoffEnd.upToDate &&
         check != null &&
         check.dbUpdateAvailable) {
@@ -1610,10 +1671,28 @@ class LibraryModuleController extends ChangeNotifier
     return end;
   }
 
+  /// Whether Otzaria had its say: not when the user or another run stopped it.
+  static bool _answers(LibraryMirrorOutcome? outcome) => switch (outcome) {
+        LibraryMirrorOutcome.declined ||
+        LibraryMirrorOutcome.cancelled ||
+        LibraryMirrorOutcome.busy ||
+        LibraryMirrorOutcome.superseded =>
+          false,
+        _ => true,
+      };
+
   Future<void> _recordOtzariaOutcome(
     PendingLibraryHandoff pending,
     LibraryMirrorUpdateReport report,
   ) async {
+    if (pending.smartSearchOffer case final offer?) {
+      // The next check forgets it if the set did get installed.
+      await _handoffStore.clear(
+        pending.handoff.requestId,
+        answeredSmartSearch: _answers(report.outcome) ? offer : null,
+      );
+      return;
+    }
     if (report.outcome == LibraryMirrorOutcome.completed ||
         report.outcome == LibraryMirrorOutcome.completedUnverified) {
       final version = await _manager.recordExternalDbUpdate(
