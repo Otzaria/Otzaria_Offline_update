@@ -46,13 +46,9 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertIn("needs: [version, linux_checks, coverage_total]", job(name))
             self.assertIn("needs.version.outputs.", job(name))
 
-    def test_windows_native_engine_is_still_required(self):
+    def test_coverage_shards_and_native_zstd_are_still_required(self):
         coverage = job("coverage")
         self.assertEqual(coverage.count("- shard:"), 4)
-        self.assertIn('REQUIRE_NATIVE_ENGINE: "1"', coverage)
-        for name in ("native_engine", "native_install_identity", "native_vector_install",
-                     "native_manifest_identity", "native_work_cleanup"):
-            self.assertIn("test/" + name + "_test.dart", coverage)
         self.assertIn("--min=60 --target=0", coverage)
         self.assertIn("--min=60 --target=80", job("coverage_total"))
         self.assertIn('REQUIRE_NATIVE_ZSTD: "1"', job("linux_checks"))

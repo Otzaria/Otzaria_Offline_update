@@ -6,6 +6,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:library_manager/library_manager.dart';
 import 'package:path/path.dart' as p;
 
+const _keyedRecord = 'semantic-keyed/semantic-keyed.json';
+const _emptyRecord = <String, Object>{
+  'formatVersion': 1,
+  'apps': <String, String>{},
+  'files': <Object>[],
+  'releases': <Object>[],
+};
+
 /// What Otzaria's reader relies on, one endpoint at a time: each test fails
 /// when the writer's rule for it is removed.
 void main() {
@@ -431,39 +439,37 @@ void main() {
     }
 
     for (final (name, json) in [
-      ('tag and version', {'libraryTag': 5, 'libraryVersion': 'x'}),
-      ('plans', {'libraryTag': tag, 'libraryVersion': 40, 'plans': 'no'}),
+      ('another format', {'formatVersion': 2}),
+      ('releases', {..._emptyRecord, 'releases': 'no'}),
+      ('files', {..._emptyRecord, 'files': 5}),
       (
-        'plan fields',
+        'apps',
         {
-          'libraryTag': tag,
-          'libraryVersion': 40,
-          'plans': [
-            {'generation': 3, 'base': 7, 'releasePrefix': []},
+          ..._emptyRecord,
+          'apps': {'1.0.0': 7},
+        },
+      ),
+      (
+        'release fields',
+        {
+          ..._emptyRecord,
+          'releases': [
+            {'tag': 3, 'libraryTag': tag, 'folder': [], 'assets': 7},
           ],
         },
       ),
+      ('a list instead of an object', [1, 2]),
     ]) {
-      test('semantic.json: $name leaves the vectors out only', () async {
+      test('semantic-keyed.json: $name leaves the vectors out only', () async {
         put('library/assets/$tag/a.bin', [1]);
         writeLibrary([asset('a.bin', 1)]);
-        put('semantic/semantic.json', utf8.encode(jsonEncode(json)));
+        put(_keyedRecord, utf8.encode(jsonEncode(json)));
         await writeAll();
         expect([for (final r in libraryReleases()) r['tag_name']], [tag]);
         expect(index()['repositories'], contains(slug));
         expect(await MirrorApiIndexWriter.isCurrent(mirror), isTrue);
       });
     }
-
-    test('semantic.json: a list instead of an object is left out', () async {
-      put('library/assets/$tag/a.bin', [1]);
-      writeLibrary([asset('a.bin', 1)]);
-      put('semantic/semantic.json', utf8.encode('[1, 2]'));
-      await writeAll();
-      expect([for (final r in libraryReleases()) r['tag_name']], [tag]);
-      expect(index()['source'], isNot(contains('semanticManifest')));
-      expect(await MirrorApiIndexWriter.isCurrent(mirror), isTrue);
-    });
   });
 
   test(
@@ -593,13 +599,16 @@ void main() {
       },
     );
 
-    test('a semantic.json that is too large costs only the vectors', () async {
-      put('library/assets/$tag/a.bin', [1]);
-      writeLibrary([asset('a.bin', 1)]);
-      put('semantic/semantic.json', List.filled(17 * 1024 * 1024, 0x20));
-      await writeAll();
-      expect([for (final r in libraryReleases()) r['tag_name']], [tag]);
-    });
+    test(
+      'a semantic-keyed.json that is too large costs only the vectors',
+      () async {
+        put('library/assets/$tag/a.bin', [1]);
+        writeLibrary([asset('a.bin', 1)]);
+        put(_keyedRecord, List.filled(17 * 1024 * 1024, 0x20));
+        await writeAll();
+        expect([for (final r in libraryReleases()) r['tag_name']], [tag]);
+      },
+    );
   });
 
   group('consistency of the files', () {

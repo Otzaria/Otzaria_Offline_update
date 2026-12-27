@@ -8,6 +8,8 @@ import 'package:library_manager/src/services/github_fetch.dart';
 import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:otzaria_downloads/otzaria_downloads.dart' as downloads;
 
+import 'support/keyed_github.dart';
+
 void main() {
   final api = Uri.parse('https://api.github.com/repos/o/r/releases/latest');
 
@@ -274,18 +276,15 @@ void main() {
   });
 
   test('a rate-limited semantic release is not reported as invalid', () async {
-    final catalog = File('test/fixtures/semantic_catalog_r2.json');
     final client = MockClient(
-      (request) async => request.url.host == 'raw.githubusercontent.com'
-          ? http.Response.bytes(catalog.readAsBytesSync(), 200)
-          : http.Response('', 403, headers: {'retry-after': '60'}),
+      (_) async => http.Response('', 403, headers: {'retry-after': '60'}),
     );
     final temp = await Directory.systemTemp.createTemp('github-fetch-');
     addTearDown(() => temp.delete(recursive: true));
     final assets = SemanticSearchAssets(httpClient: client);
     addTearDown(assets.dispose);
     await expectLater(
-      assets.peekPending(mirrorDir: temp.path, libraryTag: 'v30-abc'),
+      assets.peekOne(temp.path, 'v30-abc'),
       throwsA(
         isA<GithubRateLimitException>().having(
           (e) => e.retryAfterMinutes,

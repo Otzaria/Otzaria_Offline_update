@@ -26,9 +26,11 @@ import 'package:seforim_library_updater/seforim_library_updater.dart'
         fullDbArchiveNameForSchema;
 
 import 'support/failing_writes.dart';
-import 'support/semantic_fixtures.dart';
+import 'support/keyed_github.dart';
 
 const _libraryReleasesPath = '/repos/Otzaria/SeforimLibrary/releases';
+const _vectorsPath = '$_libraryReleasesPath/tags/';
+final _vectorsPrefix = KeyedGithub().model.prefix;
 
 typedef _Patch = ({int from, int to, int fromSchema, int toSchema});
 
@@ -220,7 +222,7 @@ class _FakeGithub {
         request.url.pathSegments.last == 'lexical.db') {
       await beforeDictionary?.call();
     }
-    if (request.url.path.contains('/releases/tags/')) onVectors?.call();
+    if (request.url.path.contains(_vectorsPath)) onVectors?.call();
     final url = request.url;
     Uint8List? body;
     if (url.host == 'api.github.com') {
@@ -302,7 +304,7 @@ void main() {
     dataDir = p.join(tempDir.path, 'OtzariaData');
     await Directory(dataDir).create(recursive: true);
     github = _FakeGithub(_mixedSchemas);
-    await storeCatalog(p.join(dataDir, 'mirror', 'semantic'));
+    await storeKeyedApp(p.join(dataDir, 'mirror', 'semantic-keyed'));
   });
 
   tearDown(() async {
@@ -335,7 +337,7 @@ void main() {
   /// The vectors' release tags the smart-search sync or peek asked GitHub for.
   List<String> vectorsAsked() => [
     for (final url in github.requests)
-      if (url.path.contains('/releases/tags/')) url.pathSegments.last,
+      if (url.path.contains(_vectorsPath)) url.pathSegments.last,
   ];
 
   LibraryStateStore stateStore() => LibraryStateStore(
@@ -879,7 +881,7 @@ void main() {
       expect(outcome.keptNewerMirror, isFalse);
       expect(await mirroredAssets(), contains('v30-20261020/seforim.db.zst'));
       // The vectors follow the content the drive now holds.
-      expect(vectorsAsked().last, '${fixtureModel.prefix}v30-20261020');
+      expect(vectorsAsked().last, '${_vectorsPrefix}v30-20261020');
     });
 
     test('an asset replaced under the same tag reaches the drive', () async {
@@ -1146,7 +1148,7 @@ void main() {
         final edge = (await planned())!;
         expect(tagOf(edge), expected);
         expect(edge.manifest.toContentHash, hash);
-        expect(vectorsAsked(), ['${fixtureModel.prefix}$expected']);
+        expect(vectorsAsked(), ['$_vectorsPrefix$expected']);
       });
     }
 
@@ -1224,7 +1226,7 @@ void main() {
         await mirroredAssets(),
         contains('v30-20261011/patch-v29-v30.db.zst'),
       );
-      expect(vectorsAsked(), ['${fixtureModel.prefix}v30-20261011']);
+      expect(vectorsAsked(), ['${_vectorsPrefix}v30-20261011']);
     });
 
     test('personal mode follows its own plan', () async {
@@ -1235,7 +1237,7 @@ void main() {
 
       final edge = (await planned(local: 30))!;
       expect(tagOf(edge), 'v31-20261011');
-      expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
+      expect(vectorsAsked(), ['${_vectorsPrefix}v31-20261011']);
     });
 
     test('an unknown personal answer is never "nothing pending"', () async {
@@ -1295,7 +1297,7 @@ void main() {
 
       await download(readableDbSchema: 5, semantic: true);
 
-      expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
+      expect(vectorsAsked(), ['${_vectorsPrefix}v31-20261011']);
     });
 
     test('personal mode names the version its patches reach', () async {
@@ -1308,7 +1310,7 @@ void main() {
 
       await download(readableDbSchema: 5, personal: true, semantic: true);
 
-      expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
+      expect(vectorsAsked(), ['${_vectorsPrefix}v31-20261011']);
     });
 
     test('a kept mirror names the version its installer reaches', () async {
@@ -1326,7 +1328,7 @@ void main() {
       final outcome = await download(readableDbSchema: 5, semantic: true);
 
       expect(outcome.keptNewerMirror, isTrue);
-      expect(vectorsAsked(), ['${fixtureModel.prefix}v30-20261011']);
+      expect(vectorsAsked(), ['${_vectorsPrefix}v30-20261011']);
     });
 
     group('the vectors follow the content the route delivers', () {
@@ -1375,7 +1377,7 @@ void main() {
         final outcome = await download(readableDbSchema: 5, semantic: true);
 
         expect(outcome.keptNewerMirror, isTrue);
-        expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
+        expect(vectorsAsked(), ['${_vectorsPrefix}v31-20261011']);
         expect(
           (await stateStore().loadReadableSemanticTarget())?['tag'],
           'v31-20261011',
@@ -1389,7 +1391,7 @@ void main() {
 
         await peek();
 
-        expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
+        expect(vectorsAsked(), ['${_vectorsPrefix}v31-20261011']);
         expect(github.manifestFetches, 0);
       });
 
@@ -1412,7 +1414,7 @@ void main() {
 
         await peek();
 
-        expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
+        expect(vectorsAsked(), ['${_vectorsPrefix}v31-20261011']);
         expect(github.manifestFetches, 0);
       });
 
@@ -1455,7 +1457,7 @@ void main() {
 
         expect(
           vectorsAsked(),
-          isNot(contains('${fixtureModel.prefix}v31-20261011')),
+          isNot(contains('${_vectorsPrefix}v31-20261011')),
         );
       });
 
@@ -1472,7 +1474,7 @@ void main() {
 
         expect(
           vectorsAsked(),
-          isNot(contains('${fixtureModel.prefix}v31-20261011')),
+          isNot(contains('${_vectorsPrefix}v31-20261011')),
         );
       });
 
@@ -1489,10 +1491,10 @@ void main() {
           await mirroredAssets(),
           contains('v31-20261025/patch-v30-v31.db.zst'),
         );
-        expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261025']);
+        expect(vectorsAsked(), ['${_vectorsPrefix}v31-20261025']);
         github.requests.clear();
         await peek();
-        expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261025']);
+        expect(vectorsAsked(), ['${_vectorsPrefix}v31-20261025']);
       });
 
       test(
@@ -1514,7 +1516,7 @@ void main() {
             await mirroredAssets(),
             contains('v31-20261020/seforim.db.zst'),
           );
-          expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261020']);
+          expect(vectorsAsked(), ['${_vectorsPrefix}v31-20261020']);
         },
       );
 
@@ -1550,7 +1552,7 @@ void main() {
 
         await download(readableDbSchema: 5, personal: true, semantic: true);
         expect(vectorsAsked(), [
-          '${fixtureModel.prefix}v31-20261011',
+          '${_vectorsPrefix}v31-20261011',
         ], reason: 'one release of v31 leaves nothing to guess');
 
         github.releases = [
@@ -1576,7 +1578,7 @@ void main() {
 
       await download(readableDbSchema: 5, semantic: true);
 
-      expect(vectorsAsked(), ['${fixtureModel.prefix}v30-20261020']);
+      expect(vectorsAsked(), ['${_vectorsPrefix}v30-20261020']);
     });
 
     test('a re-publish the installer cannot read is not the target', () async {
@@ -1601,7 +1603,7 @@ void main() {
         // The fake serves no vectors; only the tag asked about matters.
       }
 
-      expect(downloaded, ['${fixtureModel.prefix}v30-20261011']);
+      expect(downloaded, ['${_vectorsPrefix}v30-20261011']);
       expect(vectorsAsked(), downloaded);
     });
 
@@ -1620,7 +1622,7 @@ void main() {
       final outcome = await download(readableDbSchema: 5, semantic: true);
 
       expect(outcome.libraryLeftAsIs, isTrue);
-      expect(vectorsAsked(), ['${fixtureModel.prefix}v30-20261011']);
+      expect(vectorsAsked(), ['${_vectorsPrefix}v30-20261011']);
     });
 
     test('a cancelled download leaves no decision behind', () async {
@@ -1672,7 +1674,7 @@ void main() {
         // The fake serves no vectors; only the tag asked about matters.
       }
 
-      expect(vectorsAsked(), ['${fixtureModel.prefix}v31-20261011']);
+      expect(vectorsAsked(), ['${_vectorsPrefix}v31-20261011']);
       expect(github.manifestFetches, 0);
     });
 
@@ -1825,7 +1827,7 @@ void main() {
     });
 
     bool askedForVectors() =>
-        github.requests.any((u) => u.path.contains('/releases/tags/'));
+        github.requests.any((u) => u.path.contains(_vectorsPath));
 
     test('nothing readable online is never pending', () async {
       github.releases = [
@@ -1849,10 +1851,10 @@ void main() {
       }
 
       final asked = github.requests
-          .where((u) => u.path.contains('/releases/tags/'))
+          .where((u) => u.path.contains(_vectorsPath))
           .map((u) => u.pathSegments.last);
-      expect(asked, contains('${fixtureModel.prefix}v30-20261011'));
-      expect(asked, isNot(contains('${fixtureModel.prefix}v31-20261011')));
+      expect(asked, contains('${_vectorsPrefix}v30-20261011'));
+      expect(asked, isNot(contains('${_vectorsPrefix}v31-20261011')));
     });
 
     test('no installer on the drive is never pending', () async {
@@ -2174,20 +2176,28 @@ void main() {
 
 class _CorruptSemanticAssets extends SemanticSearchAssets {
   @override
-  Future<void> sync({
-    required String mirrorDir,
+  Future<void> syncSets({
+    required Set<String> appTags,
+    required Map<String, KeyedApp?> knownApps,
+    required String segmentsDir,
+    required String keyedDir,
     required String libraryTag,
+    required Future<List<String>> Function() libraryTags,
     void Function(String)? onStage,
     void Function(int, int?)? onBytesProgress,
     bool Function()? isCancelled,
-  }) async => throw StorageCorruptException(dir: mirrorDir, errno: 1392);
+  }) async => throw StorageCorruptException(dir: keyedDir, errno: 1392);
 }
 
 class _CancelledSemanticAssets extends SemanticSearchAssets {
   @override
-  Future<void> sync({
-    required String mirrorDir,
+  Future<void> syncSets({
+    required Set<String> appTags,
+    required Map<String, KeyedApp?> knownApps,
+    required String segmentsDir,
+    required String keyedDir,
     required String libraryTag,
+    required Future<List<String>> Function() libraryTags,
     void Function(String)? onStage,
     void Function(int, int?)? onBytesProgress,
     bool Function()? isCancelled,

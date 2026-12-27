@@ -158,8 +158,6 @@ abstract class ShellStrings {
 abstract class HomeStrings {
   const HomeStrings();
 
-  String get otzariaOpenSnack;
-
   /// אזהרה לפני עדכון הספרייה ולאורכו — התוכנה והעדכונים יושבים על הכונן
   /// הנשלף, ושליפתו באמצע ההחלה קוטעת את העדכון.
   String get doNotRemoveDriveWarning;
@@ -333,7 +331,6 @@ abstract class TaskStrings {
   String get libraryWaitingClose;
   String get librarySkipped;
   String get libraryAwaitsApp;
-  String get semanticAwaitsClose;
 
   /// עדכון הספרייה שאוצריא מבצעת בעצמה מהכונן, בחלון שלה.
   String get libraryByOtzariaBody;
@@ -475,12 +472,6 @@ abstract class PageStrings {
   String get libNotFoundTitle;
   String get libNotFoundBody;
   String get libPickFolderButton;
-  String get libSemanticTitle;
-  String get libSemanticBody;
-  String get libSemanticGrant;
-  String get libSemanticClosedNote;
-  String get libSemanticActive;
-  String get libSemanticActiveBody;
   String get libLocationTitle;
   String get libLocationNone;
   String get libFullTitle;
@@ -723,7 +714,6 @@ abstract class GuidanceStrings {
   /// הודעות הספרייה בבית — בלי "אינטרנט", גם במחשב לא מחובר.
   String libraryMissingFilesBody(String names);
   String get libraryCompanionsAbsentBody;
-  String get semanticConsentBody;
 
   // ── האריחים ──
   String get tilesLabel;
@@ -743,11 +733,8 @@ abstract class GuidanceStrings {
 
   /// הספרייה מעודכנת אבל החיפוש החכם עוד פתוח — האריח אינו אומר "מעודכנת".
   String get chipSmartSearchOpen;
-  String get smartSearchReadyTitle;
-  String get smartSearchNotMatchingTitle;
   String get smartSearchUnsupportedTitle;
   String get smartSearchUnverifiedTitle;
-  String get smartSearchPartialTitle;
   String chipPluginUpdates(int count);
   String chipPluginsInstalled(int count);
   String chipPluginsOnDrive(int count);
@@ -1021,12 +1008,6 @@ abstract class SettingsScreenStrings {
   String defenderArm64Subtitle(String size);
   String get defenderPageTitle;
   String get defenderPageSubtitle;
-
-  /// ההסכמה לחיפוש החכם באוצריא שבמחשב הזה. ביטול — רק בהגדרות של אוצריא.
-  String get semanticConsentRowTitle;
-  String get semanticConsentRowOn;
-  String get semanticConsentRowOff;
-  String get semanticConsentRowEnable;
 
   // ── בשביל איזה מחשב מורידים ──
 
@@ -2033,52 +2014,12 @@ abstract class LibraryDomainStrings {
   String get companionBiographiesDataRootMissing;
   String get companionSemanticName;
 
-  /// קובצי החיפוש החכם שבמראה אינם ניתנים להתקנה; ההסבר תלוי במי שצריך לזוז.
-  String get semanticIncompatibleUpdateTool;
   String get semanticIncompatibleUpdateOtzaria;
-  String get semanticIncompatibleRepublish;
-  String get semanticIncompatibleOtzariaUnproven;
   String get libraryChangesNotesName;
   String get semanticDownloading;
-  String get semanticInstalling;
-  String get semanticConsentRequired;
-  String get semanticFullDownloadNeeded;
-  String get semanticStatusDriveNotMatching;
-  String get semanticStatusDriveOtherVersion;
   String semanticNotPublishedYet(int version);
-  String get semanticStatusVerificationFailed;
-  String get semanticStatusDriveUnreadable;
-  String get semanticStatusNeedsDriveDownload;
   String get semanticStatusCheckFailed;
-  String get semanticStatusAppCannotRead;
-  String get semanticStatusReadyOnDrive;
-  String get semanticPartModel;
-  String get semanticPartVectors;
-  String get semanticPartPreferences;
 
-  /// [missing] — שמות החלקים שחסרים, מופרדים בפסיק.
-  String semanticStatusPartial(String missing);
-  String get semanticConsentTitle;
-
-  /// נוסח ההסכמה של אוצריא עצמה, בלי המשפט על הכלי הזה.
-  String get semanticConsentTerms;
-  String get semanticConsentText;
-  String get semanticConsentConfirm;
-
-  /// החלון שלפני "עדכון המחשב הזה", פעם אחת במחשב. בלי "אינטרנט": הוא מוצג
-  /// גם במחשב הלא מחובר.
-  String get semanticAskTitle;
-  String get semanticAskIntro;
-  String get semanticAskLater;
-  String get semanticAskApprove;
-  String get semanticAskDecline;
-
-  /// השרת חסם את המפתח של המחשב הזה — הסכמה חדשה לא תעזור.
-  String get semanticConsentBlocked;
-
-  /// ההסכמה לא נשמרה בהגדרות אוצריא (כשל כתיבה או חריג).
-  String get semanticConsentNotSaved;
-  String get semanticFeedbackFailed;
   String companionChecking(String name);
   String companionDownloading(String name);
   String companionVerifying(String name, int percent);
@@ -2090,8 +2031,6 @@ abstract class LibraryDomainStrings {
   String get companionsMirrorMissing;
   String companionStillPendingAfterInstall(String name);
   String companionsInstallFailed(String names);
-  String get semanticSettingsWriteFailed;
-  String semanticFolderNotOwned(String path);
 
   /// אחרי התקנה טרייה שלא הצלחנו לכוון אליה את ההגדרה של אוצריא. אוצריא
   /// אינה סורקת את ברירת המחדל שלה, ולכן בלי ההוראה הזו היא נפתחת על
@@ -2133,9 +2072,6 @@ abstract class LibraryDomainStrings {
 
   /// השלבים של עדכון שאוצריא מבצעת בעצמה, במסך הספרייה.
   String get handoffWaitingForUser;
-
-  /// החיפוש החכם נשאר פתוח אחרי מסירה לאוצריא שמעדכנת אותו בעצמה.
-  String get semanticByOtzariaNote;
 
   /// תיאור הכונן לאוצריא אינו עדכני ולא ניתן להתאימו, והעדכון לא נמסר.
   String get handoffIndexStale;

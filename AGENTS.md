@@ -165,8 +165,8 @@ it. `AppPaths` returns `readOnly: true`, `stateDir` moves to
 drive.
 
 It works because **no install writes to the drive** (best-effort exception: a
-smart-search asset failing its sha256, or a library one failing a second full
-read, is deleted — except in read-only modes, §5.2):
+library asset failing a second full read is deleted — except in read-only
+modes, §5.2):
 Inno writes to the machine, the library applier stages next to the existing DB,
 plugins go into Otzaria's own folder. Logs and machine state move to `stateDir`.
 `AppPaths.seedPreferences` seeds `launcher_settings.json` once. Machine state
@@ -216,8 +216,9 @@ Record grouping, conflict policy, clock alignment and legacy locations are in
 `error_reports_manager/README.md`. Machine state still follows §5.3.
 **The sha256-failed asset delete is off in both read-only states, by flag, not
 by the OS:** `LibraryManager(mirrorReadOnly:)` (launcher passes `readOnly`)
-makes `LibraryUpdateApplier` and `SemanticSearchAssets` keep the file and its
-resume sidecar (§5.2). `reportsBlockedFor` is the one source for "reports off".
+makes `LibraryUpdateApplier` keep the file and its resume sidecar (§5.2), and
+`SemanticSearchAssets` bring nothing. `reportsBlockedFor` is the one source for
+"reports off".
 
 ---
 
@@ -713,8 +714,8 @@ hidden while safer mode is locked) → `semanticPreference`. In "ask" only
 `onlineSemanticOffer` shows (its click passes `forceSemantic`, no question; the
 question comes only beside a real download). "Never" skips the peek
 (`semanticChecked = false`, not "up to date"). Vectors not published yet
-(`onlineSemanticNotPublished`: a 404 on the release or no vectors manifest;
-other HTTP statuses stay failures) are no offer, no failure (#244).
+(a 404 on the release or no vectors manifest; other HTTP statuses stay
+failures) are no offer, no failure (#244).
 
 **The download runs as a task screen, and its wording must match the undo.**
 `ShellTasks` (`shell/shell_tasks.dart`) is the host's UI side: the smart-search
@@ -807,18 +808,9 @@ last, deletes it on failure and records `library/releases.json`'s sha256 for
 
 **Known limits of the mirror index, documented and not fixed.** A file over the
 FAT32 4GB limit cannot be on the drive, so only what exists is published (a
-split `.part-NNN` set is how a large segment fits). Only `plans[0]` of
-`semantic.json` is published. Otzaria reads at most 300 releases of a list; the
-writer writes them all. The hand-off stays centred on a pending DB update.
-
-**Who installs the smart-search vectors is decided by the app's own
-capabilities, never by a guess.** `semanticByOtzaria` is true only when just the
-vectors are behind, an older installed set of the drive's family exists, consent
-is granted and the capabilities file of *this exact build* declares
-`semanticFromMirror >= 1`. Only a *completed* hand-off (DB update only, never
-vectors alone) leaves them to Otzaria: no apply, and a note that it will try
-(`semanticByOtzariaNote`). Every other path installs as before. The hand-off
-needs `ensureMirrorApiIndexCurrent`, else the tool applies the update itself.
+split `.part-NNN` set is how a large file fits). Otzaria reads at most 300
+releases of a list; the writer writes them all. The hand-off stays centred on a
+pending DB update.
 
 **What goes into the mirror is decided by how long the update will take on the
 *offline* machine, not by which files are smaller.** A patch pays a full-database
@@ -988,9 +980,9 @@ a verification passes; a complete asset whose mark still matches skips the
 hash. Do **not** make it "the file is there, trust it": the skip decision
 (`_isCompleteOnDisk`) is size-only on purpose; the mark makes it safe.
 Verification must stay on the **online** machine, the only place a corrupt
-asset can be re-fetched. The offline install deletes a drive file failing its
-sha256 — smart search at once (2026-11-03), `LibraryUpdateApplier` after a
-second full read (#249: one bad USB read must not cost 1.5GB) — since the
+asset can be re-fetched. The offline install (`LibraryUpdateApplier`) deletes a
+drive file failing its sha256 after a second full read (#249: one bad USB read
+must not cost 1.5GB), since the
 online check (`_mirrorDownloadIncomplete`) is size-only and only a missing file
 starts the download; a read-only drive keeps it.
 
@@ -1036,7 +1028,7 @@ is a **shared semaphore on purpose**: `LibraryManager` hands the same instance t
 `LibraryMirrorExporter` and `CompanionAssetsMirror` and runs them concurrently (the
 ~509MB of companions used to queue behind the ~1.55GB DB), so the two stages
 together never run more than four files at once. The smart-search sync
-(`SemanticSearchAssets.sync`) runs after both on the same instance, models and
+(`SemanticSearchAssets.syncSets`) runs after both on the same instance, models and
 vector parts biggest-first, deducts files already complete in the generation
 through `slot(existingBytes:)` before its `announce()`, and reports into an outer
 `slot()` reserved **before** either exporter starts. Until smart search plans,
@@ -1189,62 +1181,20 @@ path when possible.
 
 ### 5.4 Updating the library (the offline machine)
 
-**Smart search must be installed into Otzaria's active model and vector set.**
-Staging in `semantic-import` left a manual install step (2026-10-06).
-The model goes beside the DB; the vector root is `dirname(key-library-path)`,
-which differs from the DB's parent when a library folder name is set.
-`SemanticSearchAssets`, `LibraryManager.resolveSemanticVectorsRoot`, and
-`OtzariaSettingsWriter.finishSemanticInstall` install and enable the data.
+**This tool never installs smart search; it carries it for Otzaria to install.**
+Which vectors a drive carries follows the catalogue at each carried Otzaria
+release's build commit, never a switch or a version number: only a `-keyed-`
+prefix there means an app that installs the set itself from
+`otzaria-mirror-api.json` (`SemanticSearchAssets.syncSets`). Any other app gets
+nothing, and its installed vectors, model and settings are never touched. A failed lookup
+(503, 403, a filter's page, or its 404 for the raw host: only the API's 404
+means "no catalogue") is unknown: it moves nothing and is reported.
 
-**Verify every source file before changing the live smart-search installation.**
-Deferring verification in #286 left model files after a corrupt base and
-applied the first delta before rejecting a later one. For a compressed base on
-a removable drive, `SemanticSearchAssets` can verify while copying to local
-scratch, so the ~1.8GB archive is read from the drive once. With insufficient
-scratch space it verifies and installs directly from the drive.
-
-**Smart search follows a model catalogue, not a generation table; never
-default an unproven state to "installed" or "up to date".**
-Round2 data was reported "up to date" for a QA491 app (2026-11-03). The model
-comes from `mirror/semantic/semantic-model-catalog.json`: a higher `revision`
-replaces it only after the sync it drives succeeded. `SemanticSearchAssets.assess`
-answers. `cleanSemanticLegacyLeftovers` runs only once the drive holds that
-model; its other guards are in `library_manager/README.md`.
-
-**A drive holds one smart-search base for the catalogue's recommended model.**
-A drive reached 5.2GB of a 1.8GB feature (#265) by downloading a base per
-generation and capability. There is no fleet or delta chain now: one windows
-base per library tag, and `pruneOldGenerations` keeps only the current tag. With no
-release for the library tag, the newest older one is used; its tag is the vectors'.
-`semantic_catalog_download_test.dart`.
-
-**Which vectors a drive carries follows the catalogue at each carried
-Otzaria release's build commit, never a switch or a version number.**
-A `-keyed-` prefix there means that Otzaria's engine installs the set itself
-from `otzaria-mirror-api.json`: this tool downloads and lists it, and never
-puts `.oxv` vectors into such an app (`KeyedVectorsMirror`). The old set goes only
-when no carried app reads it, and before the new one only if that is what makes
-room. A failed lookup (503, 403, a filter's page, or its 404 for the raw host: only
-the API's 404 means "no catalogue") is unknown, never "the old set": it moves
-nothing and is reported. Engine rules: `test/support/engine_mirror_reader.dart`.
-
-**A markerless model folder may be repaired only when its pinned identity
-and file names are recognized.**
-Issue #136 (2026-10-28) got stuck before repair because a known partial model
-lacked the launcher's marker. Require the configured `model.json` SHA and
-only regular files with known model names; never extend this to vectors.
-`SemanticSearchAssets._ensureOwnedDirectory`, `semantic_catalog_download_test.dart`.
-
-**Smart-search consent is a dialog on "update this computer", once per
-machine.** As a home notice it went unnoticed (maintainer, 2026-10). Unanswered
-smart search alone is a library "here" item (`semanticOnlyHere`), else it never
-asks; `UpdateHereFlow.run` asks first with Otzaria installed; the after-app
-library stage asks (`_askConsent`) if smart search only became pending then,
-even a first install. "Back" records nothing; an answer (or a server-blocked
-key) goes to `NoticesSeenStore` in `stateFilesDir`, written after
-`_ensureClosed`, then `checkForUpdate(fresh: true)`. Settings only enables:
-Otzaria's `revoke()` also purges its queue. Not behind safer mode: no launcher
-setting changes.
+**An `.oxv` set from an earlier version of this tool leaves the drive only after
+the keyed set arrived**, or before it only if that is what makes room; its model
+is reused. "Up to date" is never said over a check that failed, or while the
+drive's set needs a newer Otzaria than the one here that uses smart search
+(`LibraryManager._semanticStatus`). Engine rules: `test/support/engine_mirror_reader.dart`.
 
 **The offline machine picks the fastest route it has, and that route can be the full
 database.** `OfflineLibraryUpdatePlanner` used to take the delta chain whenever it reached
@@ -1293,8 +1243,6 @@ never overwritten. A failure makes `_pointOtzariaAtFreshDb` return a reason:
 `applyUpdate` passes it to `onLibraryLocationFailure` (logged by the launcher),
 then calls `onLibraryLocationNotSet`, and the UI tells the user to point Otzaria
 at the folder. Reading stays copy-only — do not turn the reader into an in-place open.
-The writer also records smart-search consent only after its explicit dialog;
-the same Hive safeguards below apply (`grantSearchFeedbackConsent`).
 Five things make that in-place open safe, and each one is a bug that the review
 of this feature caught before it shipped:
 
@@ -1451,7 +1399,7 @@ Flushing each of thousands of PDFs one after another dominated the stage, so
 after the call returns, i.e. with every staged file flushed and closed; the first
 failure stops new starts and the running ones clean up before it is rethrown.
 An old subdirectory file at a path the archive rewrites is not copied first.
-Each companion and smart-search sub-stage logs `שלב התקנה: … נמשך Ns` through
+Each companion sub-stage logs `שלב התקנה: … נמשך Ns` through
 `installTimingSink`, which the launcher points at `AppLogger`.
 
 **A DB updated from outside leaves Otzaria's search index stale, and the fix is a
@@ -1487,7 +1435,7 @@ Three things about our half:
 **A DB update handed to Otzaria (`library/update-from-mirror`) is Otzaria's
 until a final line: no apply, download, or close of Otzaria meanwhile.** It
 writes `completed` before its own re-indexing ends, so nothing closes Otzaria
-after it (companions and smart search wait for the next run) and no
+after it (companions wait for the next run) and no
 `.otzaria-external-update.json` is written; a missing line is never success.
 Non-final `source_released` frees the drive (`deriveDriveNotice`) until a
 later `waiting_for_user`. The pending request survives a closed tool
@@ -2487,8 +2435,7 @@ home row went unseen). It waits for the crash prompt in `DialogQueue` and for
 the startup check (the welcome view is already up); never on a read-only drive
 or with safer mode locked; Esc asks again next launch. Everything else that
 used to pop up is a home row (reports, plugins, custom apps, launcher,
-elevation); other dialogs answer a click (smart-search consent on "update
-this computer", §5.4).
+elevation); other dialogs answer a click.
 
 **"Check now" is `checkAll` then `checkOnline`, and `checkAll` can install.** With
 auto-install on, `_autoInstallIfEnabled` starts an install without a dialog — so the
@@ -2735,7 +2682,6 @@ verify something new.
 | --- | --- |
 | `otzaria_downloads` | Unit-tested plus real local HTTP transport on Windows. Interrupted transfers resume and cancellation is bounded. Not verified against production servers. A removable drive was measured only partly: `PatchDownloader` alone, a local server, one USB drive (`otzaria_downloads/README.md`); the full app flow and the write-speed probe were never run on a drive. |
 | "Damaged drive" classification (errno 1392, `StorageCorruptException`) | Unit-tested only — never seen from a real failing drive |
-| Smart-search catalogue install | Tested with a fake engine and synthetic catalogue fixtures, plus native 7.0.1 identity validation on Windows. No live Otzaria install or ONNX inference was run. |
 | `WindowsExeVersionReader`, `WindowsInstallRegistry` | **Run against a real install** (`otzaria.exe` 0.9.96+90960, Windows 11, 2026-08-10) |
 | `otzaria_manager` on macOS + launcher build/run there | **Verified** against a real `otzaria-macos.zip` — but that predates the custom title bar and `RunningOtzariaLocator._probeMac` |
 | `ZstdFileDecompressor` | Verified against real libzstd on Windows (`library_manager/test/zstd_file_decompressor_test.dart`) — **not** on a full ~1GB DB. `flutter test` never builds the plugin binary, so `_openLibrary` falls back to `ZSTD_LIBRARY_PATH` and then the system `libzstd`; the zstd tests load it through `nativeZstd()` (`test/support/zstd_fixtures.dart`), which skips without it unless `REQUIRE_NATIVE_ZSTD=1` — set on the Linux `analyze + native zstd (linux)` CI job, so there they run instead of skipping. Locally on macOS: `ZSTD_LIBRARY_PATH=/opt/homebrew/lib/libzstd.dylib` |
@@ -2750,7 +2696,7 @@ verify something new.
 | Latest-only app and launcher updates | Unit-tested and analyzer-clean; no real removable-drive install was run |
 | Companion assets (mirror against the three real repos, installer into a real library folder) | Unit-tested only |
 | `OtzariaSettingsReader` against a real `app_preferences.hive` | Unit-tested only |
-| Smart search and training feedback | Unit- and widget-tested, including the background collect/upload schedule. Real Windows v34 vectors (1.99GB unpacked) and model repair installed with native engine 6.0.0 into an isolated NTFS USB folder on 2026-10-29; a repeated check performed no writes. Details: `library_manager/README.md`. Still not exercised in a live Otzaria install, a USB trip, or the production feedback endpoint. See `error_reports_manager/README.md` |
+| Smart search (keyed sets) and training feedback | Unit- and widget-tested, including the background collect/upload schedule. Never exercised with a real keyed release, a live Otzaria install, a USB trip, or the production feedback endpoint. See `error_reports_manager/README.md` |
 | Combined first install (app wizard → auto-close → library), replacing the FULL package | Unit-tested only — the dialogs and the ordering are covered, but never run against a real wizard on a machine with no Otzaria, and the auto-close path has not been seen working. `otzaria.iss` was read to confirm `/NOLAUNCH=1` cannot clear the finish-page box |
 | Custom title bar (`window_manager` with the native frame hidden) | Unit-tested only, on either platform |
 | Error reports (§5.10) | Unit- and widget-tested only — against a DB built with Otzaria's schema and vectors from Otzaria's own code; never against a real installation's `user_state.db`, nor the real `otzaria.org` endpoint |

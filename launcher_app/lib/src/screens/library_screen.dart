@@ -1,6 +1,5 @@
 import 'package:fluentui_system_icons/fluentui_system_icons.dart';
 import 'package:flutter/material.dart';
-import 'package:library_manager/library_manager.dart' show SmartSearchState;
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 
 import '../controllers/library_module_controller.dart';
@@ -11,9 +10,8 @@ import '../shell/shell_keys.dart';
 import '../theme/theme_exports.dart';
 import '../widgets/screen_body.dart';
 import '../widgets/widgets_exports.dart';
-import 'reports/reports_page.dart' show showReportsDisclosure;
 
-/// דף "הספרייה": כרטיס מצב, הסכמה לחיפוש החכם, מה חדש ומתקדם.
+/// דף "הספרייה": כרטיס מצב, מה חדש ומתקדם.
 /// ההחלה עצמה רצה במסך המשימה ("עדכון כאן", הספרייה בלבד).
 class LibraryScreen extends StatelessWidget {
   const LibraryScreen({
@@ -25,7 +23,6 @@ class LibraryScreen extends StatelessWidget {
     required this.onCloseOtzaria,
     required this.onRequestReindex,
     required this.onGoToSettings,
-    this.onGrantSemanticConsent,
     this.onUpdateHere,
     this.onInstallFull,
     this.semanticOffer = false,
@@ -52,7 +49,6 @@ class LibraryScreen extends StatelessWidget {
 
   /// "שינוי" ליד היעד של ההורדה — הקבוצה בהגדרות.
   final VoidCallback onGoToSettings;
-  final Future<void> Function()? onGrantSemanticConsent;
 
   /// עדכון או התקנה של הספרייה במסך המשימה.
   final VoidCallback? onUpdateHere;
@@ -94,10 +90,6 @@ class LibraryScreen extends StatelessWidget {
       children: [
         ..._notices(context),
         _statusCard(context),
-        if (c.semanticPending || c.semanticConsentGranted) ...[
-          SectionLabel(t.libSemanticSection),
-          _consentCard(context),
-        ],
         if (c.changesNotes.isNotEmpty) ...[
           SectionLabel(context.strings.libraryScreen.changesTitle),
           LibraryChangesCard(library: c),
@@ -133,16 +125,6 @@ class LibraryScreen extends StatelessWidget {
           title: t.libMissingFilesTitle,
           body: domain.companionsMissingFromMirror(c.unavailableCompanionNames),
         ),
-      // לא הצעה ולא "מעודכן": החיפוש החכם שבכונן אינו מותקן כאן, והסיבה נאמרת.
-      // מחכה לאוצריא: העדכון שלה הוא הצעד, ואי התאימות תיבדק מחדש אחריו.
-      if (c.semanticIncompatibility case final incompatible?
-          when !(c.awaitsOtzariaUpdate && c.semanticNote != null))
-        NoticeBanner(
-          kind: NoticeKind.warning,
-          leading: warning,
-          title: t.libSemanticSection,
-          body: '$incompatible',
-        ),
       // מעודכן רק כשהחיפוש החכם הוכח; כל מצב אחר נאמר במפורש.
       // הסדר (אוצריא ואז הספרייה) אינו תקלה של החיפוש החכם: הודעה רגועה משלו.
       if (c.semanticNote case final note? when c.awaitsOtzariaUpdate)
@@ -155,9 +137,7 @@ class LibraryScreen extends StatelessWidget {
           title: context.strings.guide.tileLibrary,
           body: note,
         )
-      else if (c.semanticNote case final note?
-          when c.semanticIncompatibility == null &&
-              c.semanticState != SmartSearchState.readyOnDrive)
+      else if (c.semanticNote case final note?)
         NoticeBanner(
           key: ShellKeys.librarySemanticNote,
           kind: NoticeKind.warning,
@@ -428,91 +408,6 @@ class LibraryScreen extends StatelessWidget {
   Future<void> _recheck() async {
     await onProcessStateChanged();
     await library.checkForUpdate();
-  }
-
-  // ── חיפוש חכם ─────────────────────────────────────────────────────────────
-
-  Widget _consentCard(BuildContext context) {
-    final c = library;
-    final t = context.strings.pages;
-    final cs = Theme.of(context).colorScheme;
-    final granted = c.semanticConsentGranted;
-    return Container(
-      key: ShellKeys.libraryConsent,
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-      decoration: BoxDecoration(
-        color: AppSurfaces.card(context),
-        borderRadius: AppTokens.borderRadiusAll,
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const IconTile(icon: FluentIcons.sparkle_24_regular),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text(
-                      t.libSemanticTitle,
-                      style: AppTextStyles.rowValue.copyWith(
-                        color: cs.onSurface,
-                        fontWeight: AppTextStyles.semibold,
-                      ),
-                    ),
-                    if (granted)
-                      StatusChip(
-                        kind: StatusKind.ok,
-                        label: t.libSemanticActive,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  granted ? t.libSemanticActiveBody : t.libSemanticBody,
-                  style: AppTextStyles.body.copyWith(
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-                if (!granted) ...[
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      ActionButton.neutral(
-                        text: t.libSemanticGrant,
-                        onPressed: _isBusy ? null : onGrantSemanticConsent,
-                      ),
-                      ActionButton.ghost(
-                        key: ShellKeys.libraryConsentWhatIsSent,
-                        text: t.repWhatIsSent,
-                        onPressed: () => showReportsDisclosure(
-                          context,
-                          reports: false,
-                          search: true,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    t.libSemanticClosedNote,
-                    style: AppTextStyles.meta.copyWith(
-                      color: cs.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
   }
 
   // ── מתקדם ─────────────────────────────────────────────────────────────────

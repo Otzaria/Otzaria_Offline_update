@@ -1623,11 +1623,9 @@ void main() {
         semanticPending: answers.semanticPending,
         semanticCheckError: answers.semanticCheckError,
         semanticChecked: answers.semanticChecked,
-        semanticNotPublished: answers.semanticNotPublished,
         downloadBytesBound: answers.downloadBytesBound,
         semanticBytes: answers.semanticBytes,
         readableMirrorCurrent: true,
-        semanticProofKey: answers.semanticProofKey,
       ));
     }
 
@@ -1903,7 +1901,7 @@ void main() {
       expect(manager.applies, 1);
     });
 
-    // אחרי כתיבת ההסכמה: בדיקה שכבר רצה לא ראתה אותה.
+    // אחרי התקנת אוצריא: בדיקה שכבר רצה לא ראתה את הגרסה החדשה.
     test('בדיקה "טרייה" אינה מצטרפת לבדיקה שכבר רצה', () async {
       final gate = manager.checkGate = Completer<void>();
       final older = controller.checkForUpdate();

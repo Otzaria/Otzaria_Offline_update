@@ -4,19 +4,25 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:library_manager/library_manager.dart';
+import 'package:library_manager/src/services/semantic_search_assets.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
+import 'support/semantic_fixtures.dart';
+
 /// The smart-search vectors in the mirror API description: a release inside
-/// the SeforimLibrary list, which Otzaria reads to update an installed set.
+/// the SeforimLibrary list, which Otzaria reads to install or update its set.
 void main() {
   const tag = 'v40-20261201064231';
   const older = 'v39-20261115101010';
   const librarySlug = 'Otzaria/SeforimLibrary';
-  const prefix = 'vectors-qa491-windows-';
+  const prefix = 'vectors-qa-m-keyed-';
   const vectorsTag = '$prefix$tag';
   const manifestName = 'otzaria-vectors-0e87cbd9-v40-base.manifest.json';
-  const segmentName = 'otzaria-vectors-0e87cbd9-v40-base.oxv.zst';
+  const indexName = 'otzaria-vectors-0e87cbd9-v40-base.ivf.faiss.zst';
+  const folder = '$tag-0123456789ab';
+  const recordPath =
+      '${KeyedMirrorRecord.folderName}/${KeyedMirrorRecord.fileName}';
 
   late Directory root;
   late String mirror;
@@ -60,71 +66,59 @@ void main() {
     );
   }
 
-  /// A vectors manifest listing [files]; by default one single segment.
-  ({String name, int size, String sha}) putVectors({
-    String folderTag = tag,
-    String folder = 'vectors',
-    String name = manifestName,
-    List<Map<String, Object?>>? files,
-  }) {
-    final segment = put(
-      'semantic/$folderTag/$folder/$segmentName',
-      utf8.encode('SEGMENT'),
-    );
-    final bytes = put(
-      'semantic/$folderTag/$folder/$name',
-      utf8.encode(
-        jsonEncode({
-          'kind': 'base',
-          'toLibraryVersion': 40,
-          'libraryReleaseTag': tag,
-          'identityDigest': 'a' * 64,
-          'segment': {'size': 7},
-          'files':
-              files ??
-              [
-                {
-                  'file': segmentName,
-                  'compression': 'zstd',
-                  'size': segment.length,
-                  'sha256': hashOf(segment),
-                },
-              ],
-        }),
-      ),
-    );
-    return (name: name, size: bytes.length, sha: hashOf(bytes));
+  File onDrive(String name) =>
+      drive('${KeyedMirrorRecord.folderName}/$folder/$name');
+
+  void writeRecord(Map<String, Object?> json) =>
+      put(recordPath, utf8.encode(jsonEncode(json)));
+
+  /// The release's files, the manifest first, and the record that lists them.
+  void putVectors({String libraryTag = tag, String? manifestSha}) {
+    final assets = [
+      for (final (name, text) in const [
+        (manifestName, '{}'),
+        ('$indexName.part-000', 'PART-0'),
+        ('$indexName.part-001', 'PART-1'),
+        ('keys.oka', 'KEYS'),
+      ])
+        (
+          name: name,
+          bytes: put(
+            '${KeyedMirrorRecord.folderName}/$folder/$name',
+            utf8.encode(text),
+          ),
+        ),
+    ];
+    writeRecord({
+      'formatVersion': 1,
+      'apps': <String, String>{},
+      'files': <Object>[],
+      'releases': [
+        {
+          'tag': '$prefix$libraryTag',
+          'libraryTag': libraryTag,
+          'folder': folder,
+          'assets': [
+            for (final (i, a) in assets.indexed)
+              {
+                'name': a.name,
+                'size': a.bytes.length,
+                'sha256': i == 0
+                    ? manifestSha ?? hashOf(a.bytes)
+                    : hashOf(a.bytes),
+              },
+          ],
+        },
+      ],
+    });
   }
 
-  Map<String, Object?> plan(
-    ({String name, int size, String sha}) m, {
-    String libraryTag = tag,
-    String folder = 'vectors',
-  }) => {
-    'generation': 'catalog',
-    'family': 'windows',
-    'kind': 'base',
-    'releasePrefix': prefix,
-    'libraryTag': libraryTag,
-    'libraryVersion': 40,
-    'identityDigest': 'a' * 64,
-    'vectorsFolder': folder,
-    'base': {'name': m.name, 'size': m.size, 'sha256': m.sha},
-  };
-
-  void writeSemanticJson(Map<String, Object?> top) => put(
-    'semantic/semantic.json',
-    utf8.encode(
-      jsonEncode({
-        ...top,
-        'plans': [top],
-      }),
-    ),
-  );
+  Map<String, dynamic> readRecord() =>
+      jsonDecode(drive(recordPath).readAsStringSync()) as Map<String, dynamic>;
 
   void fullDrive() {
     writeLibrary([tag, older]);
-    writeSemanticJson(plan(putVectors()));
+    putVectors();
   }
 
   Future<void> writeAll() =>
@@ -182,64 +176,24 @@ void main() {
     expect(release['draft'], isFalse);
     expect(release['prerelease'], isFalse);
     final assets = (release['assets'] as List).cast<Map<String, dynamic>>();
-    expect([for (final a in assets) a['name']], [manifestName, segmentName]);
+    expect(
+      [for (final a in assets) a['name']],
+      [manifestName, '$indexName.part-000', '$indexName.part-001', 'keys.oka'],
+    );
     for (final asset in assets) {
       final name = asset['name'] as String;
-      final bytes = drive('semantic/$tag/vectors/$name').readAsBytesSync();
+      final bytes = onDrive(name).readAsBytesSync();
       expect(asset['digest'], 'sha256:${hashOf(bytes)}');
       expect(asset['size'], bytes.length);
       expect(asset['state'], 'uploaded');
       expect(asset['browser_download_url'], downloadUrl(vectorsTag, name));
       expect(filesOf()[downloadUrl(vectorsTag, name)], {
-        'path': 'semantic/$tag/vectors/$name',
+        'path': '${KeyedMirrorRecord.folderName}/$folder/$name',
         'size': bytes.length,
         'sha256': hashOf(bytes),
       });
     }
   });
-
-  test(
-    'a split set lists every part, and a hashed vectors folder works',
-    () async {
-      writeLibrary([tag]);
-      final folder = 'vectors-${'b' * 64}';
-      final parts = [
-        for (var i = 0; i < 3; i++)
-          (
-            name: 'otzaria-vectors-0e87cbd9-v40-base.oxv.zst.part-00$i',
-            bytes: put(
-              'semantic/$tag/$folder/otzaria-vectors-0e87cbd9-v40-base.oxv.zst.part-00$i',
-              utf8.encode('PART$i'),
-            ),
-          ),
-      ];
-      final m = putVectors(
-        folder: folder,
-        files: [
-          for (final part in parts)
-            {
-              'file': part.name,
-              'size': part.bytes.length,
-              'sha256': hashOf(part.bytes),
-            },
-        ],
-      );
-      writeSemanticJson(plan(m, folder: folder));
-      await writeAll();
-
-      final names = [
-        for (final a in releaseOf(vectorsTag)['assets'] as List)
-          (a as Map)['name'],
-      ];
-      expect(names, [manifestName, for (final part in parts) part.name]);
-      for (final part in parts) {
-        expect(
-          filesOf()[downloadUrl(vectorsTag, part.name)],
-          containsPair('path', 'semantic/$tag/$folder/${part.name}'),
-        );
-      }
-    },
-  );
 
   test('the vectors release is dated like a real one', () async {
     fullDrive();
@@ -255,18 +209,28 @@ void main() {
 
   test('a prerelease library makes its vectors a prerelease too', () async {
     writeLibrary([tag, older], prereleases: {tag});
-    writeSemanticJson(plan(putVectors()));
+    putVectors();
     await writeAll();
     expect(releaseOf(vectorsTag)['prerelease'], isTrue);
     expect(releaseOf(tag)['prerelease'], isTrue);
     expect(releaseOf(older)['prerelease'], isFalse);
   });
 
-  test('no semantic.json: no vectors and no fingerprint', () async {
+  test('no record: no vectors and no fingerprint', () async {
     writeLibrary([tag]);
     await writeAll();
     expect([for (final r in libraryReleases()) r['tag_name']], [tag]);
-    expect(readIndex()['source'], isNot(contains('semanticManifest')));
+    expect(readIndex()['source'], isNot(contains('keyedVectors')));
+  });
+
+  test('the set an earlier version of the tool left is not listed', () async {
+    writeLibrary([tag]);
+    await leaveSegmentsSet(p.join(mirror, 'semantic'), 40);
+    await writeAll();
+    expect([for (final r in libraryReleases()) r['tag_name']], [tag]);
+    expect(filesOf().values.map((f) => (f as Map)['path']), [
+      'library/assets/$tag/seforim.db.zst',
+    ]);
   });
 
   group('a set that Otzaria could not install is left out whole', () {
@@ -277,18 +241,19 @@ void main() {
       expect(logs.join('\n'), contains(why));
     }
 
-    test('a manifest that does not match semantic.json', () async {
+    test('a manifest that does not match the record', () async {
       writeLibrary([tag]);
-      final m = putVectors();
-      writeSemanticJson(plan((name: m.name, size: m.size, sha: 'c' * 64)));
-      await expectDropped('does not match semantic.json');
+      putVectors(manifestSha: 'c' * 64);
+      await expectDropped('does not match the record');
     });
 
-    test('a missing or truncated segment', () async {
+    test('a missing or truncated part', () async {
       writeLibrary([tag]);
-      writeSemanticJson(plan(putVectors()));
-      drive('semantic/$tag/vectors/$segmentName').writeAsStringSync('SEG');
-      await expectDropped('missing or not 7 bytes');
+      putVectors();
+      onDrive('$indexName.part-001').writeAsStringSync('PAR');
+      await expectDropped('missing or not 6 bytes');
+      onDrive('$indexName.part-001').deleteSync();
+      await expectDropped('missing or not 6 bytes');
     });
 
     for (final unsafe in [
@@ -298,141 +263,30 @@ void main() {
       'c:x',
       '.hidden',
     ]) {
-      test('an unsafe segment name "$unsafe"', () async {
+      test('an unsafe file name "$unsafe"', () async {
         writeLibrary([tag]);
-        writeSemanticJson(
-          plan(
-            putVectors(
-              files: [
-                {'file': unsafe, 'size': 1, 'sha256': 'd' * 64},
-              ],
-            ),
-          ),
-        );
-        await expectDropped('unusable manifest entry');
+        putVectors();
+        final json = readRecord();
+        final release = (json['releases'] as List).single as Map;
+        ((release['assets'] as List)[1] as Map)['name'] = unsafe;
+        writeRecord(json);
+        await expectDropped('left out');
       });
     }
 
-    test('a name listed twice, or a missing hash', () async {
-      writeLibrary([tag]);
-      final segment = {'file': segmentName, 'size': 7, 'sha256': 'e' * 64};
-      writeSemanticJson(plan(putVectors(files: [segment, segment])));
-      await expectDropped('unusable manifest entry');
-
-      logs.clear();
-      writeSemanticJson(
-        plan(
-          putVectors(
-            files: [
-              {'file': segmentName, 'size': 7},
-            ],
-          ),
-        ),
-      );
-      await expectDropped('unusable manifest entry');
-    });
-
-    group('a manifest the launcher itself would refuse', () {
-      Future<void> withManifest(
-        void Function(Map<String, Object?> manifest) edit,
-        String why,
-      ) async {
-        writeLibrary([tag]);
-        final m = putVectors();
-        final file = drive('semantic/$tag/vectors/$manifestName');
-        final json =
-            jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
-        edit(json);
-        final bytes = utf8.encode(jsonEncode(json));
-        file.writeAsBytesSync(bytes);
-        writeSemanticJson(
-          plan((name: m.name, size: bytes.length, sha: hashOf(bytes))),
-        );
-        await expectDropped(why);
-      }
-
-      test('a delta', () async {
-        await withManifest(
-          (m) => m['kind'] = 'delta',
-          'differ from semantic.json',
-        );
-      });
-      test('another library version', () async {
-        await withManifest(
-          (m) => m['toLibraryVersion'] = 39,
-          'differ from semantic.json',
-        );
-      });
-      test('another library tag', () async {
-        await withManifest(
-          (m) => m['libraryReleaseTag'] = older,
-          'differ from semantic.json',
-        );
-      });
-      test('no segment size', () async {
-        await withManifest(
-          (m) => m.remove('segment'),
-          'differ from semantic.json',
-        );
-      });
-      test('an identityDigest other than the plan\'s', () async {
-        await withManifest(
-          (m) => m['identityDigest'] = 'b' * 64,
-          'differ from semantic.json',
-        );
-      });
-    });
-
-    test(
-      'file names that differ only in case drop the whole release',
-      () async {
-        writeLibrary([tag]);
-        put('semantic/$tag/vectors/Part.zst', utf8.encode('1234567'));
-        put('semantic/$tag/vectors/part.zst', utf8.encode('1234567'));
-        writeSemanticJson(
-          plan(
-            putVectors(
-              files: [
-                {'file': 'Part.zst', 'size': 7, 'sha256': 'e' * 64},
-                {'file': 'part.zst', 'size': 7, 'sha256': 'f' * 64},
-              ],
-            ),
-          ),
-        );
-        await expectDropped('unusable manifest entry');
-      },
-    );
-
-    test('a tag that is not plain ASCII is logged and left out', () async {
-      writeLibrary([tag]);
-      final m = putVectors();
-      writeSemanticJson(plan(m, libraryTag: 'v40-ספר%20'));
-      await writeAll();
-      expect([for (final r in libraryReleases()) r['tag_name']], [tag]);
-      expect(logs.join('\n'), contains('no usable base'));
-    });
-
-    test('a library tag Windows would trim', () async {
-      const unsafe = 'v40-x.';
-      writeLibrary([tag]);
-      writeSemanticJson(plan(putVectors(), libraryTag: unsafe));
-      await writeAll();
-      expect([for (final r in libraryReleases()) r['tag_name']], [tag]);
-    });
-
     test('its library release is not on the drive', () async {
       writeLibrary([older]);
-      writeSemanticJson(plan(putVectors()));
+      putVectors();
       await writeAll();
       expect([for (final r in libraryReleases()) r['tag_name']], [older]);
       expect(logs.join('\n'), contains('library release $tag not listed'));
     });
   });
 
-  test('a corrupt semantic.json costs only the vectors', () async {
+  test('a corrupt record costs only the vectors', () async {
     writeLibrary([tag]);
     putVectors();
-    put('semantic/semantic.json', utf8.encode('{not json'));
+    put(recordPath, utf8.encode('{not json'));
     await writeAll();
     expect([for (final r in libraryReleases()) r['tag_name']], [tag]);
     expect(
@@ -443,12 +297,12 @@ void main() {
   });
 
   group('isCurrent', () {
-    test('follows semantic.json', () async {
+    test('follows the record', () async {
       fullDrive();
       await writeAll();
       expect(await MirrorApiIndexWriter.isCurrent(mirror), isTrue);
 
-      final json = drive('semantic/semantic.json');
+      final json = drive(recordPath);
       json.writeAsStringSync('${json.readAsStringSync()} ');
       expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
 
@@ -462,7 +316,7 @@ void main() {
       writeLibrary([tag]);
       await writeAll();
       expect(await MirrorApiIndexWriter.isCurrent(mirror), isTrue);
-      writeSemanticJson(plan(putVectors()));
+      putVectors();
       expect(await MirrorApiIndexWriter.isCurrent(mirror), isFalse);
     });
   });

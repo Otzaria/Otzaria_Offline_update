@@ -428,10 +428,10 @@ void main() {
     });
 
     test('שם תיקייה אינו הופך סיבה מתורגמת לשגיאה גולמית', () {
-      final reason = stringsOf().libraryDomain.semanticFolderNotOwned(
-            r'C:\Error\vectors',
-          );
-      final note = 'התקנת החיפוש החכם נכשלה.\n$reason';
+      final reason = stringsOf()
+          .libraryDomain
+          .libraryLocationNeedsManualSetting(r'C:\Error\seforim.db');
+      final note = 'העדכון הסתיים.\n$reason';
       expect(splitNoteAtRawError(note), (body: note, details: null));
     });
 

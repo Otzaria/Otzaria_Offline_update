@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// סריקת מקור: בדיקה התנהגותית באתרים הסמנטיים דורשת קבצי מודל בגודל ייצור.
-/// ה-applier נבדק גם בהתנהגות ב-`library_manager_test.dart`.
+/// סריקת מקור. ההתנהגות נבדקת ב-`keyed_vectors_mirror_test.dart` וב-
+/// `library_manager_test.dart`.
 void main() {
   final source = File('lib/src/library_manager.dart').readAsStringSync();
 
@@ -28,7 +28,7 @@ void main() {
 
   test('כל בנייה של SemanticSearchAssets מעבירה mirrorReadOnly', () {
     final all = constructions('SemanticSearchAssets');
-    expect(all.length, 4);
+    expect(all, hasLength(2));
     for (final construction in all) {
       expect(construction, contains('mirrorReadOnly: mirrorReadOnly'));
     }

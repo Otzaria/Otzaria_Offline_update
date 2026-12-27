@@ -50,9 +50,6 @@ abstract interface class UpdateHereLibrary {
   bool get hasUpdateAvailable;
   int? get targetVersion;
 
-  /// חיפוש חכם בכונן מחכה להסכמה — אינו "עדכון" עד שהיא נכתבת.
-  bool get semanticAwaitsConsent;
-
   /// תוכנית הספרייה מוגבלת לאוצריא שמותקנת, ובכונן מתקין חדש יותר: היא
   /// נבדקת מחדש רק אחרי שהתוכנה מותקנת.
   bool get awaitsAppUpdate;
@@ -90,9 +87,8 @@ abstract interface class UpdateHereLibrary {
   });
   void stopWaitingForOtzaria();
 
-  /// למה החיפוש החכם פתוח אחרי הבדיקה האחרונה; `null` — סגור, או שההסכמה
-  /// היא שמטפלת בו.
-  String? get semanticOpenNote;
+  /// למה החיפוש החכם פתוח אחרי הבדיקה האחרונה; `null` — סגור.
+  String? get semanticNote;
 }
 
 abstract interface class UpdateHerePlugins {
@@ -115,17 +111,6 @@ abstract interface class UpdateHereHost {
   /// סגירה נכשלה — הודעה, והשאלה חוזרת.
   void closeFailed();
   ShellTasks get tasks;
-
-  /// חיפוש חכם בכונן מחכה להסכמה, והחלון עליו עוד לא נענה במחשב הזה.
-  Future<bool> semanticConsentUnanswered();
-
-  /// `null` — "חזרה": אין תשובה, ושום דבר לא מתחיל.
-  Future<bool?> askSemanticConsent();
-  Future<void> declineSemanticConsent();
-
-  /// אחרי שאוצריא נסגרה: הכתיבה להגדרות שלה דורשת אותה סגורה. מחזיר את מה
-  /// שיש לומר כשלא נכתבה (חסימת שרת, כשל) — במסך המשימה, לא בהודעה צפה.
-  Future<String?> grantSemanticConsent();
 }
 
 /// "עדכון כאן": הספרייה, התוכנה ואז התוספים; בהתקנה ראשונה התוכנה ואז הספרייה.
@@ -147,13 +132,11 @@ class UpdateHereFlow {
 
   /// השלבים לפי מה שבאמת יש להתקין מתוך [items], בסדר ההרצה.
   /// [reinstallApp] — גם אותה גרסה; [fullLibrary] — הספרייה המלאה שבכונן;
-  /// [semantic] — הספרייה נכללת גם רק בשביל החלון על החיפוש החכם;
   /// [recheckLibrary] — "נסה שוב" אחרי שהבדיקה של הספרייה נכשלה בסוף האשף.
   List<GuidanceItem> stagesFor(
     List<GuidanceItem> items, {
     bool reinstallApp = false,
     bool fullLibrary = false,
-    bool semantic = false,
     bool recheckLibrary = false,
   }) {
     if (!app.isInstalled) {
@@ -175,10 +158,7 @@ class UpdateHereFlow {
     final installsLibrary = items.contains(GuidanceItem.library) &&
         (fullLibrary
             ? library.canApplyFull
-            : library.hasUpdateAvailable ||
-                semantic ||
-                afterApp ||
-                recheckLibrary);
+            : library.hasUpdateAvailable || afterApp || recheckLibrary);
     return [
       if (installsLibrary && !afterApp) GuidanceItem.library,
       if (installsApp) GuidanceItem.app,
@@ -223,7 +203,6 @@ class UpdateHereFlow {
     Set<GuidanceItem> Function()? blocked,
     bool recheckLibrary = false,
   }) async {
-    // גם בזמן קריאת ההסכמה והצגת השאלה, לפני שקיימת משימה במסך.
     if (_running) return true;
     _running = true;
     try {
@@ -258,23 +237,15 @@ class UpdateHereFlow {
       items = [...items, GuidanceItem.app];
     }
     var fullBlockedByApp = false;
-    // ההסכמה נכתבת להגדרות של אוצריא, ולכן רק כשהיא מותקנת.
-    final wantsAsk = app.isInstalled &&
-        items.contains(GuidanceItem.library) &&
-        !(blocked?.call().contains(GuidanceItem.library) ?? false) &&
-        library.semanticAwaitsConsent &&
-        await host.semanticConsentUnanswered();
-    // עדכון אחר התחיל בזמן ההמתנה (#384): הוא כבר מציג את המשימה.
+    // עדכון אחר כבר מציג את המשימה.
     if (!host.isActive || _tasks.updateInProgress) return true;
-    List<GuidanceItem> stagesNow({required bool semantic}) {
+    List<GuidanceItem> stagesNow() {
       final stages = stagesFor(
         items,
         reinstallApp: reinstallApp,
         fullLibrary: fullLibrary,
-        semantic: semantic,
         recheckLibrary: recheckLibrary,
       );
-      // נקרא שוב אחרי חלון ההסכמה: ההורדה עשויה להתקדם בינתיים.
       final now = blocked?.call() ?? const {};
       // בהתקנה ראשונה הספרייה תלויה בתוכנה שתותקן לפניה.
       if (!app.isInstalled && now.contains(GuidanceItem.app)) return [];
@@ -295,10 +266,7 @@ class UpdateHereFlow {
       return allowed;
     }
 
-    // ספרייה שנשמטת מהשלבים אינה שואלת: ההסכמה לא הייתה נכתבת.
-    final asks =
-        wantsAsk && stagesNow(semantic: true).contains(GuidanceItem.library);
-    var stages = stagesNow(semantic: asks);
+    final stages = stagesNow();
     if (stages.isEmpty && fullBlockedByApp) {
       _tasks.startUpdateHere(
         const [GuidanceItem.library],
@@ -319,21 +287,6 @@ class UpdateHereFlow {
       return true;
     }
     if (stages.isEmpty) return false;
-    var grantConsent = false;
-    if (asks) {
-      final approve = await _askConsent(() => _tasks.updateInProgress);
-      if (approve == null) return true;
-      if (approve) {
-        grantConsent = true;
-        stages = stagesNow(semantic: true);
-      } else {
-        stages = stagesNow(semantic: false);
-      }
-      // גם "המשך בלי" ממתין לכתיבה: עדכון אחר עוד יכול להתחיל בה (#384).
-      if (stages.isEmpty || !host.isActive || _tasks.updateInProgress) {
-        return true;
-      }
-    }
     final hasApp = stages.contains(GuidanceItem.app);
     final libraryUpdate = stages.contains(GuidanceItem.library) &&
         (fullLibrary ||
@@ -346,7 +299,6 @@ class UpdateHereFlow {
       libraryVersion: libraryUpdate ? library.targetVersion : null,
       libraryMinutes:
           libraryUpdate ? library.applyEstimate(full: fullLibrary) : null,
-      librarySemanticOnly: grantConsent && !libraryUpdate,
       account: hasApp && app.elevatedAsOtherUser ? app.adminAccount : null,
       pluginNames: stages.contains(GuidanceItem.plugins)
           ? plugins.deliverableUpdates
@@ -364,7 +316,6 @@ class UpdateHereFlow {
         first: !app.isInstalled,
         reinstallApp: reinstallApp,
         fullLibrary: fullLibrary,
-        grantConsent: grantConsent,
         recheckLibrary: recheckLibrary,
         // בהתקנה ראשונה ובספרייה המלאה השלבים נקבעים מראש.
         libraryMayJoin: app.isInstalled &&
@@ -378,14 +329,6 @@ class UpdateHereFlow {
       _failIfRunning(id, error);
     }
     return true;
-  }
-
-  /// `null` — "חזרה", או שהזרימה כבר אינה שלה: דבר לא נרשם. "לא" נרשם כאן.
-  Future<bool?> _askConsent(bool Function() abandoned) async {
-    final approve = await host.askSemanticConsent();
-    if (approve == null || !host.isActive || abandoned()) return null;
-    if (!approve) await host.declineSemanticConsent();
-    return approve;
   }
 
   /// "נסה שוב" אחרי כשל או ביטול — אותה בקשה, לא מה שמוצג עכשיו בבית.
@@ -410,7 +353,6 @@ class UpdateHereFlow {
     required bool first,
     required bool reinstallApp,
     required bool fullLibrary,
-    required bool grantConsent,
     required bool recheckLibrary,
     required bool libraryMayJoin,
     Set<GuidanceItem> Function()? blocked,
@@ -438,7 +380,6 @@ class UpdateHereFlow {
             rechecked: libraryRechecked,
             ranAny: ranAny,
             full: fullLibrary,
-            grantConsent: grantConsent,
             appFollows: stages.indexOf(GuidanceItem.app) > i,
           ),
         GuidanceItem.app => await _app(
@@ -472,9 +413,7 @@ class UpdateHereFlow {
   Future<bool> _libraryOpenedByApp() async {
     try {
       if (!await library.recheck() || !host.isActive) return false;
-      return library.hasUpdateAvailable ||
-          (library.semanticAwaitsConsent &&
-              await host.semanticConsentUnanswered());
+      return library.hasUpdateAvailable;
     } catch (error, stackTrace) {
       AppLogger.maybeInstance
           ?.error('בדיקת הספרייה אחרי התקנת התוכנה נכשלה', error, stackTrace);
@@ -516,20 +455,12 @@ class UpdateHereFlow {
     required bool ranAny,
     bool rechecked = false,
     bool full = false,
-    bool grantConsent = false,
     bool appFollows = false,
   }) async {
-    String? consentNote;
-    var askAfter = false;
     // Otzaria must not be closed while it re-indexes after its update: no
-    // handoff when an install or the consent write would close it. With the
-    // question deferred (askAfter) a handoff still wins: smart search then
-    // waits for the next run, as in every other handoff.
+    // handoff when an install would close it.
     Future<bool> handsOff() async =>
-        !full &&
-        !grantConsent &&
-        !appFollows &&
-        await library.canHandOffToOtzaria();
+        !full && !appFollows && await library.canHandOffToOtzaria();
     var viaOtzaria = false;
     if (afterApp) {
       // האשף אולי עוד מעתיק קבצים: הספרייה לא תוחל לפני שהתוכנה הותקנה.
@@ -548,32 +479,18 @@ class UpdateHereFlow {
         ));
         return false;
       }
-      // התוכנה החדשה עשויה לפתוח חיפוש חכם שהבדיקה שלפניה לא ראתה.
-      if (!grantConsent &&
-          library.semanticAwaitsConsent &&
-          await host.semanticConsentUnanswered()) {
-        if (full || library.hasUpdateAvailable) {
-          // #412: התקנת הספרייה אינה מחכה לתשובה; השאלה אחריה.
-          askAfter = true;
-        } else {
-          final approve = await _askConsent(() => false);
-          if (!host.isActive) return false;
-          grantConsent = approve ?? false;
-        }
-      }
       final updates = library.hasUpdateAvailable;
-      if (!updates && !grantConsent && !full) {
+      if (!updates && !full) {
         _tasks.stageFinished(
           GuidanceItem.library,
           StageOutcome.skipped,
-          note: library.semanticOpenNote,
+          note: library.semanticNote,
         );
         return true;
       }
       _tasks.libraryPlan(
         version: updates ? library.targetVersion : null,
         minutes: updates ? library.applyEstimate(full: full) : null,
-        semanticOnly: grantConsent && !updates,
       );
       viaOtzaria = await handsOff();
       if (!host.isActive) return false;
@@ -609,19 +526,6 @@ class UpdateHereFlow {
       final closed = await _ensureClosed(ranAny: true);
       if (closed != true) return closed;
     }
-    if (grantConsent) {
-      consentNote = await host.grantSemanticConsent();
-      if (!host.isActive) return false;
-      // הכתיבה נכשלה והחיפוש החכם היה כל מה שיש — אין מה להחיל.
-      if (!full && !library.hasUpdateAvailable) {
-        _tasks.stageFinished(
-          GuidanceItem.library,
-          StageOutcome.skipped,
-          note: consentNote ?? library.semanticOpenNote,
-        );
-        return true;
-      }
-    }
     if (!host.isActive) return false;
     _tasks.stageRunning(GuidanceItem.library);
     final result = await (full ? library.applyFull() : library.apply());
@@ -634,57 +538,12 @@ class UpdateHereFlow {
       ));
       return false;
     }
-    var applyNote =
-        result == LibraryApplyResult.appliedWithNote ? library.applyNote : null;
-    if (askAfter) {
-      final approve = await _askConsent(() => false);
-      if (!host.isActive) return false;
-      if (approve ?? false) {
-        // הספרייה כבר הותקנה: סירוב לסגור את אוצריא אינו מבטל את העדכון.
-        var closed = true;
-        while (await host.isOtzariaRunning()) {
-          if (!host.isActive) return false;
-          final close = await _tasks.askToCloseOtzaria();
-          if (!host.isActive) return false;
-          if (!close) {
-            closed = false;
-            break;
-          }
-          if (await host.closeOtzaria()) break;
-          host.closeFailed();
-        }
-        if (!closed) {
-          consentNote = AppL10n.strings.task.semanticAwaitsClose;
-        } else {
-          consentNote = await host.grantSemanticConsent();
-          if (!host.isActive) return false;
-          if (consentNote == null) {
-            final checked = await library.recheck();
-            if (!host.isActive) return false;
-            if (!checked) {
-              consentNote = library.errorMessage ?? library.semanticOpenNote;
-            } else if (library.hasUpdateAvailable) {
-              final second = await library.apply();
-              if (!host.isActive) return false;
-              // הספרייה כבר הותקנה: כשל בחיפוש החכם הוא הערה, לא כשל העדכון.
-              if (second == LibraryApplyResult.failed) {
-                consentNote = library.errorMessage ?? library.semanticOpenNote;
-              } else if (second == LibraryApplyResult.appliedWithNote) {
-                applyNote = library.applyNote ?? applyNote;
-              }
-            } else {
-              consentNote = library.semanticOpenNote;
-            }
-          }
-        }
-      }
-    }
-    // שתי ההערות: הסיבה שהחיפוש החכם לא הותקן אינה נבלעת בהערת ההחלה.
-    final notes = [applyNote, consentNote].nonNulls;
     _tasks.stageFinished(
       GuidanceItem.library,
       StageOutcome.done,
-      note: notes.isEmpty ? null : notes.join('\n'),
+      note: result == LibraryApplyResult.appliedWithNote
+          ? library.applyNote
+          : null,
     );
     return true;
   }
@@ -719,12 +578,12 @@ class UpdateHereFlow {
     _tasks.libraryByOtzaria(false);
     switch (end) {
       case LibraryHandoffEnd.completed:
-        // Companions and smart search wait for the next run: closing Otzaria
-        // now would cut its re-indexing.
+        // Companions wait for the next run: closing Otzaria now would cut its
+        // re-indexing.
         _tasks.stageFinished(
           GuidanceItem.library,
           StageOutcome.done,
-          note: library.semanticOpenNote,
+          note: library.semanticNote,
         );
         return true;
       case LibraryHandoffEnd.completedUnverified:

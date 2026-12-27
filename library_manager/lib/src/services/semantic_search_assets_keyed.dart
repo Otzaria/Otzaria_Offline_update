@@ -171,8 +171,8 @@ class _KeyedRemote {
 }
 
 /// The vectors of an Otzaria that installs them itself from the drive: brought
-/// whole and listed, never installed by this tool.
-extension KeyedVectorsMirror on SemanticSearchAssets {
+/// whole and listed.
+extension _KeyedVectorsMirror on SemanticSearchAssets {
   static final _commit = RegExp(r'^[0-9a-f]{40}$');
   static final _deltaSteps = RegExp(r'-v(\d+)-v(\d+)\.manifest\.json$');
   static const _maxManifestBytes = 16 * 1024 * 1024;
@@ -180,105 +180,9 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
   /// The engine follows no longer a chain, nor one over half its base.
   static const _maxDeltas = 8;
 
-  /// [sync] for each kind of vectors the Otzaria releases in [appTags] read.
-  /// [knownApps] keeps their catalogues between calls.
-  Future<void> syncSets({
-    required Set<String> appTags,
-    required Map<String, KeyedApp?> knownApps,
-    required String mirrorDir,
-    required String keyedDir,
-    required String libraryTag,
-    required Future<List<String>> Function() libraryTags,
-    void Function(String)? onStage,
-    void Function(int, int?)? onBytesProgress,
-    bool Function()? isCancelled,
-  }) async {
-    final sets = await _setsOf(appTags, knownApps, keyedDir, isCancelled);
-    var segmentBytes = 0;
-    (Object, StackTrace)? segmentsFailure;
-    if (sets.segments) {
-      try {
-        await sync(
-          mirrorDir: mirrorDir,
-          libraryTag: libraryTag,
-          onStage: onStage,
-          onBytesProgress: (done, total) {
-            segmentBytes = total ?? done;
-            onBytesProgress?.call(done, total);
-          },
-          isCancelled: isCancelled,
-        );
-      } on Object catch (error, stack) {
-        if (sets.keyed.isEmpty || error is PatchDownloadCancelled) rethrow;
-        segmentsFailure = (error, stack);
-      }
-    }
-    if (sets.keyed.isNotEmpty) {
-      final segmentsUnread = !sets.segments && sets.unread == null;
-      await _syncKeyed(
-        mirrorDir: keyedDir,
-        segmentsDir: mirrorDir,
-        segmentsUnread: segmentsUnread,
-        keepRecorded: sets.unread != null,
-        libraryTag: libraryTag,
-        apps: sets.keyed,
-        libraryTags: await libraryTags(),
-        onStage: onStage,
-        onBytesProgress: (done, total) => onBytesProgress?.call(
-          segmentBytes + done,
-          total == null ? null : segmentBytes + total,
-        ),
-        isCancelled: isCancelled,
-      );
-      if (segmentsUnread) await _dropSegmentsSet(mirrorDir);
-    }
-    if (segmentsFailure ?? sets.unread case (final error, final stack)?) {
-      Error.throwWithStackTrace(error, stack);
-    }
-  }
-
-  /// [peekPending] for the same sets [syncSets] brings, into the same fields.
-  Future<bool> peekSets({
-    required Set<String> appTags,
-    required Map<String, KeyedApp?> knownApps,
-    required String mirrorDir,
-    required String keyedDir,
-    required String libraryTag,
-    required Future<List<String>> Function() libraryTags,
-  }) async {
-    final sets = await _setsOf(appTags, knownApps, keyedDir);
-    var pending = false;
-    if (sets.segments) {
-      pending = await peekPending(mirrorDir: mirrorDir, libraryTag: libraryTag);
-    } else {
-      _peekedPendingBytes = 0;
-      _peekedIncompatibility = null;
-      _peekedNotPublished = null;
-    }
-    if (sets.keyed.isNotEmpty) {
-      final bytes = await _keyedPendingBytes(
-        keyedDir,
-        libraryTag,
-        sets.keyed,
-        libraryTags,
-      );
-      if (bytes != null) {
-        _peekedPendingBytes = (_peekedPendingBytes ?? 0) + bytes;
-        pending = pending || bytes > 0;
-      } else if (!pending) {
-        _peekedNotPublished ??= _version(libraryTag);
-      }
-    }
-    if (sets.unread case (final error, final stack)? when !pending) {
-      Error.throwWithStackTrace(error, stack);
-    }
-    return pending;
-  }
-
-  /// Which vectors the releases in [tags] read, by the catalogue of each one's
-  /// build. `unread`: why one is in neither, for after the others are served.
-  Future<({bool segments, List<KeyedApp> keyed, (Object, StackTrace)? unread})>
-  _setsOf(
+  /// The releases in [tags] that read a keyed set, by the catalogue of each
+  /// one's build. `unread`: why one is not known, for after the others.
+  Future<({List<KeyedApp> apps, (Object, StackTrace)? unread})> _appsOf(
     Set<String> tags,
     Map<String, KeyedApp?> known,
     String keyedDir, [
@@ -286,8 +190,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
   ]) async {
     final record = KeyedMirrorRecord.load(keyedDir);
     final wanted = tags.isEmpty ? {...?record?.apps.keys} : tags;
-    var segments = wanted.isEmpty;
-    final keyed = <KeyedApp>[];
+    final apps = <KeyedApp>[];
     (Object, StackTrace)? unread;
     for (final tag in wanted) {
       KeyedApp? app;
@@ -304,20 +207,12 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
           rethrow;
         } on Exception catch (error, stack) {
           app = _recordedApp(keyedDir, record, tag);
-          // Unread is never "today's vectors": a guess costs gigabytes.
-          if (app == null) {
-            unread ??= (error, stack);
-            continue;
-          }
+          if (app == null) unread ??= (error, stack);
         }
       }
-      if (app == null) {
-        segments = true;
-      } else {
-        keyed.add(app);
-      }
+      if (app != null) apps.add(app);
     }
-    return (segments: segments, keyed: keyed, unread: unread);
+    return (apps: apps, unread: unread);
   }
 
   /// The keyed set the Otzaria release [tag] reads, by its build's catalogue;
@@ -353,7 +248,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     if (!_commit.hasMatch(commit)) {
       _onLog?.call(
         'smart search: Otzaria $tag names "$commit", not a build commit; '
-        'it gets the segment vectors',
+        'nothing is brought for it',
       );
       return null;
     }
@@ -602,7 +497,6 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
   Future<void> _syncKeyed({
     required String mirrorDir,
     required String segmentsDir,
-    required bool segmentsUnread,
     required bool keepRecorded,
     required String libraryTag,
     required List<KeyedApp> apps,
@@ -698,9 +592,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
       try {
         releases = await fetchFitting();
       } on StorageFullException catch (full) {
-        if (!segmentsUnread || !await _fitsInPlaceOf(segmentsDir, full)) {
-          rethrow;
-        }
+        if (!await _fitsInPlaceOf(segmentsDir, full)) rethrow;
         SemanticSearchAssets._cancel(isCancelled);
         _onLog?.call('smart search: the unread vectors go first, for room');
         await _dropSegmentVectors(segmentsDir);
@@ -740,6 +632,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
         jsonEncode(record.toJson()),
       );
       await _pruneKeyed(mirrorDir, record);
+      await _dropSegmentsSet(segmentsDir);
     } on FileSystemException catch (error, stack) {
       throwStorageAware(error, stack, mirrorDir);
     }
@@ -915,7 +808,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
     }
   }
 
-  /// No Otzaria on the drive reads the segment set any more.
+  /// The segment set, which only the tool itself used to install.
   Future<void> _dropSegmentsSet(String mirrorDir) async {
     try {
       if (!await Directory(mirrorDir).exists()) return;
@@ -929,10 +822,7 @@ extension KeyedVectorsMirror on SemanticSearchAssets {
   /// Leaves the model, which the next set may use. The catalogue and the plan
   /// go first, so a stop midway leaves no half set in use.
   Future<void> _dropSegmentVectors(String mirrorDir) async {
-    for (final name in [
-      SemanticSearchAssets.manifestFileName,
-      SemanticCatalogStore.fileName,
-    ]) {
+    for (final name in const ['semantic.json', 'semantic-model-catalog.json']) {
       final file = File(p.join(mirrorDir, name));
       if (await file.exists()) await file.delete();
     }

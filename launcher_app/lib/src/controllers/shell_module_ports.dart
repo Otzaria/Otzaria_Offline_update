@@ -158,9 +158,6 @@ class LibraryModulePort
       _library.status == LibraryModuleStatus.updateAvailable;
 
   @override
-  bool get semanticAwaitsConsent => _library.semanticConsentRequired;
-
-  @override
   bool get awaitsAppUpdate => _library.awaitsOtzariaUpdate;
 
   @override
@@ -192,7 +189,7 @@ class LibraryModulePort
       );
 
   @override
-  String? get semanticOpenNote => _library.semanticOpenNote;
+  String? get semanticNote => _library.semanticNote;
 
   @override
   int? get targetVersion => _library.targetVersion;

@@ -76,6 +76,18 @@ void main() {
     );
   });
 
+  test('an index of an earlier version with the old smart-search set holds, '
+      'on a locked drive too', () async {
+    writeLibrary(['a.bin']);
+    await manager().ensureMirrorApiIndexCurrent();
+    final file = File(p.join(mirror, MirrorApiIndexWriter.indexFileName));
+    final index = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    (index['source'] as Map)['semanticManifest'] = {'size': 1, 'sha256': 'a'};
+    file.writeAsStringSync(jsonEncode(index));
+
+    expect(await manager(readOnly: true).ensureMirrorApiIndexCurrent(), isTrue);
+  });
+
   test('no index and a read-only drive: not current', () async {
     writeLibrary([]);
     expect(

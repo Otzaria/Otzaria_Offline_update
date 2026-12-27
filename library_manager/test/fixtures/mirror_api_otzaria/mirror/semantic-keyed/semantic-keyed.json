@@ -1,0 +1,44 @@
+{
+  "formatVersion": 1,
+  "apps": {},
+  "files": [],
+  "releases": [
+    {
+      "tag": "vectors-qa-m-keyed-v40-20261201064231",
+      "libraryTag": "v40-20261201064231",
+      "folder": "v40-20261201064231-0123456789ab",
+      "assets": [
+        {
+          "name": "otzaria-vectors-0e87cbd9-v40-base.manifest.json",
+          "size": 483,
+          "sha256": "9fe876c1f4915076c7918d80241f2b7005921cfa243966e30da8fa8afaa2c3a6"
+        },
+        {
+          "name": "otzaria-vectors-0e87cbd9-v40-base.ivf.faiss.zst.part-000",
+          "size": 7,
+          "sha256": "af8ad45cd09a7e745ae05ea511b55c57d459ec28e8f37e9eb36c7247f6a33a3a"
+        },
+        {
+          "name": "otzaria-vectors-0e87cbd9-v40-base.ivf.faiss.zst.part-001",
+          "size": 7,
+          "sha256": "e382f7cae8e2c37dc0ec70c2148d42964ef4ba2ebe18e7208900f9e2c5b0bd43"
+        },
+        {
+          "name": "otzaria-vectors-0e87cbd9-v40-base.ivf.rot",
+          "size": 8,
+          "sha256": "ee24d98d79286134ececf51b296527109210c8706dddf379fb65b3aca1e99f2e"
+        },
+        {
+          "name": "keys.olk",
+          "size": 4,
+          "sha256": "3fca5061908ac4a1a1fbe16e0a5d102a311828c04a7ce2a3174a80983daa7d90"
+        },
+        {
+          "name": "keys.oka",
+          "size": 9,
+          "sha256": "7946ee7ff049db3527bae5e7ba6823b61570d5ea82fdea39e227d9e223023921"
+        }
+      ]
+    }
+  ]
+}

@@ -324,7 +324,7 @@ class ReportsPage extends StatelessWidget {
   }
 }
 
-/// "מה נשלח?" — הגילוי המלא, גם מדף הדיווחים וגם לפני ההסכמה לחיפוש החכם.
+/// "מה נשלח?" — הגילוי המלא.
 Future<void> showReportsDisclosure(
   BuildContext context, {
   required bool reports,

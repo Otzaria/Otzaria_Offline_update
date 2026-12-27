@@ -56,7 +56,6 @@ LibraryScreen _library(
     onCloseOtzaria: () async => true,
     onRequestReindex: () async {},
     onGoToSettings: () {},
-    onGrantSemanticConsent: () async {},
     onUpdateHere: () {},
     onInstallFull: () {},
     appInstalled: appInstalled,
@@ -82,7 +81,6 @@ final Map<String, PageScenario> pageScenarios = {
           ..status = LibraryModuleStatus.updateAvailable
           ..localVersion = 27
           ..targetVersion = 31
-          ..semanticPending = true
           ..mirroredCompanions = {CompanionAsset.talmud}
           ..lastDownloadedAt = DateTime(2026, 10, 18)
           ..changesNotes = const [
@@ -97,8 +95,6 @@ final Map<String, PageScenario> pageScenarios = {
           ..targetVersion = 31
           ..onlineLatestVersion = 32
           ..onlineCheckedAt = DateTime(2026, 10, 25)
-          ..semanticPending = true
-          ..semanticConsentGranted = true
           ..mirroredCompanions = {CompanionAsset.talmud};
       }),
   'library_issues': (d, s) => _library(

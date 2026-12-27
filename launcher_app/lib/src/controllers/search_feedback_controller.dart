@@ -10,15 +10,6 @@ import 'dispose_guard.dart';
 /// מצב ההסכמה במחשב הזה: ביטול מפורש שונה ממחשב שבו היא אינה ידועה.
 enum SearchFeedbackConsent { granted, revoked, unknown }
 
-/// איך נגמרה כתיבת ההסכמה לחיפוש החכם.
-enum ConsentWrite {
-  granted,
-
-  /// השרת חסם את המפתח של המחשב הזה; הסכמה חדשה לא תעזור.
-  blocked,
-  failed,
-}
-
 class SearchFeedbackController extends ChangeNotifier
     with DisposeGuard, SilentAfterDispose {
   static const Duration _probeCacheTtl = Duration(seconds: 2);
@@ -26,11 +17,9 @@ class SearchFeedbackController extends ChangeNotifier
   SearchFeedbackController({
     required this.transport,
     required this.resolveSource,
-    Future<ConsentWrite> Function()? grantConsent,
     Future<SearchFeedbackConsent> Function()? consentState,
     String? Function()? sourceSkipReason,
-  })  : _grantConsent = grantConsent,
-        _consentState = consentState,
+  })  : _consentState = consentState,
         _sourceSkipReason = sourceSkipReason;
 
   factory SearchFeedbackController.forDrive({
@@ -119,22 +108,6 @@ class SearchFeedbackController extends ChangeNotifier
         }
         return p.join(location.root, 'search_feedback');
       },
-      grantConsent: () async {
-        final location = await locate(fresh: true);
-        if (location == null) return ConsentWrite.failed;
-        final source = p.join(location.root, 'search_feedback');
-        if (!await transport.resumeAfterConsent(source)) {
-          return await transport.blockedByServer(source)
-              ? ConsentWrite.blocked
-              : ConsentWrite.failed;
-        }
-        if (await isRunning(fresh: true)) return ConsentWrite.failed;
-        return await const OtzariaSettingsWriter().grantSearchFeedbackConsent(
-          dataRootPath: location.root,
-        )
-            ? ConsentWrite.granted
-            : ConsentWrite.failed;
-      },
     );
   }
 
@@ -144,7 +117,6 @@ class SearchFeedbackController extends ChangeNotifier
 
   final SearchFeedbackTransport transport;
   final Future<String?> Function() resolveSource;
-  final Future<ConsentWrite> Function()? _grantConsent;
   final Future<SearchFeedbackConsent> Function()? _consentState;
   final String? Function()? _sourceSkipReason;
   String? _lastQuietLine;
@@ -154,16 +126,6 @@ class SearchFeedbackController extends ChangeNotifier
   bool hasCollected = false;
   Future<Duration?>? _run;
   bool _stopRequested = false;
-
-  Future<ConsentWrite> grantConsent() async {
-    if (isDisposed || isCollecting || isUploading) return ConsentWrite.failed;
-    try {
-      return await _grantConsent?.call() ?? ConsentWrite.failed;
-    } catch (error) {
-      AppLogger.maybeInstance?.error('כתיבת הסכמת החיפוש נכשלה', error);
-      return ConsentWrite.failed;
-    }
-  }
 
   Future<void> refreshOutbox() async {
     try {

@@ -1,16 +1,6 @@
 import 'dart:convert';
 
-import 'package:collection/collection.dart';
 import 'package:crypto/crypto.dart';
-
-/// Where the catalogue lives; its `revision` is what moves, never the URL.
-const kSemanticCatalogUrl =
-    'https://raw.githubusercontent.com/Otzaria/otzaria/dev/assets/semantic/catalog.json';
-
-/// The last catalogue that names segment (`.oxv`) vectors, read in place of the
-/// live one once that recommends a keyed set, which these drives cannot install.
-const kSemanticSegmentsCatalogUrl =
-    'https://raw.githubusercontent.com/Otzaria/otzaria/b5142f4ce70295c15bf6c0160532c5edaa0e9f71/assets/semantic/catalog.json';
 
 const kSemanticCatalogMaxBytes = 262144;
 
@@ -89,8 +79,8 @@ class SemanticCatalogProfile {
   final SemanticCatalogFile license;
   final SemanticCatalogFile? notice;
 
-  /// The vectors are an IVF index with key files, for Otzaria's own engine to
-  /// install; any other set is one of `.oxv` segments.
+  /// The vectors are an IVF index with key files, which Otzaria installs from
+  /// the drive by itself.
   bool get isKeyed => vectorReleasePrefix.endsWith(keyedEnd);
   static const keyedEnd = '-keyed-';
 
@@ -190,15 +180,6 @@ class SemanticCatalogProfile {
       notice: notice,
     );
   }
-}
-
-/// Whether two catalogue entries describe one model. Where it and its vectors
-/// are published may move; its files, their hashes and its identity may not.
-bool isSameCatalogModel(Map<String, dynamic> a, Map<String, dynamic> b) {
-  Map<String, dynamic> model(Map<String, dynamic> entry) => {...entry}
-    ..remove('baseUrl')
-    ..remove('vectorReleasePrefix');
-  return const DeepCollectionEquality().equals(model(a), model(b));
 }
 
 class SemanticModelCatalog {

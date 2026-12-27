@@ -52,7 +52,6 @@ import 'home/home_page.dart';
 import 'home/home_progress.dart';
 import 'home/home_view_model.dart';
 import 'home/personal_scope_dialog.dart';
-import 'home/semantic_consent_dialog.dart';
 import 'home/whats_new_dialog.dart';
 import 'launcher/launcher_update_page.dart';
 import 'library_screen.dart';
@@ -366,21 +365,6 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
   }
 
   @override
-  Future<bool> confirmSemanticConsent() {
-    final t = context.strings.libraryDomain;
-    return showTwoActionsDialog(
-      context: context,
-      title: t.semanticConsentTitle,
-      content: t.semanticConsentText,
-      confirmText: t.semanticConsentConfirm,
-    );
-  }
-
-  @override
-  Future<bool?> askSemanticConsentBeforeUpdate() =>
-      showSemanticConsentAskDialog(context);
-
-  @override
   Future<bool> confirmLibraryReindex() {
     final t = context.strings.libraryScreen;
     return showTwoActionsDialog(
@@ -562,7 +546,6 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
     onPickLibraryFolder: () =>
         unawaited(pickLibraryInstallDir(context, _session.library)),
     onRegisterThisComputer: _registerHere,
-    onGrantSemanticConsent: () => unawaited(_session.answerSemanticConsent()),
   );
 
   void _registerHere() => unawaited(() async {
@@ -729,7 +712,6 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           onCloseOtzaria: s.closeOtzaria,
           onRequestReindex: s.requestLibraryReindex,
           onGoToSettings: () => unawaited(_goTo(ShellSection.settings)),
-          onGrantSemanticConsent: s.grantSemanticConsent,
           semanticOffer: s.onlineSemanticOffer,
           busy: s.libraryApplyBlocked,
           readOnly: widget.readOnly,
@@ -855,14 +837,6 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           onEditFaq: () => unawaited(_editFaq()),
           // `select` ולא מעל ההגדרות: הדף אינו נעול, ו"חזרה" ממנו מובילה לבית.
           onOpenOtzariaAdvanced: () => unawaited(_goTo(ShellSection.otzaria)),
-          semanticConsentGranted: s.otzaria.currentVersion != null &&
-                  (s.library.semanticPending ||
-                      s.library.semanticConsentGranted)
-              ? s.library.semanticConsentGranted
-              : null,
-          onEnableSemanticSearch: s.longTaskRunning
-              ? null
-              : () => unawaited(s.grantSemanticConsent()),
           personalMachines: s.library.registeredMachines,
           onChoosePersonal: (personal) =>
               s.choosePersonalScope(personal: personal),

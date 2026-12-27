@@ -2759,7 +2759,6 @@ void main() {
           },
           onPickLibraryFolder: () => calls.add('pick'),
           onRegisterThisComputer: () => calls.add('register'),
-          onGrantSemanticConsent: () => calls.add('consent'),
           onOpenSection: (section) => calls.add(section.name),
           onOpenSettings: () => calls.add('settings'),
         );
@@ -2852,14 +2851,12 @@ void main() {
       expect(inHero(find.text('setup-notice')), findsOneWidget);
     });
 
-    testWidgets('קבצים חסרים והסכמה לחיפוש חכם — הודעות מעל הגיבור',
-        (tester) async {
-      final calls = <String>[];
+    testWidgets('קבצים חסרים — הערה בגיבור', (tester) async {
       await pumpScreen(
         tester,
         HomePage(
           model: homeScenario('libraryNotices'),
-          actions: recording(calls),
+          actions: recording([]),
         ),
       );
       // אין כאן מה ללחוץ — הערה בגיבור, מתחת לפעולה, ולא הודעה מעליה.
@@ -2873,20 +2870,6 @@ void main() {
         tester.getRect(missing).top,
         greaterThan(tester.getRect(find.byKey(ShellKeys.heroPrimary)).bottom),
       );
-      expect(find.text(g.semanticConsentBody), findsOneWidget);
-      // מתחת לגיבור: בחלון נמוך הפעולה הראשית נשארת בתחילת הדף.
-      expect(
-        tester.getRect(find.byKey(ShellKeys.semanticConsentNotice)).top,
-        greaterThan(tester.getRect(find.byKey(ShellKeys.hero)).bottom),
-      );
-      expect(find.byKey(ShellKeys.semanticConsentWhatIsSent), findsOneWidget);
-      await tester.tap(
-        find.descendant(
-          of: find.byKey(ShellKeys.semanticConsentNotice),
-          matching: find.text(he.pages.libSemanticGrant),
-        ),
-      );
-      expect(calls, ['consent']);
     });
 
     testWidgets('כונן בלי הנלווים — הודעה משלו', (tester) async {
@@ -3142,29 +3125,10 @@ void main() {
       expect(calls, ['register']);
     });
 
-    testWidgets('פעולות הספרייה מושבתות כשמשימה רצה', (tester) async {
-      final m = homeScenario('libraryNotices');
-      await pumpScreen(
-        tester,
-        HomePage(
-          model: HomeViewModel(
-            guidance: m.guidance,
-            semanticConsent: true,
-            checkBlocked: true,
-          ),
-        ),
-      );
-      final grant = tester.widget<ActionButton>(
-        find.widgetWithText(ActionButton, he.pages.libSemanticGrant),
-      );
-      expect(grant.onPressed, isNull);
-    });
-
     test('הודעות הספרייה בבית אינן אומרות "אינטרנט" (מחשב לא מחובר)', () {
       for (final text in [
         g.libraryMissingFilesBody('x'),
         g.libraryCompanionsAbsentBody,
-        g.semanticConsentBody,
         g.otzariaOpenIdleBody,
         he.pages.libNotFoundBody,
         he.libraryScreen.personalOtherMachineSubtitle('1'),
@@ -3175,7 +3139,6 @@ void main() {
         he.libraryScreen.personalAskTitle,
         he.libraryScreen.personalAskMineBody,
         he.libraryScreen.personalAskMultipleBody,
-        he.pages.libSemanticBody,
       ]) {
         expect(text, isNot(contains('אינטרנט')), reason: text);
       }

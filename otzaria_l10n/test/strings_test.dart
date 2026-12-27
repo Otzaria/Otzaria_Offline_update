@@ -9,13 +9,6 @@ void main() {
     expect(AppL10n.strings, isA<HebrewStrings>());
   });
 
-  test('נוסח החיפוש מבהיר את גבולות הסתרת המידע האישי', () {
-    expect(const HebrewStrings().libraryDomain.semanticConsentText,
-        contains('פרטים אישיים אחרים עלולים להישלח'));
-    expect(const EnglishStrings().libraryDomain.semanticConsentText,
-        contains('other personal details may still be sent'));
-  });
-
   test('"באתר יש חדש" ברכיב כבוי — יחיד, רבים ורשימה', () {
     const he = HebrewStrings();
     const en = EnglishStrings();

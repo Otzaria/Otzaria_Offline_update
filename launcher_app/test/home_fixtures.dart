@@ -41,7 +41,6 @@ const homeScenarios = [
   'downloadV32',
   'syncOff',
   'taskPluginsSync',
-  'semanticOnly',
 ];
 
 final _checkedAt = DateTime(2026, 10, 23, 23, 14);
@@ -77,7 +76,6 @@ HomeViewModel _model(
   String? libraryMissingNames,
   bool libraryNotFound = false,
   String? libraryElsewhereFrom,
-  bool semanticConsent = false,
   String? driveCompanionNames,
   HomeTask? task,
   bool personalMode = false,
@@ -134,7 +132,6 @@ HomeViewModel _model(
     personalMachines: personalMachines,
     personalFloor: personalFloor,
     personalPreparedHere: personalPreparedHere,
-    semanticConsent: semanticConsent,
     task: task ?? (f.installing ? HomeTask.installingApp : HomeTask.other),
     appTile: tile(GuidanceItem.app),
     libraryTile: tile(GuidanceItem.library),
@@ -481,20 +478,12 @@ HomeViewModel _scenario(String name) => switch (name) {
           appError: 'לא הצלחנו לקרוא את התיקייה שבכונן\n'
               'FileSystemException: Access is denied',
         ),
-      // הספרייה מעודכנת, ורק החיפוש החכם מחכה לתשובה — בגיבור, בלי הודעה.
-      'semanticOnly' => _model(
-          const GuidanceFacts(online: false, semanticConsentRequired: true),
-          installed: '0.10.4',
-          driveCompanionNames:
-              AppL10n.strings.libraryDomain.companionSemanticName,
-        ),
-      // יש מה להתקין, ובספרייה קבצים חסרים והסכמה לחיפוש חכם.
+      // יש מה להתקין, ובספרייה קבצים חסרים.
       'libraryNotices' => _model(
           _driveUpdate,
           pluginUpdates: 3,
           whatsNew: true,
           libraryMissingNames: 'מילון החיפוש המקורב',
-          semanticConsent: true,
         ),
       // הגיבור עצמו מציע את הפעולה — בלי הודעה כפולה מעליו.
       'libraryNotFound' => _model(

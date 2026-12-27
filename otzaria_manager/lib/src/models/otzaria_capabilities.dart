@@ -6,24 +6,6 @@ import 'package:path/path.dart' as p;
 import 'otzaria_data_root.dart';
 import 'otzaria_release.dart';
 
-/// Model generations old records name; only [catalog] is produced now.
-enum SemanticModelGeneration {
-  round2('round2'),
-  qa491('qa491'),
-  catalog('catalog');
-
-  const SemanticModelGeneration(this.id);
-
-  final String id;
-
-  static SemanticModelGeneration? byId(Object? id) {
-    for (final generation in values) {
-      if (generation.id == id) return generation;
-    }
-    return null;
-  }
-}
-
 class OtzariaCapabilities {
   const OtzariaCapabilities({
     this.formatVersion,
@@ -37,7 +19,6 @@ class OtzariaCapabilities {
     this.reportsQueueFormat,
     this.pluginInstallResults,
     this.libraryUpdateFromMirror,
-    this.semanticFromMirror,
     this.writtenAt,
   });
 
@@ -69,10 +50,6 @@ class OtzariaCapabilities {
   /// `>= 1`: Otzaria runs `library/update-from-mirror` itself.
   final int? libraryUpdateFromMirror;
 
-  /// `>= 1`: Otzaria updates an installed smart-search set from the drive
-  /// itself (`library/update-from-mirror`); it never installs a first one.
-  final int? semanticFromMirror;
-
   final DateTime? writtenAt;
 
   static OtzariaCapabilities? fromJson(Object? json) {
@@ -101,58 +78,8 @@ class OtzariaCapabilities {
       reportsQueueFormat: field<int>('reportsQueueFormat'),
       pluginInstallResults: field<int>('pluginInstallResults'),
       libraryUpdateFromMirror: field<int>('libraryUpdateFromMirror'),
-      semanticFromMirror: field<int>('semanticFromMirror'),
       writtenAt: writtenAt == null ? null : DateTime.tryParse(writtenAt),
     );
-  }
-
-  /// First Otzaria release that bundles `otzaria_search_engine` 6.0.0
-  /// (`text.line_text_version` 4); 0.9.98+801 still ships ^3.1.0.
-  static const String searchEngine6SinceAppVersion = '0.9.98.2';
-
-  /// Whether the Otzaria at [launchPath] reads `text.line_text_version` 4
-  /// vectors: `true`/`false` from its version, `null` when no version is known.
-  static bool? readsSemanticLineText4({
-    OtzariaCapabilities? capabilities,
-    String? launchPath,
-    String? installedVersion,
-  }) {
-    final trusted = capabilities?.exePath == null ||
-            launchPath == null ||
-            capabilities!.describesExe(launchPath)
-        ? capabilities
-        : null;
-    final version = installedVersion ?? trusted?.appVersion;
-    if (version == null || _numericParts(version).isEmpty) return null;
-    return compareAppVersions(version, searchEngine6SinceAppVersion) >= 0;
-  }
-
-  /// Whether the Otzaria at [launchPath] declares it updates an installed
-  /// smart-search set from the drive; only this exact build's file counts.
-  static bool declaresSemanticFromMirror({
-    OtzariaCapabilities? capabilities,
-    String? launchPath,
-    String? installedVersion,
-  }) {
-    if (capabilities == null ||
-        launchPath == null ||
-        capabilities.exePath == null ||
-        !capabilities.describesExe(launchPath) ||
-        (capabilities.semanticFromMirror ?? 0) < 1) {
-      return false;
-    }
-    if (installedVersion == null) return false;
-    final declared = capabilities.appVersion;
-    if (declared == null ||
-        compareAppVersions(installedVersion, declared) != 0) {
-      return false;
-    }
-    final build = int.tryParse(
-      RegExp(r'\+(\d+)').firstMatch(installedVersion)?.group(1) ?? '',
-    );
-    return build == null ||
-        capabilities.buildNumber == null ||
-        capabilities.buildNumber == build;
   }
 
   static OtzariaCapabilities? _parse(List<int> bytes) =>

@@ -22,23 +22,6 @@ class OtzariaSettingsWriter {
     });
   }
 
-  /// נכתב רק לאחר הסכמה מפורשת של המשתמש לתנאי איסוף נתוני האימון.
-  Future<bool> grantSearchFeedbackConsent({
-    required String dataRootPath,
-    bool allowCreate = false,
-  }) => _write(dataRootPath, allowCreate, {
-    OtzariaSettingsReader.keySearchFeedbackConsent: 'granted',
-    OtzariaSettingsReader.keySearchFeedbackConsentVersion: 1,
-  });
-
-  /// מתאם את הגדרות אוצריא לקבצי int8 שהותקנו; אינו מעניק הסכמה לאיסוף.
-  Future<bool> finishSemanticInstall({required String dataRootPath}) =>
-      _write(dataRootPath, false, {
-        OtzariaSettingsReader.keySemanticModelQuantization: 'int8',
-        OtzariaSettingsReader.keySemanticDataEnabled: true,
-        OtzariaSettingsReader.keySemanticDownloadPaused: false,
-      });
-
   Future<bool> _write(
     String dataRootPath,
     bool allowCreate,

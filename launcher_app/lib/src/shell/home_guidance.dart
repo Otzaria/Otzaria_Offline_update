@@ -31,19 +31,11 @@ enum LibraryStatusFact {
 enum SmartSearchFact {
   clear,
 
-  /// חומר מתאים בכונן, וההתקנה היא הצעד הבא.
-  readyOnDrive,
-  notMatching,
-
-  /// בכונן אין כלום שמתאים: הורדה במחשב מחובר.
-  needsDriveDownload,
-
-  /// הכלי או אוצריא המותקנת אינם נתמכים.
+  /// אוצריא המותקנת אינה קוראת את החיפוש החכם שבכונן.
   unsupported,
 
-  /// הבדיקה לא רצה, נכשלה, או לא סיפקה הוכחה.
+  /// הבדיקה נכשלה.
   unverified,
-  partial,
 }
 
 /// רכיב שנכלל בפעולה — בסדר הביצוע שלה.
@@ -118,7 +110,6 @@ enum TileStatus {
   newerHere,
   installHere,
   updateHere,
-  needsConsent,
   nothingOnDrive,
   attention,
 
@@ -148,7 +139,6 @@ class GuidanceFacts {
     this.libraryStatus = LibraryStatusFact.upToDate,
     this.libraryFreshInstall = false,
     this.libraryAwaitsApp = false,
-    this.semanticConsentRequired = false,
     this.smartSearch = SmartSearchFact.clear,
     this.pluginsLoading = false,
     this.pluginUpdatesOnDrive = 0,
@@ -187,10 +177,6 @@ class GuidanceFacts {
   /// תוכנית הספרייה מוגבלת לאוצריא שמותקנת, ובכונן מתקין חדש יותר שיקרא
   /// אותה — הספרייה נבדקת מחדש רק אחרי שהתוכנה מותקנת.
   final bool libraryAwaitsApp;
-
-  /// חיפוש חכם בכונן מחכה להסכמה, והחלון עליו עוד לא נענה (לא הסכמה חסרה
-  /// סתם — אחרי תשובה הבית שקט).
-  final bool semanticConsentRequired;
 
   /// מצב החיפוש החכם לפי הבדיקה המקומית; ברכיב שאינו מעודכן — `clear`.
   final SmartSearchFact smartSearch;
@@ -362,19 +348,10 @@ List<GuidanceItem> _hereItems(GuidanceFacts f) => updateHereStages(
       firstInstall: !f.otzariaInstalled,
       app: f.otzariaStatus == AppStatusFact.updateAvailable,
       library: f.libraryStatus == LibraryStatusFact.updateAvailable ||
-          libraryWaitsForApp(f) ||
-          semanticOnlyHere(f),
+          libraryWaitsForApp(f),
       plugins: f.pluginUpdatesOnDrive > 0,
       libraryAfterApp: libraryWaitsForApp(f),
     );
-
-/// הספרייה מעודכנת, ורק החיפוש החכם מחכה לתשובה: "עדכון המחשב הזה" הוא
-/// שמציג את החלון, ובלעדיו ההסכמה הייתה רק הודעה שלא שמים לב אליה.
-bool semanticOnlyHere(GuidanceFacts f) =>
-    f.otzariaInstalled &&
-    f.semanticConsentRequired &&
-    f.libraryStatus == LibraryStatusFact.upToDate &&
-    !f.libraryApplyActive;
 
 /// מה יש ברשת שעוד אינו בכונן, בלי להתחשב בבחירה בהגדרות.
 List<GuidanceItem> _onlineItems(GuidanceFacts f) => [
@@ -632,8 +609,7 @@ TileStatus deriveTileStatus(
     TileStatus.working ||
     TileStatus.checking ||
     TileStatus.attention ||
-    TileStatus.preparedElsewhere ||
-    TileStatus.needsConsent =>
+    TileStatus.preparedElsewhere =>
       local,
     _ => TileStatus.onlineAvailable,
   };
@@ -657,12 +633,9 @@ TileStatus _localTileStatus(GuidanceItem item, GuidanceFacts f) =>
           LibraryStatusFact.updating => TileStatus.working,
           _ when libraryWaitsForApp(f) && !libraryHeldBackByTask(f) =>
             TileStatus.updateHere,
-          // העדכון קודם להסכמה, כמו בגיבור שכולל אותו ב"עדכון כאן".
           LibraryStatusFact.updateAvailable => f.libraryFreshInstall
               ? TileStatus.installHere
               : TileStatus.updateHere,
-          _ when semanticOnlyHere(f) => TileStatus.updateHere,
-          _ when f.semanticConsentRequired => TileStatus.needsConsent,
           LibraryStatusFact.idle => TileStatus.unknown,
           LibraryStatusFact.checking => TileStatus.checking,
           LibraryStatusFact.upToDate

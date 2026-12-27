@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 import 'package:test/test.dart';
 
+import 'support/keyed_github.dart';
 import 'support/semantic_fixtures.dart';
 
 /// Stands in for the engine's downloader and replays what it reports to its
@@ -95,21 +96,26 @@ class _Assets extends SemanticSearchAssets {
 void main() {
   late Directory temp;
   late String mirror;
-  late FakeVectorsGithub github;
+  late KeyedGithub github;
+  late Map<String, String> paths;
   late _Script script;
   late _Assets assets;
 
   const version = 30;
-  final modelBytes = fixtureModel.files.fold<int>(
+  final part = keyedPartName(version);
+  final modelBytes = KeyedGithub().model.files.fold<int>(
     0,
     (sum, file) => sum + file.size,
   );
-  final planned = modelBytes + 500;
+  // The other part, the rotation and the key files.
+  final others = modelBytes + 500 + 64 + 300 + 30;
+  final planned = others + 500;
 
   setUp(() async {
     temp = await Directory.systemTemp.createTemp('semantic-progress-test-');
     mirror = p.join(temp.path, 'mirror');
-    github = FakeVectorsGithub()..base(version);
+    github = keyedGithub(version);
+    paths = await keyedPaths(github, version);
     script = _Script();
     assets = _Assets(script, httpClient: github.client);
   });
@@ -120,8 +126,7 @@ void main() {
     await temp.delete(recursive: true);
   });
 
-  String vectorDest([int v = version]) =>
-      p.join(mirror, libraryTagOf(v), 'vectors', baseSegmentName(v));
+  String vectorDest() => p.join(mirror, paths[part]);
 
   Future<void> leave(String path, int length) async {
     await Directory(p.dirname(path)).create(recursive: true);
@@ -139,9 +144,9 @@ void main() {
   }) async {
     record = (bytes: <(int, int?)>[], stages: <String>[]);
     try {
-      await assets.sync(
-        mirrorDir: mirror,
-        libraryTag: libraryTagOf(version),
+      await assets.syncOne(
+        mirror,
+        libraryTagOf(version),
         onStage: record.stages.add,
         onBytesProgress: (done, total) {
           record.bytes.add((done, total));
@@ -200,8 +205,8 @@ void main() {
 
       await sync();
 
-      expectHonestCounter(net: modelBytes);
-      expect(record.bytes.first.$2, modelBytes);
+      expectHonestCounter(net: others);
+      expect(record.bytes.first.$2, others);
     });
 
     test('inside an outer aggregator the drive total only grows', () async {
@@ -238,12 +243,12 @@ void main() {
         verifying.first,
         AppL10n.strings.libraryDomain.exportVerifying(
           libraryTagOf(version),
-          baseSegmentName(version),
+          part,
           25,
         ),
       );
       expect(verifying.last, contains('100%'));
-      expectHonestCounter(net: modelBytes);
+      expectHonestCounter(net: others);
     });
 
     test('hands the stage back to downloading when it ends', () async {
@@ -265,12 +270,12 @@ void main() {
         await sync();
 
         final local = record.stages.where(isLocalWorkStage).toList();
-        expect(local.where((s) => s.contains('abcd1234')), hasLength(2));
+        expect(local.where((s) => s.contains(part)), hasLength(2));
         expect(
           local.first,
           AppL10n.strings.libraryDomain.exportAssembling(
             libraryTagOf(version),
-            baseSegmentName(version),
+            part,
             50,
           ),
         );
@@ -302,9 +307,7 @@ void main() {
       expect(error, isA<PatchDownloadCancelled>());
       expect(File(vectorDest()).lengthSync(), 300);
       expect(
-        File(
-          p.join(mirror, SemanticSearchAssets.manifestFileName),
-        ).existsSync(),
+        File(p.join(mirror, KeyedMirrorRecord.fileName)).existsSync(),
         isFalse,
       );
     });
@@ -324,111 +327,50 @@ void main() {
       expectHonestCounter(net: planned - 300);
       expect(File(vectorDest()).lengthSync(), 500);
       expect(
-        File(
-          p.join(mirror, SemanticSearchAssets.manifestFileName),
-        ).existsSync(),
+        File(p.join(mirror, KeyedMirrorRecord.fileName)).existsSync(),
         isTrue,
       );
     });
   });
 
-  group('the same model in another generation', () {
-    Future<void> plainSync(int v) async {
+  group('a model the earlier tool left on the drive', () {
+    Future<void> plainSync() async {
       final online = SemanticSearchAssets(
         httpClient: github.client,
         freeBytesFor: (_) => null,
       );
       try {
-        await online.sync(mirrorDir: mirror, libraryTag: libraryTagOf(v));
+        await online.syncOne(mirror, libraryTagOf(version));
       } finally {
         online.dispose();
       }
     }
 
-    final modelNames = fixtureModel.files.map((m) => m.name).toSet();
-
-    test('is copied from the old generation, not downloaded again', () async {
-      github.base(29);
-      await plainSync(29);
-      github.downloads.clear();
-
-      await plainSync(version);
-
-      expect(github.downloads.where(modelNames.contains), isEmpty);
-      for (final model in fixtureModel.files) {
-        expect(
-          File(
-            p.join(
-              mirror,
-              libraryTagOf(version),
-              fixtureModel.folder,
-              model.name,
-            ),
-          ).lengthSync(),
-          model.size,
+    for (final (what, length) in [
+      ('partial', 5),
+      ('of another content', KeyedGithub().model.files.first.size),
+    ]) {
+      test('$what is never adopted', () async {
+        final model = github.model.files.first;
+        await leave(
+          p.join(
+            temp.path,
+            'semantic',
+            libraryTagOf(29),
+            github.model.folder,
+            model.name,
+          ),
+          length,
         );
-      }
-      final left = Directory(p.join(mirror, libraryTagOf(29)));
-      expect(
-        !left.existsSync() ||
-            left
-                .listSync(recursive: true)
-                .whereType<File>()
-                .every((f) => p.extension(f.path) == '.lock'),
-        isTrue,
-      );
-    });
 
-    test('a partial model of the old generation is never adopted', () async {
-      github.base(29);
-      final oldPartial = p.join(
-        mirror,
-        libraryTagOf(29),
-        fixtureModel.folder,
-        'model.json',
-      );
-      await leave(oldPartial, 5);
+        await plainSync();
 
-      await plainSync(version);
-
-      expect(github.downloads, contains('model.json'));
-      expect(
-        File(
-          p.join(
-            mirror,
-            libraryTagOf(version),
-            fixtureModel.folder,
-            'model.json',
-          ),
-        ).readAsStringSync(),
-        fixtureModel.identityJson,
-      );
-    });
-
-    test('a model with another content is never taken for the same', () async {
-      github.base(29);
-      final other = p.join(
-        mirror,
-        libraryTagOf(29),
-        fixtureModel.folder,
-        'model.json',
-      );
-      await leave(other, fixtureModel.files.first.size);
-
-      await plainSync(version);
-
-      expect(github.downloads, contains('model.json'));
-      expect(
-        File(
-          p.join(
-            mirror,
-            libraryTagOf(version),
-            fixtureModel.folder,
-            'model.json',
-          ),
-        ).readAsStringSync(),
-        fixtureModel.identityJson,
-      );
-    });
+        expect(github.downloads, contains(model.name));
+        expect(
+          File(p.join(mirror, paths[model.name])).readAsBytesSync(),
+          github.model.bytes[model.name],
+        );
+      });
+    }
   });
 }

@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_manager/otzaria_manager.dart'
     show OtzariaUpdateCheckResult;
 import 'package:path/path.dart' as p;
@@ -95,7 +94,6 @@ class HomeViewModel {
     this.personalPreparedHere = false,
     this.personalPending = false,
     this.personalPendingNeedsClick = false,
-    this.semanticConsent = false,
     this.smartSearchNote,
     this.appTile = TileStatus.upToDate,
     this.libraryTile = TileStatus.upToDate,
@@ -235,7 +233,6 @@ class HomeViewModel {
 
   /// `AppSession.personalPendingNeedsClick` — הכפתור במקום ההבטחה.
   final bool personalPendingNeedsClick;
-  final bool semanticConsent;
 
   /// `LibraryModuleController.semanticNote`: למה החיפוש החכם פתוח.
   final String? smartSearchNote;
@@ -376,7 +373,6 @@ HomeViewModel homeViewModelOf(AppSession s) {
     online: facts.online,
     installedVersion: otzaria.currentVersion,
     driveAppVersion: otzaria.latestVersion,
-
     appError: otzaria.status == OtzariaModuleStatus.error
         ? otzaria.errorMessage
         : null,
@@ -400,11 +396,8 @@ HomeViewModel homeViewModelOf(AppSession s) {
     libraryHereVersion: library.localVersion,
     libraryFreshInstall: library.isFreshInstall,
     driveLibraryVersion: library.targetVersion,
-    driveCompanionNames: library.companionsOnly
-        ? library.pendingCompanionNames
-        : semanticOnlyHere(facts)
-            ? AppL10n.strings.libraryDomain.companionSemanticName
-            : null,
+    driveCompanionNames:
+        library.companionsOnly ? library.pendingCompanionNames : null,
     onlineLibraryVersion:
         library.hasOnlineLibraryUpdate ? library.onlineUpdateVersion : null,
     onlineLibraryLatest:
@@ -447,11 +440,6 @@ HomeViewModel homeViewModelOf(AppSession s) {
     personalPreparedHere: s.preparedForThisMachine,
     personalPending: s.personalRegistrationPending,
     personalPendingNeedsClick: s.personalPendingNeedsClick,
-    // כשהגיבור כבר מציע את החיפוש החכם, ההודעה הייתה כפולה; בלי אוצריא אין
-    // לאן לכתוב את ההסכמה.
-    semanticConsent: s.semanticConsentUnanswered &&
-        otzaria.currentVersion != null &&
-        !semanticOnlyHere(facts),
     smartSearchNote: library.semanticNote,
     onlineCheckedAt: latestOnlineCheck([
       if (settings.syncApp) (otzaria.onlineCheckedAt, otzaria.onlineCheckError),
