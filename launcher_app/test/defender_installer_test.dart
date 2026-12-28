@@ -288,6 +288,16 @@ void main() {
   List<DefenderStepKind> kinds(DefenderApplyPlan plan) =>
       [for (final s in plan.steps) s.kind];
 
+  test('ההרצה כמנהל היא בלי חלון: `cmd` היה משאיר חלון שחור ריק', () {
+    final source =
+        File('lib/src/defender/defender_installer.dart').readAsStringSync();
+    expect(
+      RegExp(r'ElevatedProcess\.run\([^;]*hidden: true').hasMatch(source),
+      isTrue,
+    );
+    expect('ElevatedProcess.run('.allMatches(source), hasLength(1));
+  });
+
   group('reg.exe', () {
     test('מפרש גרסה, בסיס ומנוע מפלט אחד', () {
       final state = DefenderInstaller.parseRegState(

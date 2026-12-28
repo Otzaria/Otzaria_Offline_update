@@ -1,8 +1,15 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 
+import 'package:ffi/ffi.dart';
 import 'package:otzaria_downloads/otzaria_downloads.dart';
 import 'package:test/test.dart';
+import 'package:win32/win32.dart';
+
+int _findWindow(String title) => using(
+      (arena) => FindWindow(nullptr, title.toNativeUtf16(allocator: arena)),
+    );
 
 void main() {
   test('ארגומנטים להפעלה לא-מורמת מצוטטים כמו ב-CommandLineToArgvW', () {
@@ -80,6 +87,30 @@ void main() {
         elevate: false,
       );
       expect(result.exitCode, 7);
+    }, testOn: 'windows');
+
+    test('hidden: לתהליך אין חלון גלוי, והוא רץ עד הסוף', () async {
+      final title = 'otzaria-hidden-$pid';
+      final run = ElevatedProcess.run(
+        'cmd.exe',
+        ['/d', '/c', 'title $title&ping -n 3 127.0.0.1 >nul&exit 7'],
+        elevate: false,
+        rawLastArgument: true,
+        hidden: true,
+      );
+      var done = false;
+      unawaited(run.whenComplete(() => done = true));
+      var seen = 0;
+      while (!done) {
+        final window = _findWindow(title);
+        if (window != 0) {
+          seen++;
+          expect(IsWindowVisible(window), 0);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(seen, isPositive);
+      expect((await run).exitCode, 7);
     }, testOn: 'windows');
   });
 

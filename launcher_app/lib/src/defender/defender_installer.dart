@@ -319,6 +319,7 @@ class DefenderInstaller {
         executable,
         arguments,
         rawLastArgument: rawLastArgument,
+        hidden: true,
       );
 
   /// מצב החתימות ב-Defender, או `null` כשאי אפשר לקרוא את הרישום.
