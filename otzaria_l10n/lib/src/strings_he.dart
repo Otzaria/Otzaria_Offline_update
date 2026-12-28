@@ -1849,10 +1849,10 @@ class _Settings extends SettingsScreenStrings {
   @override
   String get semanticDownloadNever => 'לא להוריד';
   @override
-  String get defenderTitle => 'עדכוני Microsoft Defender לכונן';
+  String get defenderTitle => 'עדכוני Microsoft Defender (אנטי וירוס) לכונן';
   @override
   String defenderSubtitle(String size) =>
-      'מוריד לכונן את חתימות הווירוסים של Microsoft Defender, כדי לעדכן בהן '
+      'מוריד לכונן את חתימות הווירוסים של Microsoft Defender (אנטי וירוס), כדי לעדכן בהן '
       'מחשב מנותק. החבילה המלאה תופסת כ-$size.';
   @override
   String get defenderReadOnly =>
@@ -1887,7 +1887,7 @@ class _Settings extends SettingsScreenStrings {
   String defenderArm64Subtitle(String size) =>
       'מוריד חבילה נוספת, בגודל של כ-$size, למחשבי Windows עם מעבד ARM.';
   @override
-  String get defenderPageTitle => 'עדכון Microsoft Defender';
+  String get defenderPageTitle => 'עדכון Microsoft Defender (אנטי וירוס)';
   @override
   String get defenderPageSubtitle =>
       'עדכון חתימות הווירוסים ממה שבכונן, וסריקת הכונן.';
@@ -5591,7 +5591,8 @@ class _Defender extends DefenderStrings {
   @override
   String get serviceStoppedChip => 'Defender כבוי';
   @override
-  String get serviceStoppedTitle => 'Microsoft Defender כבוי במחשב הזה';
+  String get serviceStoppedTitle =>
+      'Microsoft Defender (אנטי וירוס) כבוי במחשב הזה';
   @override
   String get serviceStoppedBody =>
       'כשהשירות של Defender לא פועל אי אפשר לעדכן את החתימות. לפעמים הוא כבוי '
@@ -5620,10 +5621,10 @@ class _Defender extends DefenderStrings {
   @override
   String get crumb => 'עדכון Defender';
   @override
-  String get pageTitle => 'עדכון Microsoft Defender';
+  String get pageTitle => 'עדכון Microsoft Defender (אנטי וירוס)';
   @override
   String get pageDescription =>
-      'חתימות הווירוסים של Microsoft Defender מגיעות בכונן מהמחשב המקוון, '
+      'חתימות הווירוסים של Microsoft Defender (אנטי וירוס) מגיעות בכונן מהמחשב המקוון, '
       'ואפשר לעדכן בהן את המחשב הזה בלי אינטרנט.';
   @override
   String get driveSection => 'בכונן';
@@ -5660,20 +5661,20 @@ class _Defender extends DefenderStrings {
   String get emptyTitle => 'בכונן אין חבילת חתימות של Defender';
   @override
   String get emptyBody => 'כדי להוסיף אחת: במחשב המקוון הפעל בהגדרות את '
-      '"עדכוני Microsoft Defender לכונן", והורד עדכונים לכונן.';
+      '"עדכוני Microsoft Defender (אנטי וירוס) לכונן", והורד עדכונים לכונן.';
   @override
   String emptyArchTitle(String arch) =>
       'בכונן אין חבילה למעבד של המחשב הזה (${_ltr(arch)})';
   @override
   String get emptyArchBody =>
-      'במחשב המקוון הפעל בהגדרות את "עדכוני Microsoft Defender לכונן", '
+      'במחשב המקוון הפעל בהגדרות את "עדכוני Microsoft Defender (אנטי וירוס) לכונן", '
       'ואם המעבד כאן הוא ARM64 סמן גם את האפשרות למחשבי ARM64. אחר כך הורד '
       'עדכונים לכונן.';
   @override
   String get windowsOnlyTitle => 'העדכון זמין ב-Windows בלבד';
   @override
   String get windowsOnlyBody =>
-      'Microsoft Defender קיים רק ב-Windows. אפשר להשאיר את החבילות בכונן '
+      'Microsoft Defender (אנטי וירוס) קיים רק ב-Windows. אפשר להשאיר את החבילות בכונן '
       'ולעדכן בהן מחשב Windows.';
 
   @override
@@ -5819,7 +5820,7 @@ class _Defender extends DefenderStrings {
   String get homeButton => 'עדכון Defender זמין';
   @override
   String homeTooltip(String version) =>
-      'בכונן יש עדכון חתימות של Microsoft Defender (גרסה ${_ltr(version)}).';
+      'בכונן יש עדכון חתימות של Microsoft Defender (אנטי וירוס), גרסה ${_ltr(version)}.';
 }
 
 class _StartupFailure extends StartupFailureStrings {

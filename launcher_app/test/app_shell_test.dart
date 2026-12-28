@@ -2594,6 +2594,8 @@ void main() {
 
       final link = find.byKey(const ValueKey('settings.otzariaAdvanced'));
       await tester.scrollUntilVisible(link, 200);
+      await tester.ensureVisible(link);
+      await tester.pump();
       await tester.tap(link);
       await tester.pump();
       // לא "בית ← הגדרות ← מתקדם": "חזרה" הייתה נוחתת בהגדרות בלי שער.
