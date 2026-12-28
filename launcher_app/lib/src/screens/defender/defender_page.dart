@@ -47,6 +47,7 @@ class DefenderPage extends StatefulWidget {
 class _DefenderPageState extends State<DefenderPage> {
   DefenderApplyOutcome? _applyResult;
   DefenderScanOutcome? _scanResult;
+  late final AppLifecycleListener _lifecycle;
 
   DefenderModuleController get _c => widget.controller;
 
@@ -58,6 +59,27 @@ class _DefenderPageState extends State<DefenderPage> {
   void initState() {
     super.initState();
     unawaited(_c.load());
+    _lifecycle = AppLifecycleListener(onResume: () => unawaited(_reread()));
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  /// Defender מתעדכן גם מחוץ לתוכנה, למשל בהרצה ידנית של החבילה.
+  Future<void> _reread() async {
+    if (_c.isApplying ||
+        _c.isStartingService ||
+        _c.isDownloading ||
+        _c.isRemoving) {
+      return;
+    }
+    await _c.load();
+    if (!mounted || _c.driveIsNewer) return;
+    if (_applyResult is DefenderUpdated) return;
+    setState(() => _applyResult = null);
   }
 
   Future<void> _apply() async {
@@ -264,6 +286,17 @@ class _DefenderPageState extends State<DefenderPage> {
         !widget.downloadPending;
     return [
       SectionLabel(t.applySection),
+      if (_c.clockIsBehind())
+        NoticeBanner(
+          key: const ValueKey('defender.clock'),
+          leading: const IconTile(
+            icon: FluentIcons.clock_24_regular,
+            tone: IconTileTone.quiet,
+          ),
+          title: t.clockBehindTitle,
+          body: t.clockBehindBody,
+          kind: NoticeKind.notice,
+        ),
       if (_c.serviceStopped) _serviceBanner(context),
       if (_applyResult != null) _applyBanner(context, _applyResult!),
       AppCard(
@@ -482,6 +515,15 @@ class _DefenderPageState extends State<DefenderPage> {
           key: const ValueKey('defender.apply.declined'),
           leading: info,
           title: t.applyDeclined,
+        ),
+      DefenderSignatureInvalid(:final message, inconclusive: true) =>
+        NoticeBanner(
+          key: const ValueKey('defender.apply.inconclusive'),
+          leading: warn,
+          title: t.inconclusiveTitle,
+          body: t.inconclusiveBody,
+          below: detail(message),
+          kind: NoticeKind.warning,
         ),
       DefenderDamaged(:final message) ||
       DefenderSignatureInvalid(:final message) =>

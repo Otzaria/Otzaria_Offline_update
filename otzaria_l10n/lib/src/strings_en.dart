@@ -6056,6 +6056,17 @@ class _Defender extends DefenderStrings {
   @override
   String get applyFailedTitle => 'The update failed';
   @override
+  String get inconclusiveTitle =>
+      'The file could not be verified on this computer';
+  @override
+  String get inconclusiveBody =>
+      'Windows could not confirm that the file is from Microsoft, so no update step was run. The problem may be this computer rather than the file, but that is not certain: do not run it manually. Restart the computer and try again; if it happens again, send the software log.';
+  @override
+  String get clockBehindTitle => 'This computer\'s clock is behind';
+  @override
+  String get clockBehindBody =>
+      'According to the clock, today is earlier than the release of the update on the drive. This does not affect the Defender update, but the clock should be corrected.';
+  @override
   String get tamperTitle => 'The file on the drive was not run';
   @override
   String get tamperBody =>

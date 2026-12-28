@@ -279,7 +279,7 @@ class DefenderMirror {
     void Function(DefenderArch arch, int received, int total)? onProgress,
   ) async {
     final relative = DefenderPackage.relativeFile(arch, latest.version);
-    final (size, sha) = await _download(
+    final (size, sha, signedAt) = await _download(
       arch,
       latest.url,
       relative,
@@ -296,6 +296,7 @@ class DefenderMirror {
       sizeBytes: size,
       sha256: sha,
       downloadedAt: _clock().toUtc(),
+      signedAt: signedAt,
     );
   }
 
@@ -306,7 +307,7 @@ class DefenderMirror {
     void Function(DefenderArch arch, int received, int total)? onProgress,
   ) async {
     final relative = DefenderDelta.relativeFile(arch, latest.version);
-    final (size, sha) = await _download(
+    final (size, sha, signedAt) = await _download(
       arch,
       latest.url,
       relative,
@@ -321,10 +322,11 @@ class DefenderMirror {
       sizeBytes: size,
       sha256: sha,
       downloadedAt: _clock().toUtc(),
+      signedAt: signedAt,
     );
   }
 
-  Future<(int, String)> _download(
+  Future<(int, String, DateTime?)> _download(
     DefenderArch arch,
     Uri url,
     String relative,
@@ -367,18 +369,18 @@ class DefenderMirror {
       throw DefenderException(t.downloadNoChecksum);
     }
     // כאן עוד יש אינטרנט; במחשב המנותק כבר מאוחר להוריד מחדש.
-    final rejected = await _verifier.verify(
+    final check = await _verifier.check(
       target,
       fileName: fileName,
       version: version,
       strict: false,
     );
-    if (rejected != null) {
+    if (check.failure case final rejected?) {
       await _deleteFile(target);
       throw DefenderException(t.downloadRejected(rejected));
     }
     if (target != destination) await File(target).rename(destination);
-    return (result.size, sha);
+    return (result.size, sha, check.signedAt);
   }
 
   /// מוחק את כל מה ש-Defender תפס בכונן, כולל המטא-דאטה.

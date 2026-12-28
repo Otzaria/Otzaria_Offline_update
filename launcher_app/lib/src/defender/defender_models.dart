@@ -75,6 +75,16 @@ Future<String> defenderSha256Of(String path) async {
   }
 }
 
+/// `FILETIME` לתאריך UTC, או `null` כשהוא ריק או לא סביר.
+DateTime? defenderFileTime(int ticks) {
+  if (ticks <= 0) return null;
+  final at = DateTime.utc(1601).add(Duration(microseconds: ticks ~/ 10));
+  return at.year < 2000 || at.year > 2200 ? null : at;
+}
+
+DateTime? _dateOf(Object? json) =>
+    json is String ? DateTime.tryParse(json) : null;
+
 /// בסיס החתימות של גרסה: שני המספרים הראשונים (`1.465.64.0` → `1.465.0.0`).
 String defenderBaseOf(String version) {
   final parts = _versionParts(version);
@@ -91,6 +101,7 @@ class DefenderDelta {
     required this.sizeBytes,
     required this.sha256,
     required this.downloadedAt,
+    this.signedAt,
   });
 
   final String version;
@@ -101,6 +112,9 @@ class DefenderDelta {
   final String sha256;
   final DateTime downloadedAt;
 
+  /// מתי מיקרוסופט חתמה; `null` בכונן שהוכן בגרסה קודמת או לא ב-Windows.
+  final DateTime? signedAt;
+
   static String relativeFile(DefenderArch arch, String version) =>
       'files/${arch.folderName}/$version/mpam-d.exe';
 
@@ -110,6 +124,7 @@ class DefenderDelta {
         'sizeBytes': sizeBytes,
         'sha256': sha256,
         'downloadedAt': downloadedAt.toUtc().toIso8601String(),
+        if (signedAt != null) 'signedAt': signedAt!.toUtc().toIso8601String(),
       };
 
   static DefenderDelta? fromJson(Object? json, String defenderDir) {
@@ -136,6 +151,7 @@ class DefenderDelta {
       downloadedAt:
           (downloaded is String ? DateTime.tryParse(downloaded) : null) ??
               DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      signedAt: _dateOf(json['signedAt']),
     );
   }
 
@@ -153,6 +169,7 @@ class DefenderPackage {
     required this.sha256,
     required this.downloadedAt,
     this.engineVersion,
+    this.signedAt,
     this.delta,
     this.deltaFrozen = false,
   });
@@ -167,6 +184,9 @@ class DefenderPackage {
   final String sha256;
   final DateTime downloadedAt;
 
+  /// ראו [DefenderDelta.signedAt].
+  final DateTime? signedAt;
+
   /// העדכון היומי שחל על חבילה זו, או `null`.
   final DefenderDelta? delta;
 
@@ -177,6 +197,8 @@ class DefenderPackage {
 
   /// הגרסה הגבוהה ביותר שהכונן מביא לארכיטקטורה הזו.
   String get newestVersion => delta?.version ?? version;
+
+  DateTime? get newestSignedAt => delta?.signedAt ?? signedAt;
 
   DefenderPackage copyWith({
     DefenderDelta? delta,
@@ -191,6 +213,7 @@ class DefenderPackage {
         sizeBytes: sizeBytes,
         sha256: sha256,
         downloadedAt: downloadedAt,
+        signedAt: signedAt,
         delta: clearDelta ? null : delta ?? this.delta,
         deltaFrozen: deltaFrozen ?? this.deltaFrozen,
       );
@@ -205,6 +228,7 @@ class DefenderPackage {
         'sizeBytes': sizeBytes,
         'sha256': sha256,
         'downloadedAt': downloadedAt.toUtc().toIso8601String(),
+        if (signedAt != null) 'signedAt': signedAt!.toUtc().toIso8601String(),
         'delta': delta?.toJson(),
         'deltaFrozen': deltaFrozen,
       };
@@ -241,6 +265,7 @@ class DefenderPackage {
       downloadedAt:
           (downloaded is String ? DateTime.tryParse(downloaded) : null) ??
               DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      signedAt: _dateOf(json['signedAt']),
       delta: DefenderDelta.fromJson(json['delta'], defenderDir),
       deltaFrozen: json['deltaFrozen'] == true,
     );

@@ -20,15 +20,17 @@ class _FakeVerifier extends DefenderVerifier {
   String? reject;
   final checked = <({String name, String version, bool strict})>[];
 
+  final signedAt = DateTime.utc(2026, 12, 12, 9, 30);
+
   @override
-  Future<String?> verify(
+  Future<DefenderCheck> check(
     String path, {
     required String fileName,
     required String version,
     bool strict = true,
   }) async {
     checked.add((name: fileName, version: version, strict: strict));
-    return reject;
+    return DefenderCheck(failure: reject, signedAt: signedAt);
   }
 }
 
@@ -571,6 +573,15 @@ void main() {
         (name: 'mpam-fe.exe', version: '1.465.64.0', strict: false),
         (name: 'mpam-d.exe', version: '1.465.67.0', strict: false),
       ]);
+    });
+
+    test('מועד החתימה של כל קובץ נשמר בכונן ונקרא ממנו', () async {
+      await mirror
+          .sync(archs: {DefenderArch.x64}, refreshDays: 7, isCancelled: never);
+      final saved = (await mirror.load())!.packages[DefenderArch.x64]!;
+      expect(saved.signedAt, verifier.signedAt);
+      expect(saved.delta!.signedAt, verifier.signedAt);
+      expect(saved.newestSignedAt, verifier.signedAt);
     });
 
     test('כתובת הורדה שאינה של מיקרוסופט — לא יורדת', () async {

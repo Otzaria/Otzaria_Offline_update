@@ -8,6 +8,7 @@ import 'package:launcher_app/src/defender/defender_installer.dart';
 import 'package:launcher_app/src/defender/defender_models.dart';
 import 'package:launcher_app/src/defender/defender_scanner.dart';
 import 'package:launcher_app/src/defender/defender_signature.dart';
+import 'package:launcher_app/src/services/app_logger.dart';
 import 'package:otzaria_downloads/otzaria_downloads.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
@@ -154,12 +155,14 @@ void main() {
     Directory? root,
     DefenderElevatedRunner? runElevated,
     int settleAttempts = 20,
+    int? fullSettleAttempts,
   }) =>
       DefenderInstaller(
         tempRoot: root ?? tempRoot,
         environment: const {'SystemRoot': r'C:\Windows'},
         verifier: verifier(),
         settleAttempts: settleAttempts,
+        fullSettleAttempts: fullSettleAttempts ?? settleAttempts,
         settleDelay: Duration.zero,
         runProcess: (exe, args, {environment}) => fakeProcess(exe, args),
         runElevated: runElevated ??
@@ -788,6 +791,89 @@ void main() {
       expect(regReads, 1 + 1 + 5);
     });
 
+    test('חבילה מלאה שנטענת לאט — ההמתנה הארוכה מספיקה', () async {
+      lagReads = 60;
+      final outcome = await build(fullSettleAttempts: 120).apply(plan);
+      expect(outcome, isA<DefenderUpdated>());
+    });
+
+    test('ברירת המחדל מחכה לחבילה מלאה דקה שלמה', () {
+      final real = DefenderInstaller(verifier: verifier());
+      expect(
+        real.settleDelay * real.fullSettleAttempts,
+        greaterThanOrEqualTo(const Duration(minutes: 1)),
+      );
+    });
+
+    test(
+      'העותק שנבדק נעול לשינוי, למחיקה ולהחלפה עד סוף ההרצה',
+      () async {
+        final attempts = <String>[];
+        await build(
+          runElevated: (exe, args, {rawLastArgument = false}) async {
+            final copy = File(
+              RegExp(r'/wait "([^"]+)"').firstMatch(args.last)!.group(1)!,
+            );
+            for (final (name, action) in [
+              ('write', () => copy.writeAsStringSync('evil')),
+              ('delete', copy.deleteSync),
+              ('rename', () => copy.renameSync('${copy.path}.x')),
+              ('moveDir', () => copy.parent.renameSync('${copy.parent.path}x')),
+            ]) {
+              try {
+                action();
+                attempts.add(name);
+              } on FileSystemException catch (_) {}
+            }
+            expect(copy.readAsStringSync(), startsWith('MZ'));
+            return ProcessResult(1, 1, '', '');
+          },
+        ).apply(plan);
+        expect(attempts, isEmpty);
+        expectTempClean();
+      },
+      skip: !Platform.isWindows,
+    );
+
+    for (final (code, inconclusive) in [
+      (0x80096010, false),
+      (0x800B0100, false),
+      (0x800B0111, false),
+      (0x800B010C, false),
+      (0x800B0101, true),
+      (0x800B0109, true),
+      (-2146762486, true),
+    ]) {
+      final hex = DefenderVerifier.hresult(code);
+      test('קוד $hex: בדיקה שלא הוכרעה=$inconclusive, ולא מורצת', () async {
+        signatures['mpam-fe.exe'] = DefenderSignatureReport(trustResult: code);
+        final outcome = await build().apply(plan);
+        expect(
+            (outcome as DefenderSignatureInvalid).inconclusive, inconclusive);
+        expect(elevated, isEmpty);
+      });
+    }
+
+    test('השגיאה המדויקת והסכומים הבודקים נרשמים ביומן', () async {
+      final log = await AppLogger.init(temp.path);
+      addTearDown(AppLogger.resetForTest);
+      signatures['mpam-fe.exe'] =
+          const DefenderSignatureReport(trustResult: 0x800B0101);
+      await build().apply(plan);
+      await File(fullSource).writeAsString('tampered!!');
+      await build().apply(plan);
+      await log.flush();
+
+      final text =
+          await File(p.join(temp.path, 'logs', 'launcher.log')).readAsString();
+      expect(text, contains('0x800B0101'));
+      expect(text, contains('clock='));
+      expect(
+        text,
+        contains('sha256=${sha256.convert(utf8.encode('tampered!!'))}'),
+      );
+    });
+
     test('קוד יציאה שאינו 0 — קריאה אחת, בלי המתנה', () async {
       elevatedExit = 7;
       await build().apply(plan);
@@ -970,6 +1056,29 @@ void main() {
         await verifier()
             .verify(exe, fileName: 'mpam-fe.exe', version: '1.465.64'),
         isNull,
+      );
+    });
+
+    test('שם מקורי חדש מתקבל לפי התיאור, אבל מלאה ויומי לא מתחלפות', () async {
+      Future<String?> verifyNamed(String name, String? description) {
+        signatures['mpam-fe.exe'] = DefenderSignatureReport(
+          trustResult: 0,
+          subject: subject,
+          root: root,
+          originalFilename: name,
+          fileDescription: description,
+          fileVersion: fullVersion,
+        );
+        return verifier()
+            .verify(exe, fileName: 'mpam-fe.exe', version: fullVersion);
+      }
+
+      const description = DefenderVerifier.packageDescription;
+      expect(await verifyNamed('renamed.exe', description), isNull);
+      expect(await verifyNamed('mpam-d.exe', description), isNotNull);
+      expect(
+        await verifyNamed('MsMpEng.exe', 'Antimalware Service Executable'),
+        isNotNull,
       );
     });
 

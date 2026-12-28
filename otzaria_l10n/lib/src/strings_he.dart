@@ -5727,6 +5727,16 @@ class _Defender extends DefenderStrings {
   @override
   String get applyFailedTitle => 'העדכון נכשל';
   @override
+  String get inconclusiveTitle => 'לא ניתן היה לאמת את הקובץ במחשב הזה';
+  @override
+  String get inconclusiveBody =>
+      'Windows לא הצליח לאשר שהקובץ הוא של מיקרוסופט, ולכן שום שלב בעדכון לא הורץ. ייתכן שהבעיה במחשב הזה ולא בקובץ, אבל אין לדעת זאת בוודאות: אל תריץ אותו ידנית. הפעל את המחשב מחדש ונסה שוב, ואם זה חוזר, שלח את יומן התוכנה.';
+  @override
+  String get clockBehindTitle => 'השעון במחשב הזה מפגר';
+  @override
+  String get clockBehindBody =>
+      'לפי השעון, התאריך כאן מוקדם ממועד הפרסום של העדכון שבכונן. זה לא מפריע לעדכון Defender, אבל כדאי לכוון את השעון.';
+  @override
   String get tamperTitle => 'הקובץ שבכונן לא הורץ';
   @override
   String get tamperBody =>

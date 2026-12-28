@@ -459,6 +459,70 @@ void main() {
       expect(find.text(t.applyUpdated('1.465.67.0')), findsOneWidget);
     });
 
+    testWidgets('בדיקה שלא הוכרעה: בלי להאשים בשינוי הקובץ', (tester) async {
+      await open(tester);
+      await tester.tap(key('defender.apply'));
+      await tester.pump();
+      defender.releaseApply(
+        const DefenderSignatureInvalid('0x800B0109', inconclusive: true),
+      );
+      await tester.pump();
+
+      expect(key('defender.apply.inconclusive'), findsOneWidget);
+      expect(key('defender.apply.tamper'), findsNothing);
+    });
+
+    testWidgets('חזרה לחלון אחרי עדכון ידני: המצב נקרא מחדש והכשל נעלם', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.tap(key('defender.apply'));
+      await tester.pump();
+      defender.releaseApply(const DefenderApplyFailed('x'));
+      await tester.pump();
+      expect(key('defender.apply.failed'), findsOneWidget);
+
+      Future<void> resume() async {
+        tester.binding
+          ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        await tester.pump();
+      }
+
+      final loads = defender.loads;
+      defender.isApplying = true;
+      await resume();
+      expect(defender.loads, loads, reason: 'לא קוראים באמצע עדכון');
+
+      defender.isApplying = false;
+      await resume();
+      expect(defender.loads, loads + 1);
+      expect(key('defender.apply.failed'), findsOneWidget);
+
+      defender.machineState = _machine('1.465.67.0');
+      await resume();
+      expect(key('defender.apply.failed'), findsNothing);
+    });
+
+    testWidgets('שעון שמפגר: הודעה, והעדכון נשאר פעיל', (tester) async {
+      final signed = DateTime.now().add(const Duration(days: 400));
+      fake(
+        package: DefenderPackage(
+          arch: DefenderArch.x64,
+          version: '1.465.64.0',
+          file: 'x',
+          sizeBytes: 1,
+          sha256: 'ab',
+          downloadedAt: signed,
+          signedAt: signed,
+        ),
+      );
+      await pumpScreen(tester, page());
+      expect(key('defender.clock'), findsOneWidget);
+      expect(pressed(tester, 'defender.apply'), isNotNull);
+    });
+
     testWidgets('כשל חלקי: שלב שהושלם ושלב שלא', (tester) async {
       await open(tester);
       await tester.tap(key('defender.apply'));

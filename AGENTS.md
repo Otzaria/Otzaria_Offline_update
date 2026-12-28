@@ -1114,7 +1114,9 @@ Microsoft republishes ~220 MB files 1–5 times daily, while bases roll every
 `defenderRefreshDays`, using the full package's base/engine for small deltas;
 a full-package response freezes deltas until the next full download.
 `DefenderVerifier` checks MZ and offline `WinVerifyTrust` before execution;
-success requires a registry re-read. `isDue` waits for metadata (§5.9).
+success requires a registry re-read. The timestamped signature does not depend on
+the machine clock (measured 2009–2036 on Windows 11). `isDue` waits for metadata
+(§5.9).
 
 ### 5.3 State that travels on the drive
 
@@ -2716,7 +2718,7 @@ verify something new.
 | `ZstdFileDecompressor` | Verified against real libzstd on Windows (`library_manager/test/zstd_file_decompressor_test.dart`) — **not** on a full ~1GB DB. `flutter test` never builds the plugin binary, so `_openLibrary` falls back to `ZSTD_LIBRARY_PATH` and then the system `libzstd`; the zstd tests load it through `nativeZstd()` (`test/support/zstd_fixtures.dart`), which skips without it unless `REQUIRE_NATIVE_ZSTD=1` — set on the Linux `analyze + native zstd (linux)` CI job, so there they run instead of skipping. Locally on macOS: `ZSTD_LIBRARY_PATH=/opt/homebrew/lib/libzstd.dylib` |
 | `LibraryUpdateApplier` on Windows | Not verified on real hardware (full ~1GB download, delta chains, the running-Otzaria probe) |
 | `RunningOtzariaLocator` FFI half (`QueryFullProcessImageNameW`), Windows `.db` picker filter | Not verified |
-| Microsoft Defender updates | Unit- and widget-tested. The PR author verified redirects, registry reads, signatures and scanning on Windows; no real offline installation/UAC flow was run. The documented verification-to-elevation TOCTOU window remains. |
+| Microsoft Defender updates | Unit- and widget-tested. The PR author verified redirects, registry reads, signatures and scanning on Windows; no real offline installation/UAC flow was run. The staged copies are held open without write/delete sharing from verification until the installer exits (tested on Windows with a fake elevated runner). |
 | Plugin store round trip | Unit-tested only — never a real `sync()` against `otzaria.org`, a USB trip, and `install-local` against a real Otzaria |
 | Existing custom-app detection (§5.7) | Unit- and widget-tested; real Windows registry, executable scan and version reader found an existing VS Code 1.144.1 from a record without detection rules or an install folder (2026-11-04). No install or launch; Zayit itself was not installed on the test machine. |
 | Launcher self-update | Dart side unit-tested end to end (GitHub client against a mock, mirror round trip, location fallbacks, a real swap in a temp dir asserting `OtzariaData/` survives); `stub.c` compiles clean at `/W4`. **Never run for real**: a published tag found by a shipped exe, the `--after-update=<pid>` wait, the re-extract over a live `app-files\`, the macOS bundle swap |

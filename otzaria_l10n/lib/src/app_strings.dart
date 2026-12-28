@@ -3040,6 +3040,12 @@ abstract class DefenderStrings {
   String get tamperTitle;
   String get tamperBody;
 
+  /// Windows לא הכריע לגבי החתימה, בניגוד ל-[tamperBody].
+  String get inconclusiveTitle;
+  String get inconclusiveBody;
+  String get clockBehindTitle;
+  String get clockBehindBody;
+
   // ── סריקה ────────────────────────────────────────────────────────────────
   String get scanSection;
   String get scanBody;

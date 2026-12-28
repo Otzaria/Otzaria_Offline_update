@@ -277,6 +277,15 @@ class DefenderModuleController extends ChangeNotifier
     return DefenderMirror.calendarDaysBetween(applied, now ?? DateTime.now());
   }
 
+  static const Duration _clockTolerance = Duration(days: 1);
+
+  /// שעון המחשב מראה זמן שלפני חתימת החבילה שבכונן, ולכן הוא בוודאות מפגר.
+  bool clockIsBehind({DateTime? now}) {
+    final signed = packageForThisMachine?.newestSignedAt;
+    return signed != null &&
+        (now ?? DateTime.now()).add(_clockTolerance).isBefore(signed);
+  }
+
   /// מה יורץ אם ילחצו עכשיו; `null` כשאין חבילה למחשב הזה.
   DefenderApplyPlan? get applyPlan {
     final package = packageForThisMachine;
@@ -329,8 +338,9 @@ class DefenderModuleController extends ChangeNotifier
     isApplying = true;
     notifyListeners();
     DefenderApplyOutcome outcome;
+    DefenderMachineState? before;
     try {
-      machineState = await _installer.machineState();
+      machineState = before = await _installer.machineState();
       outcome = serviceStopped
           ? DefenderApplyFailed(AppL10n.strings.defender.serviceStoppedBody)
           : await _installer.apply(applyPlan!);
@@ -341,9 +351,45 @@ class DefenderModuleController extends ChangeNotifier
     try {
       machineState = await _installer.machineState();
     } catch (_) {}
+    _logApply(package, before, outcome);
     isApplying = false;
     notifyListeners();
     return outcome;
+  }
+
+  /// היומן נוסע בכונן, והוא העדות היחידה למה שקרה במחשב המנותק.
+  void _logApply(
+    DefenderPackage package,
+    DefenderMachineState? before,
+    DefenderApplyOutcome outcome,
+  ) {
+    String state(DefenderMachineState? s) => s == null
+        ? 'unreadable'
+        : 'sig=${s.signatureVersion} base=${s.baseVersion} '
+            'engine=${s.engineVersion} service=${s.serviceRunning}';
+    final (failed, result) = switch (outcome) {
+      DefenderUpdated(:final version) => (false, 'updated $version'),
+      DefenderAlreadyCurrent() => (false, 'already current'),
+      DefenderDeclined() => (false, 'declined'),
+      DefenderDamaged(:final message) => (true, 'damaged: $message'),
+      DefenderSignatureInvalid(:final message, :final inconclusive) => (
+          true,
+          'signature (inconclusive=$inconclusive): $message',
+        ),
+      DefenderApplyFailed(:final message, :final exitCode) => (
+          true,
+          'failed (exit=$exitCode): $message',
+        ),
+    };
+    final line = '$result | '
+        'drive=${package.newestVersion} full=${package.version} '
+        'engine=${package.engineVersion} signedAt=${package.newestSignedAt} | '
+        'before: ${state(before)} | after: ${state(machineState)}';
+    if (failed) {
+      AppLogger.maybeInstance?.warn('עדכון Defender: $line');
+    } else {
+      AppLogger.maybeInstance?.info('עדכון Defender: $line');
+    }
   }
 
   /// לא זורקת: כל כשל חוזר כתוצאה.

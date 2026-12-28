@@ -11,6 +11,7 @@ import 'package:launcher_app/src/defender/defender_mirror.dart';
 import 'package:launcher_app/src/defender/defender_models.dart';
 import 'package:launcher_app/src/defender/defender_scanner.dart';
 import 'package:launcher_app/src/defender/defender_signature.dart';
+import 'package:launcher_app/src/services/app_logger.dart';
 import 'package:launcher_app/src/settings/app_settings.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_manager/otzaria_manager.dart' show OtzariaArch;
@@ -58,13 +59,13 @@ DefenderMachineState _state(String version, {String? engine}) =>
 /// גוף הקבצים בשרת המדומה אינו EXE; הבדיקה עצמה נבחנת בבדיקות המתקין.
 class _PassVerifier extends DefenderVerifier {
   @override
-  Future<String?> verify(
+  Future<DefenderCheck> check(
     String path, {
     required String fileName,
     required String version,
     bool strict = true,
   }) async =>
-      null;
+      const DefenderCheck();
 }
 
 class _FakeScanner extends DefenderScanner {
@@ -606,6 +607,44 @@ void main() {
       installer.machine = _state('1.400.0.0');
       await controller.load();
       expect(controller.daysSinceApplied(), isNull);
+    });
+
+    test('שעון מפגר מזוהה רק מול מועד חתימה, ומעבר ליום', () async {
+      final signed = DateTime.utc(2026, 12, 22, 13);
+      await controller.load();
+      expect(controller.clockIsBehind(now: DateTime.utc(2009)), isFalse,
+          reason: 'כונן ישן, בלי מועד חתימה');
+
+      final file = File(p.join(root, 'defender', 'defender.json'));
+      final json =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      ((json['packages'] as Map)['x64'] as Map)['signedAt'] =
+          signed.toIso8601String();
+      await file.writeAsString(jsonEncode(json));
+      await controller.load();
+
+      bool behind(Duration offset) =>
+          controller.clockIsBehind(now: signed.add(offset));
+      expect(behind(const Duration(days: 3)), isFalse);
+      expect(behind(const Duration(hours: -20)), isFalse);
+      expect(behind(const Duration(days: -2)), isTrue);
+    });
+
+    test('כל ניסיון עדכון נרשם ביומן עם קוד היציאה והגרסאות', () async {
+      final log = await AppLogger.init(root);
+      addTearDown(AppLogger.resetForTest);
+      installer
+        ..machine = _state('1.400.0.0')
+        ..outcome = const DefenderApplyFailed('boom', exitCode: 7);
+      await controller.load();
+      await controller.applyFromDrive();
+      await log.flush();
+
+      final text =
+          await File(p.join(root, 'logs', 'launcher.log')).readAsString();
+      expect(text, contains('failed (exit=7): boom'));
+      expect(text, contains('before: sig=1.400.0.0'));
+      expect(text, contains('drive=1.465.67.0'));
     });
 
     test('applyFromDrive לא זורקת כשהמתקין זורק', () async {
