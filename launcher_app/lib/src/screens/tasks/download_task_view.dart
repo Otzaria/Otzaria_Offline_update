@@ -24,6 +24,7 @@ class DownloadSnapshot {
     this.received,
     this.total,
     this.libraryProbe,
+    this.defenderBytes,
     this.others = const {},
     this.finished,
     this.stages = const {},
@@ -36,6 +37,9 @@ class DownloadSnapshot {
   final int? received;
   final int? total;
   final LibrarySizeProbe? libraryProbe;
+
+  /// הגודל שהתברר ל-Defender תוך כדי ההורדה; גובר על ההערכה שלפניה.
+  final int? defenderBytes;
 
   /// רכיבים שרצים לצד [current], עם החלק שהושלם בכל אחד.
   final Map<MirrorComponent, double?> others;

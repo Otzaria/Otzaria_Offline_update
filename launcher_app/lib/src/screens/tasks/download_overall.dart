@@ -64,6 +64,7 @@ class DownloadOverallMeter {
     final currentSizeUnknown = received != null && total == null;
     final expected = {
       ...expectedBytes,
+      if (s.defenderBytes case final bytes?) MirrorComponent.defender: bytes,
       if (s.libraryProbe?.bytes case final bytes?)
         MirrorComponent.library: bytes,
     };

@@ -99,28 +99,37 @@ class DefenderModuleController extends ChangeNotifier
   /// גודל חבילה מלאה כשאין בכונן חבילה קודמת שמעידה עליו.
   static const int assumedPackageBytes = 230 * 1000 * 1000;
 
-  /// גודל עדכון יומי כשאין בכונן עדכון קודם שמעיד עליו.
-  static const int assumedDeltaBytes = 30 << 20;
+  /// גודל עדכון יומי כשאין בכונן עדכון קודם שמעיד עליו (נמדד: 8.5MB).
+  static const int assumedDeltaBytes = 10 * 1000 * 1000;
 
-  /// הערכה למשקלי ההתקדמות בלבד; גודל חבילה קודמת אינו חסם לחבילה הבאה.
-  int downloadBytesEstimate(AppSettings settings, {DateTime? now}) {
+  /// הערכה למשקלי ההתקדמות בלבד. מלאה חוזרת רק עם בסיס או מנוע חדש, ו-
+  /// `deltaFrozen` הוא הסימן המוקדם היחיד לכך; אחרת [downloadRunBytes] מתקן.
+  int downloadBytesEstimate(AppSettings settings) {
     if (!_metadataLoaded) return 0;
-    final at = now ?? DateTime.now();
-    return [
-      for (final arch in selectedArchs(settings))
-        switch (_metadata?.packages[arch]) {
-          final package?
-              when !DefenderMirror.mayDownloadFull(
-                package,
-                settings.defenderRefreshDays,
-                at,
-              ) =>
-            package.delta?.sizeBytes ?? assumedDeltaBytes,
-          final package? => package.sizeBytes,
-          null => assumedPackageBytes,
-        },
-    ].fold(0, (sum, bytes) => sum + bytes);
+    return selectedArchs(settings)
+        .fold(0, (sum, a) => sum + _estimateOf(a, settings));
   }
+
+  int _estimateOf(DefenderArch arch, AppSettings settings) =>
+      switch (_metadata?.packages[arch]) {
+        final package?
+            when package.deltaFrozen &&
+                DefenderMirror.mayDownloadFull(
+                  package,
+                  settings.defenderRefreshDays,
+                  DateTime.now(),
+                ) =>
+          package.sizeBytes,
+        final package? => package.delta?.sizeBytes ?? assumedDeltaBytes,
+        null => assumedPackageBytes,
+      };
+
+  final Map<DefenderArch, int> _runBytes = {};
+
+  /// מה שההורדה הנוכחית (או האחרונה) מביאה: הגודל שהשרת דיווח, ועד אז הערכה.
+  int? get downloadRunBytes => _runBytes.isEmpty
+      ? null
+      : _runBytes.values.fold<int>(0, (sum, bytes) => sum + bytes);
 
   /// לא זורקת: כשל נשמר ב-[downloadError], וביטול חוזר ללא שגיאה.
   Future<void> download(
@@ -140,6 +149,10 @@ class DefenderModuleController extends ChangeNotifier
     downloadCause = null;
     downloadFraction = null;
     downloadStage = null;
+    _runBytes
+      ..clear()
+      ..addAll({for (final arch in archs) arch: _estimateOf(arch, settings)});
+    final seen = <(DefenderArch, DefenderPart), int>{};
     notifyListeners();
 
     double fractionOf(DefenderArch arch, double within) =>
@@ -172,6 +185,11 @@ class DefenderModuleController extends ChangeNotifier
           downloadStage = part == DefenderPart.full
               ? t.downloadingPackage(arch.fwlinkArch)
               : t.downloadingDelta(arch.fwlinkArch);
+          if (total > 0) {
+            seen[(arch, part)] = total;
+            _runBytes[arch] = (seen[(arch, DefenderPart.full)] ?? 0) +
+                (seen[(arch, DefenderPart.delta)] ?? 0);
+          }
           downloadFraction = fractionOf(
             arch,
             within(total > 0 ? (received / total).clamp(0.0, 1.0) : 0),
@@ -179,6 +197,9 @@ class DefenderModuleController extends ChangeNotifier
           notifyProgress();
         },
       );
+      for (final arch in archs) {
+        if (!seen.keys.any((key) => key.$1 == arch)) _runBytes[arch] = 0;
+      }
     } catch (e, st) {
       if (isCancelled()) {
         AppLogger.maybeInstance?.info('הורדת חתימות Defender בוטלה: $e');

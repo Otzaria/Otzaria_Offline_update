@@ -1067,6 +1067,10 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
     };
     final finished = s.finishedDownloads;
     final probe = s.library.downloadSizeProbe;
+    final defenderBytes = running.contains(MirrorComponent.defender) ||
+            finished.contains(MirrorComponent.defender)
+        ? s.defender.downloadRunBytes
+        : null;
     switch (current) {
       case MirrorComponent.app:
         return DownloadSnapshot(
@@ -1077,6 +1081,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           fraction: appFraction(),
           others: others,
           finished: finished,
+          defenderBytes: defenderBytes,
           stages: stages,
         );
       case MirrorComponent.library:
@@ -1087,6 +1092,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           fraction: s.library.downloadProgress,
           others: others,
           finished: finished,
+          defenderBytes: defenderBytes,
           stages: stages,
           localWork: s.library.downloadLocalWork,
         );
@@ -1097,6 +1103,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           fraction: s.plugins.syncProgress,
           others: others,
           finished: finished,
+          defenderBytes: defenderBytes,
           stages: stages,
         );
       case MirrorComponent.defender:
@@ -1105,10 +1112,15 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           fraction: s.defender.downloadFraction,
           others: others,
           finished: finished,
+          defenderBytes: defenderBytes,
           stages: stages,
         );
       case null:
-        return DownloadSnapshot(libraryProbe: probe, finished: finished);
+        return DownloadSnapshot(
+          libraryProbe: probe,
+          defenderBytes: defenderBytes,
+          finished: finished,
+        );
     }
   }
 

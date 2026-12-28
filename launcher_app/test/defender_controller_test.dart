@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -270,7 +271,7 @@ void main() {
         fractions.whereType<double>().every((f) => f >= 0 && f <= 1), isTrue);
   });
 
-  test('downloadBytesEstimate: חבילה חסרה, בתוך המרווח ואחריו', () async {
+  test('downloadBytesEstimate: מלאה רק כשחסרה, גם אחרי המרווח', () async {
     await controller.ensureLoaded();
     expect(
       controller.downloadBytesEstimate(enabled),
@@ -279,8 +280,32 @@ void main() {
 
     await controller.download(enabled, isCancelled: never);
     expect(controller.downloadBytesEstimate(enabled), 100);
-    final later = DateTime.now().add(const Duration(days: 8));
-    expect(controller.downloadBytesEstimate(enabled, now: later), 1000);
+    expect(controller.downloadRunBytes, 1100, reason: 'מלאה ועדכון יומי');
+
+    // המרווח עבר (הורדה מלאה "כל יום"), אבל אין בסיס או מנוע חדש.
+    final file = File(p.join(root, 'defender', 'defender.json'));
+    final json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+    ((json['packages'] as Map)['x64'] as Map)['downloadedAt'] =
+        DateTime.utc(2020).toIso8601String();
+    await file.writeAsString(jsonEncode(json));
+    await controller.load();
+    expect(controller.downloadBytesEstimate(enabled), 100);
+
+    // בסיס חדש כבר נראה בבדיקה קודמת: עכשיו המלאה באמת צפויה.
+    ((json['packages'] as Map)['x64'] as Map)['deltaFrozen'] = true;
+    await file.writeAsString(jsonEncode(json));
+    await controller.load();
+    expect(controller.downloadBytesEstimate(enabled), 1000);
+    expect(
+      controller.downloadBytesEstimate(
+        enabled.copyWith(defenderRefreshDays: 1 << 20),
+      ),
+      100,
+    );
+
+    await controller.download(enabled, isCancelled: never);
+    expect(controller.downloadFailed, isFalse);
+    expect(controller.downloadRunBytes, 0, reason: 'אין חדש, לא ירד דבר');
     expect(
       controller.downloadBytesEstimate(
         const AppSettings(defenderUpdates: true, defenderArm64: true),
