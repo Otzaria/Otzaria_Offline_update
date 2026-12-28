@@ -5686,7 +5686,18 @@ class _Defender extends DefenderStrings {
   @override
   String get applyButton => 'עדכון Defender';
   @override
-  String get applyRunning => 'מעדכן את החתימות של Defender…';
+  String get applyRunning =>
+      'מעדכן את החתימות של Defender. אם נפתח חלון הרשאה של Windows, אשר אותו; '
+      'אחר כך העדכון רץ ברקע, בלי חלון נוסף.';
+  @override
+  String applyExpected({required bool full}) => full
+      ? 'בדרך כלל זה נמשך ${_minutesRange(2, 5)}, לפי מהירות המחשב.'
+      : 'בדרך כלל זה נמשך עד דקה.';
+  @override
+  String applyElapsed(String elapsed) => 'עברו ${_ltr(elapsed)}';
+  @override
+  String get applySlow =>
+      'זה נמשך יותר מהרגיל, אבל העדכון עדיין רץ. אל תכבה את המחשב.';
   @override
   String get planOneStep => 'העדכון כולל שלב אחד:';
   @override
@@ -5702,7 +5713,7 @@ class _Defender extends DefenderStrings {
   @override
   String get stepFullTitle => 'מנוע הסריקה ובסיס החתימות';
   @override
-  String stepFullDetail(String size) => 'החבילה המלאה, כ-$size. נמשך בערך דקה.';
+  String stepFullDetail(String size) => 'החבילה המלאה, כ-$size.';
   @override
   String get stepDeltaTitle => 'העדכונים היומיים';
   @override

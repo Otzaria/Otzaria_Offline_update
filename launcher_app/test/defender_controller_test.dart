@@ -643,6 +643,7 @@ void main() {
       final text =
           await File(p.join(root, 'logs', 'launcher.log')).readAsString();
       expect(text, contains('failed (exit=7): boom'));
+      expect(text, contains(RegExp(r'took=\d+s')));
       expect(text, contains('before: sig=1.400.0.0'));
       expect(text, contains('drive=1.465.67.0'));
     });

@@ -3019,6 +3019,13 @@ abstract class DefenderStrings {
   String get applyBody;
   String get applyButton;
   String get applyRunning;
+
+  /// הזמן הרגיל, לפני ההרצה ובמהלכה.
+  String applyExpected({required bool full});
+
+  /// [elapsed] מגיע כ-`mm:ss`.
+  String applyElapsed(String elapsed);
+  String get applySlow;
   String get planOneStep;
   String get planTwoSteps;
   String get planWhyTwo;

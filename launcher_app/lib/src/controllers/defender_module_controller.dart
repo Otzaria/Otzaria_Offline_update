@@ -240,6 +240,19 @@ class DefenderModuleController extends ChangeNotifier
 
   DefenderMachineState? machineState;
   bool isApplying = false;
+
+  /// מונוטוני: Defender עצמו או המשתמש עשויים לתקן את השעון באמצע.
+  final Stopwatch _applyWatch = Stopwatch();
+
+  Duration applyElapsed() => _applyWatch.elapsed;
+
+  /// העדכון שרץ, או שיורץ, כולל את החבילה המלאה.
+  bool get applyIsFull => applyPlan?.needsFull ?? false;
+
+  /// עד כאן זה רגיל; אחריו המסך אומר שזה נמשך יותר, ולא שמשהו נכשל.
+  static Duration usualApplyTime({required bool full}) =>
+      Duration(minutes: full ? 5 : 1);
+
   bool isScanning = false;
   bool isStartingService = false;
 
@@ -336,6 +349,9 @@ class DefenderModuleController extends ChangeNotifier
       );
     }
     isApplying = true;
+    _applyWatch
+      ..reset()
+      ..start();
     notifyListeners();
     DefenderApplyOutcome outcome;
     DefenderMachineState? before;
@@ -351,6 +367,7 @@ class DefenderModuleController extends ChangeNotifier
     try {
       machineState = await _installer.machineState();
     } catch (_) {}
+    _applyWatch.stop();
     _logApply(package, before, outcome);
     isApplying = false;
     notifyListeners();
@@ -381,7 +398,7 @@ class DefenderModuleController extends ChangeNotifier
           'failed (exit=$exitCode): $message',
         ),
     };
-    final line = '$result | '
+    final line = '$result | took=${_applyWatch.elapsed.inSeconds}s | '
         'drive=${package.newestVersion} full=${package.version} '
         'engine=${package.engineVersion} signedAt=${package.newestSignedAt} | '
         'before: ${state(before)} | after: ${state(machineState)}';

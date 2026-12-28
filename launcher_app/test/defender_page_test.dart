@@ -92,6 +92,11 @@ class _FakeDefender extends DefenderModuleController {
   Object? removeError;
   DefenderMachineState? machineAfter;
   int serviceStarts = 0;
+  Duration elapsed = Duration.zero;
+
+  @override
+  Duration applyElapsed() => elapsed;
+
   Completer<DefenderServiceOutcome>? _service;
 
   Completer<DefenderApplyOutcome>? _apply;
@@ -435,6 +440,46 @@ void main() {
       expect(find.text(t.stepFullTitle), findsNothing);
       expect(find.text(t.stepDeltaTitle), findsOneWidget);
       expect(find.byType(StageRow), findsOneWidget);
+    });
+
+    testWidgets('זמן: צפוי לפני ההרצה, ובמהלכה צפוי ושחלף שמתעדכן', (
+      tester,
+    ) async {
+      await open(tester);
+      expect(find.text(t.applyExpected(full: true)), findsOneWidget);
+      expect(key('defender.apply.time'), findsNothing);
+
+      await tester.tap(key('defender.apply'));
+      await tester.pump();
+      expect(
+        find.text(
+          '${t.applyElapsed('00:00')} · ${t.applyExpected(full: true)}',
+        ),
+        findsOneWidget,
+      );
+
+      defender.elapsed = const Duration(seconds: 75);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining(t.applyElapsed('01:15')), findsOneWidget);
+
+      defender.elapsed = const Duration(minutes: 6);
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.text('${t.applyElapsed('06:00')} · ${t.applySlow}'),
+        findsOneWidget,
+      );
+
+      defender.releaseApply(const DefenderDeclined());
+      await tester.pump();
+      expect(key('defender.apply.time'), findsNothing);
+    });
+
+    testWidgets('עדכון יומי: הזמן הצפוי קצר', (tester) async {
+      await open(tester);
+      defender.machineState = _machine('1.465.10.0');
+      defender.notifyListeners();
+      await tester.pump();
+      expect(find.text(t.applyExpected(full: false)), findsOneWidget);
     });
 
     testWidgets('אחרי ההרצה: כל שלב מסומן כהושלם', (tester) async {

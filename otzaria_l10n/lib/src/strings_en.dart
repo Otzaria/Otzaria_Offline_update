@@ -6010,7 +6010,19 @@ class _Defender extends DefenderStrings {
   @override
   String get applyButton => 'Update Defender';
   @override
-  String get applyRunning => 'Updating the Defender definitions…';
+  String get applyRunning =>
+      'Updating the Defender definitions. If a Windows permission prompt opens, '
+      'approve it; the update then runs in the background with no other window.';
+  @override
+  String applyExpected({required bool full}) => full
+      ? 'It usually takes ${_minutesRange(2, 5)}, depending on the computer.'
+      : 'It usually takes up to a minute.';
+  @override
+  String applyElapsed(String elapsed) => '$elapsed elapsed';
+  @override
+  String get applySlow =>
+      'This is taking longer than usual, but the update is still running. Do '
+      'not turn the computer off.';
   @override
   String get planOneStep => 'The update has one step:';
   @override
@@ -6027,7 +6039,7 @@ class _Defender extends DefenderStrings {
   String get stepFullTitle => 'Scan engine and signature base';
   @override
   String stepFullDetail(String size) =>
-      'The full package, about $size. Takes about a minute.';
+      'The full package, about $size.';
   @override
   String get stepDeltaTitle => 'The daily updates';
   @override

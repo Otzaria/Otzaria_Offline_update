@@ -32,9 +32,14 @@ class StageClock {
 
   /// שם השלב ולצידו `mm:ss` שחלפו. אסור לקרוא כשאינו רץ.
   String text(String Function(String stage, String elapsed) format) {
-    final seconds = _now().difference(_start!).inSeconds;
+    return format(_base!, StageClock.format(_now().difference(_start!)));
+  }
+
+  /// `mm:ss`.
+  static String format(Duration elapsed) {
+    final seconds = elapsed.isNegative ? 0 : elapsed.inSeconds;
     final minutes = (seconds ~/ 60).toString().padLeft(2, '0');
     final rest = (seconds % 60).toString().padLeft(2, '0');
-    return format(_base!, '$minutes:$rest');
+    return '$minutes:$rest';
   }
 }

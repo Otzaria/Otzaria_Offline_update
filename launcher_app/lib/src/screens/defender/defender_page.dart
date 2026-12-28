@@ -13,6 +13,7 @@ import '../../services/timestamps.dart';
 import '../../theme/theme_exports.dart';
 import '../../widgets/screen_body.dart';
 import '../../widgets/widgets_exports.dart';
+import 'defender_apply_time.dart';
 
 /// "עדכון Defender": החבילה שבכונן מול מה שמותקן, העדכון, סריקת הכונן
 /// ומחיקת החבילות.
@@ -319,14 +320,22 @@ class _DefenderPageState extends State<DefenderPage> {
               _stepList(steps),
               const SizedBox(height: 12),
             ],
-            if (_c.isApplying)
+            if (_c.isApplying) ...[
               Text(
                 t.applyRunning,
                 style: AppTextStyles.rowSub.copyWith(
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
-              )
-            else
+              ),
+              const SizedBox(height: 4),
+              DefenderApplyTime(
+                key: const ValueKey('defender.apply.time'),
+                controller: _c,
+                style: AppTextStyles.rowTitle.copyWith(
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+            ] else
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: ActionButton.recommended(
@@ -387,6 +396,8 @@ class _DefenderPageState extends State<DefenderPage> {
           const SizedBox(height: 4),
           Text(t.planWhyTwo, style: style),
         ],
+        const SizedBox(height: 4),
+        Text(t.applyExpected(full: plan.needsFull), style: style),
         if (plan.fallback != null) ...[
           const SizedBox(height: 4),
           Text(
