@@ -3120,11 +3120,11 @@ void main() {
       test('כשל אחסון בסנכרון התוספים עצמו עוצר את תוכנת החנות', () async {
         final s = await fullSession();
         await waitFor(() => s.plugins.status != PluginsModuleStatus.loading);
-        engines.plugins.outcome = const PluginSyncOutcome(
+        engines.plugins.outcome = PluginSyncOutcome(
           catalog: PluginCatalog.empty,
           fetched: 0,
           skipped: 0,
-          storageFailure: StorageFullException(dir: 'E:'),
+          storageFailure: StorageFullException(dir: tempDir.path),
         );
         await s.downloadAll();
         expect(engines.plugins.syncCalls, 1);
@@ -3166,11 +3166,11 @@ void main() {
       test('כשל אחסון בסנכרון התוספים: כשל diskSpace על התוספים', () async {
         final s = await fullSession();
         await waitFor(() => s.plugins.status != PluginsModuleStatus.loading);
-        engines.plugins.outcome = const PluginSyncOutcome(
+        engines.plugins.outcome = PluginSyncOutcome(
           catalog: PluginCatalog.empty,
           fetched: 0,
           skipped: 0,
-          storageFailure: StorageFullException(dir: 'E:'),
+          storageFailure: StorageFullException(dir: tempDir.path),
         );
         await s.downloadAll();
         final t = task(s);
