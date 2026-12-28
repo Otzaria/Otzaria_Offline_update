@@ -919,8 +919,11 @@ void main() {
 
       test('היומי נכשל — מלאה ויומי בחלון נוסף, והצלחה', () async {
         deltaFailures = 1;
-        final outcome = await build(settleAttempts: 0).apply(plan);
+        final fallbacks = <DefenderApplyPlan>[];
+        final outcome = await build(settleAttempts: 0)
+            .apply(plan, onFallback: fallbacks.add);
 
+        expect(fallbacks.single.needsFull, isTrue);
         expect(outcome, isA<DefenderUpdated>());
         expect(
           (outcome as DefenderUpdated).results.map((r) => r.step.kind),

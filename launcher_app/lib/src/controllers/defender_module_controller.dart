@@ -89,6 +89,8 @@ class DefenderModuleController extends ChangeNotifier
   /// מקומי בלבד, בלי רשת: האם הגיע הזמן להוריד שוב.
   bool isDue(AppSettings settings, {DateTime? now}) {
     if (!settings.defenderUpdates || !_metadataLoaded) return false;
+    // התיקייה בשימוש; הכללה בתוכנית הייתה דוחה את כל ההורדה.
+    if (isApplying || isRemoving) return false;
     return DefenderMirror.isDue(
       metadata: _metadata,
       archs: selectedArchs(settings),
@@ -213,7 +215,9 @@ class DefenderModuleController extends ChangeNotifier
       downloadFraction = null;
       isDownloading = false;
     }
+    final before = packageForThisMachine?.newestVersion;
     await _reloadMetadata();
+    if (packageForThisMachine?.newestVersion != before) lastApply = null;
     notifyListeners();
   }
 
@@ -301,6 +305,7 @@ class DefenderModuleController extends ChangeNotifier
 
   /// מה יורץ אם ילחצו עכשיו; `null` כשאין חבילה למחשב הזה.
   DefenderApplyPlan? get applyPlan {
+    if (_runPlan case final plan?) return plan;
     final package = packageForThisMachine;
     if (package == null) return null;
     return DefenderApplyPlan.build(
@@ -310,6 +315,9 @@ class DefenderModuleController extends ChangeNotifier
     );
   }
 
+  /// התוכנית שרצה עכשיו: באמצע הריצה המחשב כבר מעודכן חלקית.
+  DefenderApplyPlan? _runPlan;
+
   /// הכונן מחזיק גרסה חדשה ממה שמותקן (או שהמותקן לא ידוע).
   bool get driveIsNewer => !(applyPlan?.isCurrent ?? true);
 
@@ -318,15 +326,41 @@ class DefenderModuleController extends ChangeNotifier
 
   /// קורא את הכונן, ואת מצב Defender רק כשיש בכונן חבילה למחשב הזה.
   Future<void> load() async {
+    if (isApplying) return;
     await _reloadMetadata();
     machineState =
         packageForThisMachine != null ? await _installer.machineState() : null;
+    _dropStaleResult();
     notifyListeners();
+  }
+
+  /// "עודכן" כשיש שוב מה לעדכן, או כשל כשכבר אין — מצב שהשתנה מאז.
+  void _dropStaleResult() {
+    if ((lastApply is DefenderUpdated) == driveIsNewer) lastApply = null;
   }
 
   Future<void> _reloadMetadata() async {
     _metadata = await _mirror.load();
     _metadataLoaded = true;
+  }
+
+  /// אפשר ללחוץ "עדכון" עכשיו. אינו תלוי בעדכון אוצריא: אין ביניהם קובץ משותף.
+  bool get canApply =>
+      driveIsNewer &&
+      !serviceStopped &&
+      !isStartingService &&
+      !isApplying &&
+      !isScanning &&
+      !isRemoving &&
+      !isDownloading;
+
+  /// התוצאה האחרונה, לדף ולמסך המשימה כאחד.
+  DefenderApplyOutcome? lastApply;
+
+  void clearLastApply() {
+    if (lastApply == null) return;
+    lastApply = null;
+    notifyListeners();
   }
 
   Future<DefenderApplyOutcome>? _applying;
@@ -335,17 +369,26 @@ class DefenderModuleController extends ChangeNotifier
   Future<DefenderApplyOutcome> applyFromDrive() =>
       _applying ??= _applyFromDrive().whenComplete(() => _applying = null);
 
+  DefenderApplyOutcome _finishApply(DefenderApplyOutcome outcome) {
+    isApplying = false;
+    _runPlan = null;
+    lastApply = outcome;
+    notifyListeners();
+    return outcome;
+  }
+
   Future<DefenderApplyOutcome> _applyFromDrive() async {
+    lastApply = null;
     if (isDownloading || isRemoving) {
-      return DefenderApplyFailed(
-        AppL10n.strings.defender.applyBlockedBusy,
+      return _finishApply(
+        DefenderApplyFailed(AppL10n.strings.defender.applyBlockedBusy),
       );
     }
     final package = packageForThisMachine;
     final path = package?.pathIn(_mirror.defenderDir);
     if (package == null || path == null) {
-      return DefenderApplyFailed(
-        AppL10n.strings.defender.noPackageForThisComputer,
+      return _finishApply(
+        DefenderApplyFailed(AppL10n.strings.defender.noPackageForThisComputer),
       );
     }
     isApplying = true;
@@ -359,7 +402,13 @@ class DefenderModuleController extends ChangeNotifier
       machineState = before = await _installer.machineState();
       outcome = serviceStopped
           ? DefenderApplyFailed(AppL10n.strings.defender.serviceStoppedBody)
-          : await _installer.apply(applyPlan!);
+          : await _installer.apply(
+              _runPlan = applyPlan!,
+              onFallback: (plan) {
+                _runPlan = plan;
+                notifyListeners();
+              },
+            );
     } catch (e, st) {
       AppLogger.maybeInstance?.error('עדכון Defender נכשל', e, st);
       outcome = DefenderApplyFailed(describeFailure(e));
@@ -369,9 +418,7 @@ class DefenderModuleController extends ChangeNotifier
     } catch (_) {}
     _applyWatch.stop();
     _logApply(package, before, outcome);
-    isApplying = false;
-    notifyListeners();
-    return outcome;
+    return _finishApply(outcome);
   }
 
   /// היומן נוסע בכונן, והוא העדות היחידה למה שקרה במחשב המנותק.

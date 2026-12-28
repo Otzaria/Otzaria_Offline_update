@@ -5699,6 +5699,13 @@ class _Defender extends DefenderStrings {
   String get applySlow =>
       'זה נמשך יותר מהרגיל, אבל העדכון עדיין רץ. אל תכבה את המחשב.';
   @override
+  String get taskOffer =>
+      'יש בכונן עדכון ל-Defender. אפשר להריץ אותו עכשיו, במקביל.';
+  @override
+  String get taskFailed => 'העדכון לא הושלם. הפרטים בדף של Defender.';
+  @override
+  String get homeApplying => 'מעדכן את Defender…';
+  @override
   String get planOneStep => 'העדכון כולל שלב אחד:';
   @override
   String get planTwoSteps => 'העדכון כולל שני שלבים:';

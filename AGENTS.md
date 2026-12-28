@@ -1117,6 +1117,9 @@ a full-package response freezes deltas until the next full download.
 success requires a registry re-read. The timestamped signature does not depend on
 the machine clock (measured 2009–2036 on Windows 11). `isDue` waits for metadata
 (§5.9).
+Applying shares no file with an Otzaria install or a library apply, so neither
+blocks the other: `homeTaskRunning` leaves Defender out, and the "update here" task
+screen carries `DefenderTaskCard`. `longTaskRunning` (exit, sleep, exe swap) keeps it.
 
 ### 5.3 State that travels on the drive
 

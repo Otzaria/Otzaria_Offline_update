@@ -1728,7 +1728,7 @@ void main() {
       _appSessionSource(),
       'Future<void> refreshFromKeyboard()',
     );
-    expect(body, contains('if (longTaskRunning || tasks.anyRunning) return;'));
+    expect(body, contains('if (homeTaskRunning || tasks.anyRunning) return;'));
     // גם הצעת הדיווחים אינה קופצת מעל מסך משימה.
     final offers = _appSessionSource().substring(
       _appSessionSource().indexOf('late final ReportOfferCoordinator _offers'),

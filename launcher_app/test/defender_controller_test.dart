@@ -23,6 +23,7 @@ class _FakeInstaller extends DefenderInstaller {
   DefenderMachineState? machine;
   DefenderApplyOutcome outcome = const DefenderDeclined();
   DefenderApplyPlan? appliedPlan;
+  void Function(DefenderApplyPlan plan)? onFallback;
   DefenderMachineState? machineAfter;
   Completer<void>? applyGate;
   DefenderServiceOutcome serviceOutcome = const DefenderServiceStarted();
@@ -41,8 +42,12 @@ class _FakeInstaller extends DefenderInstaller {
   }
 
   @override
-  Future<DefenderApplyOutcome> apply(DefenderApplyPlan plan) async {
+  Future<DefenderApplyOutcome> apply(
+    DefenderApplyPlan plan, {
+    void Function(DefenderApplyPlan plan)? onFallback,
+  }) async {
     appliedPlan = plan;
+    this.onFallback = onFallback;
     await applyGate?.future;
     machine = machineAfter ?? machine;
     return outcome;
@@ -537,6 +542,58 @@ void main() {
       expect(await applying, isA<DefenderUpdated>());
     });
 
+    test('התוכנית קבועה עד סוף הריצה, ומתחלפת רק בגיבוי', () async {
+      installer
+        ..machine = _state('1.400.0.0')
+        ..outcome = const DefenderUpdated('1.465.67.0', [])
+        ..applyGate = Completer<void>();
+      await controller.load();
+      final applying = controller.applyFromDrive();
+      await pumpEventQueue();
+      expect(controller.applyIsFull, isTrue);
+
+      // המלאה כבר חלה, והדף נפתח שוב באמצע.
+      installer.machine = _state('1.465.67.0');
+      await controller.load();
+      expect(controller.applyIsFull, isTrue);
+      expect(controller.driveIsNewer, isTrue);
+
+      final plan = installer.appliedPlan!;
+      installer.onFallback!(
+        DefenderApplyPlan(steps: [plan.steps.last], package: plan.package),
+      );
+      expect(controller.applyIsFull, isFalse);
+
+      installer.applyGate!.complete();
+      await applying;
+      expect(controller.driveIsNewer, isFalse);
+    });
+
+    test('תוצאה ישנה נעלמת כשהמצב השתנה מאז', () async {
+      installer
+        ..machine = _state('1.400.0.0')
+        ..machineAfter = _state('1.465.67.0')
+        ..outcome = const DefenderUpdated('1.465.67.0', []);
+      await controller.load();
+      await controller.applyFromDrive();
+      await controller.load();
+      expect(controller.lastApply, isA<DefenderUpdated>());
+
+      installer.machine = _state('1.400.0.0');
+      await controller.load();
+      expect(controller.lastApply, isNull);
+
+      installer
+        ..machineAfter = null
+        ..outcome = const DefenderApplyFailed('x');
+      await controller.applyFromDrive();
+      await controller.load();
+      expect(controller.lastApply, isA<DefenderApplyFailed>());
+      installer.machine = _state('1.465.67.0');
+      await controller.load();
+      expect(controller.lastApply, isNull, reason: 'עודכן מחוץ לתוכנה');
+    });
+
     test('applyFromDrive מעבירה למתקין את הקובץ שבכונן ומרעננת גרסה', () async {
       installer
         ..machine = _state('1.400.0.0')
@@ -549,6 +606,7 @@ void main() {
       final outcome = await controller.applyFromDrive();
 
       expect(outcome, isA<DefenderUpdated>());
+      expect(controller.lastApply, same(outcome));
       expect(applying, contains(true));
       expect(controller.isApplying, isFalse);
       final steps = installer.appliedPlan!.steps;
@@ -699,6 +757,9 @@ class _ThrowingInstaller extends DefenderInstaller {
   Future<DefenderMachineState?> machineState() async => null;
 
   @override
-  Future<DefenderApplyOutcome> apply(DefenderApplyPlan plan) async =>
+  Future<DefenderApplyOutcome> apply(
+    DefenderApplyPlan plan, {
+    void Function(DefenderApplyPlan plan)? onFallback,
+  }) async =>
       throw StateError('boom');
 }

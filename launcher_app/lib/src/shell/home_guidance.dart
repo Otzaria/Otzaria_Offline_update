@@ -210,7 +210,7 @@ class GuidanceFacts {
   final bool autoCheckUpdates;
   final bool isCheckingOnline;
 
-  /// הורדה, סנכרון, ייצוא, תוכנה מותאמת — `AppSession.longTaskRunning`.
+  /// הורדה, סנכרון, ייצוא, תוכנה מותאמת — `AppSession.homeTaskRunning`.
   final bool longTaskRunning;
 
   /// ההורדה לכונן היא המשימה היחידה, והיא ברקע: מה מותר להתקין כאן בינתיים —

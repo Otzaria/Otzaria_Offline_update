@@ -400,7 +400,11 @@ class DefenderInstaller {
 
   /// מאמת את כל קבצי [plan] ורק אז מריץ אותם, בחלון הרשאה אחד כשאפשר.
   /// כשהיומי לבדו לא חל, מנסה פעם אחת את [DefenderApplyPlan.fallback].
-  Future<DefenderApplyOutcome> apply(DefenderApplyPlan plan) async {
+  /// [onFallback] — התוכנית שרצה מעכשיו במקום [plan].
+  Future<DefenderApplyOutcome> apply(
+    DefenderApplyPlan plan, {
+    void Function(DefenderApplyPlan plan)? onFallback,
+  }) async {
     if (plan.isCurrent) {
       return DefenderAlreadyCurrent(plan.machine?.signatureVersion ?? '');
     }
@@ -414,6 +418,13 @@ class DefenderInstaller {
           outcome.results.isEmpty) {
         return outcome;
       }
+      onFallback?.call(
+        DefenderApplyPlan(
+          steps: fallback,
+          package: plan.package,
+          machine: plan.machine,
+        ),
+      );
       final retry = await _attempt(plan, fallback, temp);
       return retry is DefenderDeclined ? outcome : retry;
     } finally {

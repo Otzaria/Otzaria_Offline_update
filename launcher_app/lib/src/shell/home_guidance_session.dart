@@ -58,7 +58,7 @@ GuidanceFacts guidanceFactsFromSession(
     syncPlugins: settings.syncPlugins,
     autoCheckUpdates: settings.autoCheckUpdates,
     isCheckingOnline: s.isCheckingOnline,
-    longTaskRunning: s.longTaskRunning,
+    longTaskRunning: s.homeTaskRunning,
     hereDuringDownload: s.hereDuringDownload,
     installing: otzaria.status == OtzariaModuleStatus.installing ||
         library.status == LibraryModuleStatus.updating,

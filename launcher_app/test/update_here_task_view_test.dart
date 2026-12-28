@@ -98,6 +98,23 @@ void main() {
     expect(find.text('46% · ${t.libraryVersion(27)}'), findsOneWidget);
   });
 
+  testWidgets('מה שרץ במקביל מוצג בזמן ההתקנה ובסיום', (tester) async {
+    for (final name in ['instLib', 'instApp', 'installDone']) {
+      final view = taskScenario(name, calls: calls) as UpdateHereTaskView;
+      await pumpScreen(
+        tester,
+        UpdateHereTaskView(
+          task: view.task,
+          libraryProgress: view.libraryProgress,
+          librarySnapshot: view.librarySnapshot,
+          actions: view.actions,
+          alongside: const Text('במקביל'),
+        ),
+      );
+      expect(find.text('במקביל'), findsOneWidget, reason: name);
+    }
+  });
+
   testWidgets('אוצריא מעדכנת את הספרייה: הסבר, פס, "הפסק להמתין" ו"אל תנתק"',
       (tester) async {
     await show(tester, 'libByOtzaria');

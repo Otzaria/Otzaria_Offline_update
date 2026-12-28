@@ -46,6 +46,7 @@ import 'app_report/crash_prompt_dialog.dart';
 import 'custom_apps/custom_apps_manage_page.dart';
 import 'custom_apps/custom_apps_screen.dart';
 import 'defender/defender_page.dart';
+import 'defender/defender_task_card.dart';
 import 'error_reports_flow.dart';
 import 'help/help_page.dart';
 import 'home/home_page.dart';
@@ -580,6 +581,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           defenderUpdateVersion: Platform.isWindows && s.defender.driveIsNewer
               ? s.defender.packageForThisMachine?.newestVersion
               : null,
+          defenderApplying: s.defender.isApplying,
         );
       },
     );
@@ -840,13 +842,13 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           personalMachines: s.library.registeredMachines,
           onChoosePersonal: (personal) =>
               s.choosePersonalScope(personal: personal),
-          onRemoveMachine: s.longTaskRunning
+          onRemoveMachine: s.homeTaskRunning
               ? null
               : (key) => unawaited(s.forgetRegisteredMachine(key)),
-          onRegisterHere: s.longTaskRunning || s.otzaria.currentVersion == null
+          onRegisterHere: s.homeTaskRunning || s.otzaria.currentVersion == null
               ? null
               : _registerHere,
-          onAddMachine: s.longTaskRunning
+          onAddMachine: s.homeTaskRunning
               ? null
               : (name, version) =>
                   unawaited(s.registerMachineManually(name, version)),
@@ -1171,6 +1173,11 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
         final library = s.library;
         return UpdateHereTaskView(
           task: task,
+          alongside: DefenderTaskCard(
+            controller: s.defender,
+            downloadPending:
+                s.mirrorBeingWritten.contains(MirrorComponent.defender),
+          ),
           libraryProgress: library.progress,
           librarySnapshot: () => LibraryApplySnapshot(
             fraction: library.applyProgress,

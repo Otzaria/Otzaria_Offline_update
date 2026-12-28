@@ -6024,6 +6024,14 @@ class _Defender extends DefenderStrings {
       'This is taking longer than usual, but the update is still running. Do '
       'not turn the computer off.';
   @override
+  String get taskOffer =>
+      'The drive has a Defender update. You can run it now, in parallel.';
+  @override
+  String get taskFailed =>
+      'The update did not complete. See the Defender page for details.';
+  @override
+  String get homeApplying => 'Updating Defender…';
+  @override
   String get planOneStep => 'The update has one step:';
   @override
   String get planTwoSteps => 'The update has two steps:';
@@ -6038,8 +6046,7 @@ class _Defender extends DefenderStrings {
   @override
   String get stepFullTitle => 'Scan engine and signature base';
   @override
-  String stepFullDetail(String size) =>
-      'The full package, about $size.';
+  String stepFullDetail(String size) => 'The full package, about $size.';
   @override
   String get stepDeltaTitle => 'The daily updates';
   @override

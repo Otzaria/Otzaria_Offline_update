@@ -46,11 +46,12 @@ class DefenderPage extends StatefulWidget {
 }
 
 class _DefenderPageState extends State<DefenderPage> {
-  DefenderApplyOutcome? _applyResult;
   DefenderScanOutcome? _scanResult;
   late final AppLifecycleListener _lifecycle;
 
   DefenderModuleController get _c => widget.controller;
+
+  DefenderApplyOutcome? get _applyResult => _c.lastApply;
 
   bool get _windows => widget.isWindows ?? Platform.isWindows;
 
@@ -80,17 +81,12 @@ class _DefenderPageState extends State<DefenderPage> {
     await _c.load();
     if (!mounted || _c.driveIsNewer) return;
     if (_applyResult is DefenderUpdated) return;
-    setState(() => _applyResult = null);
+    _c.clearLastApply();
   }
 
   Future<void> _apply() async {
-    setState(() {
-      _applyResult = null;
-      _scanResult = null;
-    });
-    final outcome = await _c.applyFromDrive();
-    if (!mounted) return;
-    setState(() => _applyResult = outcome);
+    setState(() => _scanResult = null);
+    await _c.applyFromDrive();
   }
 
   Future<void> _startService() async {
@@ -108,10 +104,8 @@ class _DefenderPageState extends State<DefenderPage> {
   }
 
   Future<void> _scan() async {
-    setState(() {
-      _applyResult = null;
-      _scanResult = null;
-    });
+    setState(() => _scanResult = null);
+    _c.clearLastApply();
     final outcome = await _c.scan(
       DefenderModuleController.scanTargetFor(widget.scanPath),
     );
@@ -135,7 +129,7 @@ class _DefenderPageState extends State<DefenderPage> {
     try {
       await _c.removeFromDrive();
       if (!mounted) return;
-      setState(() => _applyResult = null);
+      _c.clearLastApply();
       UiSnack.showSuccess(t.removeDone);
     } catch (e) {
       if (!mounted) return;
@@ -279,12 +273,7 @@ class _DefenderPageState extends State<DefenderPage> {
   List<Widget> _applySection(BuildContext context) {
     final t = context.strings.defender;
     if (_c.packageForThisMachine == null) return const [];
-    final enabled = _c.driveIsNewer &&
-        !_c.serviceStopped &&
-        !_c.isStartingService &&
-        !_c.isApplying &&
-        !_c.isScanning &&
-        !widget.downloadPending;
+    final enabled = _c.canApply && !widget.downloadPending;
     return [
       SectionLabel(t.applySection),
       if (_c.clockIsBehind())

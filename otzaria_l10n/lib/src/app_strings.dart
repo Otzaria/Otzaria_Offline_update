@@ -3026,6 +3026,11 @@ abstract class DefenderStrings {
   /// [elapsed] מגיע כ-`mm:ss`.
   String applyElapsed(String elapsed);
   String get applySlow;
+
+  /// השורה שבמסך "עדכון כאן".
+  String get taskOffer;
+  String get taskFailed;
+  String get homeApplying;
   String get planOneStep;
   String get planTwoSteps;
   String get planWhyTwo;
