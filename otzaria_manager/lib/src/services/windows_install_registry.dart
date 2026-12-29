@@ -255,8 +255,9 @@ class WindowsInstallRegistry {
 
   /// תיקיית ההתקנה של רישום פתוח, או `null` כשאין תיקייה מוחלטת שקיימת.
   static String? _dirOf(int key) {
-    var dir = _readString(key, 'InstallLocation');
-    if (dir == null) {
+    // מתקיני Tauri עוטפים גם את InstallLocation במירכאות.
+    var dir = _readString(key, 'InstallLocation')?.replaceAll('"', '').trim();
+    if (dir == null || dir.isEmpty) {
       // גיבוי: המתקין רשם רק את פקודת ההסרה — ה-uninstaller יושב בתיקיית
       // ההתקנה עצמה, כך שהתיקייה שלו היא התשובה.
       final uninstall = executableOf(_readString(key, 'UninstallString'));

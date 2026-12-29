@@ -570,6 +570,28 @@ void main() {
       expect(p.basename(found!), 'myapp.exe');
     });
 
+    testWidgets('#507: קובץ ההתקנה שנשאר בתיקייה אינו קובץ ההרצה', (
+      tester,
+    ) async {
+      final dir = Directory(p.join(tempDir.path, 'Installed3'))
+        ..createSync(recursive: true);
+      for (final name in ['KleiKodeshSetup.exe', 'כתבי הקודש.exe']) {
+        File(p.join(dir.path, name)).writeAsStringSync('x');
+      }
+
+      final found = await tester.runAsync(
+        () => CustomAppsController.findInstalledExe(
+          dir.path,
+          InstallLearner.nameHintsFor(
+            name: 'KleiKodeshProject',
+            installerFileName: 'KleiKodeshSetup-v11.2.0.exe',
+          ),
+          platform: OtzariaTargetPlatform.windows,
+        ),
+      );
+      expect(p.basename(found!), 'כתבי הקודש.exe');
+    });
+
     test('כללים שנלמדו ולא נשמרו נרשמים כאזהרה בלוג', () async {
       AppLogger.resetForTest();
       final logger = await AppLogger.init(tempDir.path);

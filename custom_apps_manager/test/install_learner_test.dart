@@ -925,6 +925,122 @@ void main() {
     });
   });
 
+  group('רגרסיה #507: DisplayName עברי ושם ריפו לועזי', () {
+    const setup = 'OtzariaResponsa-Setup-0.8.3.exe';
+    final hints = InstallLearner.nameHintsFor(
+      name: 'otzaria-responsa-plugin',
+      repo: 'otzaria-responsa-plugin',
+      installerFileName: setup,
+    );
+
+    test('עדכון של תוכנה מותקנת נלמד לפי שם המפתח', () async {
+      final dir = p.join(tempMirrorRoot(), 'OtzariaResponsa');
+      final now = [
+        entry('Other', 'תוכנה אחרת'),
+        entry('OtzariaResponsa', 'שירות בר אילן לאוצריא', installDir: dir),
+      ];
+      final learned = await learnerWith(
+        rounds: [now],
+        exe: 'responsa_helper.exe',
+      ).learn(
+        descriptor: descriptor(name: 'otzaria-responsa-plugin'),
+        before: now,
+        installerFileName: setup,
+      );
+
+      expect(learned.installDir, dir);
+      expect(learned.rules?.exeName, 'responsa_helper.exe');
+      expect(
+        RegistryDisplayNamePattern.matches(
+          learned.rules?.registryDisplayName ?? '',
+          'שירות בר אילן לאוצריא',
+        ),
+        isTrue,
+      );
+    });
+
+    test('המפתח הוא תחילית של שם הריפו', () {
+      final now = [entry('KleiKodesh', 'כלי קודש'), entry('Klei', 'כלי')];
+      final kleiHints = InstallLearner.nameHintsFor(
+        name: 'KleiKodeshProject',
+        repo: 'KleiKodeshProject',
+      );
+      expect(
+        InstallLearner.pickEntry(now, now, kleiHints)?.keyName,
+        'KleiKodesh',
+      );
+    });
+
+    test('הסיומת ש-Inno מוסיף למפתח אינה מפריעה', () {
+      final now = [entry('OtzariaResponsa_is1', 'שירות בר אילן')];
+      expect(InstallLearner.pickEntry(now, now, hints), same(now.single));
+    });
+
+    test('מפתח של תוכנה עם שם לועזי אינו עדות', () {
+      final npp = entry('Notepad++', 'Notepad++ (64-bit x64)');
+      final born = entry('{G}_is1', 'עורך הטקסט');
+      expect(
+        InstallLearner.pickEntry([npp], [npp], ['notepadnext']),
+        isNull,
+      );
+      expect(
+        InstallLearner.pickEntry([npp, born], [npp], ['notepadnext']),
+        same(born),
+      );
+    });
+
+    test('רישום שנולד גובר על מפתח של רישום שלא זז', () {
+      final old = entry('KleiKodesh', 'כלי קודש');
+      final born = entry('{W}', 'יישומון');
+      expect(
+        InstallLearner.pickEntry([old, born], [old], ['kleikodeshwidget']),
+        same(born),
+      );
+    });
+
+    test('מפתח תואם שנולד או שהשתנה נבחר', () {
+      final old = entry('KleiKodesh', 'כלי קודש');
+      final updated = entry('KleiKodesh', 'כלי קודש 2');
+      final other = entry('{C}', 'רכיב נלווה');
+      const names = ['kleikodeshproject'];
+      expect(
+        InstallLearner.pickEntry([old, other], [], names),
+        same(old),
+      );
+      expect(
+        InstallLearner.pickEntry([updated, other], [old], names),
+        same(updated),
+      );
+    });
+
+    test('שני מפתחות תואמים בתיקיות שונות — עמום', () {
+      final now = [
+        entry('KleiKodesh', 'כלי קודש', installDir: 'a'),
+        entry('KleiKodesh_is1', 'כלי קודש', installDir: 'b'),
+      ];
+      expect(
+        InstallLearner.pickEntry(now, now, ['kleikodeshproject']),
+        isNull,
+      );
+    });
+
+    test('התאמת DisplayName קודמת להתאמת מפתח באותו רמז', () {
+      final now = [entry('MyApp', 'תוכנה אחרת'), entry('{A}', 'MyApp 1.0')];
+      expect(InstallLearner.pickEntry(now, now, ['myapp'])?.keyName, '{A}');
+    });
+
+    test('מפתח שרק מכיל מילה מהשם, או שהוא "Otzaria", אינו זהות', () {
+      final now = [
+        entry('SomePluginHost', 'מארח'),
+        entry('Otzaria', 'ספרייה'),
+      ];
+      expect(
+        InstallLearner.pickEntry(now, now, [...hints, 'otzariaforum']),
+        isNull,
+      );
+    });
+  });
+
   group('מה לא נדרס', () {
     test('שם קובץ הרצה שהמשתמש מילא אינו מוחלף', () async {
       final dir = p.join(tempMirrorRoot(), 'MyApp');

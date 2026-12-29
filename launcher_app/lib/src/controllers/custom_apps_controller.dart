@@ -294,6 +294,11 @@ class CustomAppsController extends ChangeNotifier
   }) =>
       OtzariaAppLocator(platform: platform).findIn(
         dir,
+        // KleiKodeshSetup.exe נשאר בתיקיית ההתקנה ואינו התוכנה.
+        accept: (candidate) => !p
+            .basenameWithoutExtension(candidate)
+            .toLowerCase()
+            .endsWith('setup'),
         nameMatches: (candidate) => _nameMatchesHint(candidate, nameHints),
       );
 

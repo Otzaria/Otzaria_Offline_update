@@ -1981,6 +1981,11 @@ load-bearing details:
   the program's own updated entry. The name match runs both ways (`KleiKodesh` is a
   prefix of the repo hint `kleikodeshproject`), but the reverse direction counts only
   as a prefix covering more than half the hint, or `Git` would match `digital`.
+  The registry **key name** counts too, by that prefix rule only and only under a
+  `DisplayName` with no Latin letters (#507): a Hebrew `DisplayName` shares no word
+  with the repo name the form fills in (`OtzariaResponsa` is "שירות בר אילן לאוצריא"),
+  so every update waited 60s and learned nothing. A key match on an untouched entry
+  ranks below a single born one.
 - **Exit code 0 does not mean the install finished.** Inno's `setup.exe` extracts a
   temp copy and launches a second process (certainly when it elevates), so the entry
   can be written after the process we ran returned. Hence a **bounded re-poll** (60s,
