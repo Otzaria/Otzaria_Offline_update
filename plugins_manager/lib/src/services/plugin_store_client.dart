@@ -7,6 +7,15 @@ import 'package:otzaria_downloads/otzaria_downloads.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 
+import '../models/store_plugin.dart';
+import 'plugin_version_compare.dart';
+
+typedef OfflinePluginCatalog = ({
+  List<Map<String, dynamic>> plugins,
+  Set<String> onlineOnlyIds,
+  Map<String, Set<String>> onlineOnlyVersions,
+});
+
 /// שם ותוסף שהוסקו לנכס שירד.
 class DownloadedAsset {
   const DownloadedAsset({
@@ -51,17 +60,91 @@ class PluginStoreClient {
   ///
   /// הרשימה מגיעה כשהיא כבר ממוינת: התוספים הנבחרים (`isPinned`) ראשונים
   /// בסדר האצירה של האתר, ואחריהם השאר מהחדש לישן. הסדר נשמר כמות שהוא.
-  Future<List<Map<String, dynamic>>> fetchCatalog() async {
+  Future<List<Map<String, dynamic>>> fetchCatalog() async =>
+      (await fetchCatalogSplit()).plugins;
+
+  /// [fetchCatalog] ולצדו מזהי התוספים שאינם עובדים בלי רשת — הם אינם מגיעים
+  /// לכונן, ולכן כל קורא רואה אתר בלעדיהם.
+  Future<OfflinePluginCatalog> fetchCatalogSplit() async {
     final strings = AppL10n.strings.pluginsDomain;
     final decoded = await _getJson('/api/plugins', strings.whatPluginList);
     if (decoded is! List) {
       throw PluginStoreException(strings.responseNotPluginList);
     }
-    return decoded
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList(growable: false);
+    final plugins = <Map<String, dynamic>>[];
+    final onlineOnlyIds = <String>{};
+    final onlineOnlyVersions = <String, Set<String>>{};
+    for (final raw in decoded.whereType<Map>()) {
+      final plugin = Map<String, dynamic>.from(raw);
+      final id = plugin['id'];
+      final latestOnline = _onlineOnly(plugin);
+      final builds = plugin['versions'];
+      final offline = <Map>[];
+      final blocked = <String>{};
+      if (builds is List) {
+        for (final build in builds.whereType<Map>()) {
+          final version = build['version'];
+          if (version is! String || version.isEmpty) continue;
+          if (_onlineOnly(build) ||
+              (latestOnline &&
+                  (build['isLatest'] == true ||
+                      version == plugin['version']))) {
+            blocked.add(version);
+          } else {
+            offline.add(build);
+          }
+        }
+      }
+      // מתקיני השירות באתר שייכים רק לבילד החי.
+      if (latestOnline && (offline.isEmpty || plugin['hasService'] == true)) {
+        if (id is String && StorePlugin.isValidId(id)) onlineOnlyIds.add(id);
+        continue;
+      }
+      if (blocked.isNotEmpty) plugin['versions'] = offline;
+      if (latestOnline) {
+        final best = offline.reduce((a, b) => comparePluginVersions(
+                    a['version'] as String, b['version'] as String) >=
+                0
+            ? a
+            : b);
+        for (final key in _selectedBuildFields) {
+          plugin[key] = best[key];
+        }
+        if (raw['version'] case final String version) blocked.add(version);
+      }
+      if (id is String && blocked.isNotEmpty) onlineOnlyVersions[id] = blocked;
+      plugins.add(plugin);
+    }
+    final visibleDirs = {
+      for (final plugin in plugins)
+        if (plugin['id'] case final String id) _directoryKey(id),
+    };
+    onlineOnlyIds.removeWhere((id) => visibleDirs.contains(_directoryKey(id)));
+    return (
+      plugins: plugins,
+      onlineOnlyIds: onlineOnlyIds,
+      onlineOnlyVersions: onlineOnlyVersions
+    );
   }
+
+  // כשאין סימון מפורש, נתוני אתר ישן ממשיכים לעבוד.
+  static bool _onlineOnly(Map plugin) =>
+      plugin['requiresNetwork'] == true && plugin['worksOffline'] == false;
+
+  static String _directoryKey(String id) =>
+      id.toLowerCase().replaceFirst(RegExp(r'\.+$'), '');
+
+  static const _selectedBuildFields = [
+    'version',
+    'status',
+    'compatibleWith',
+    'maxAppVersion',
+    'requiresNetwork',
+    'worksOffline',
+    'pluginFileSize',
+    'downloadUrl',
+    'supportsDirectInstall',
+  ];
 
   /// שולף את דף הבית האצור של החנות — טקסטים, תוספים נבחרים וסיכומי
   /// הקטגוריות, הכול בקריאה אחת.

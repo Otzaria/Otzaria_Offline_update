@@ -17,6 +17,7 @@ import 'plugin_build_check.dart';
 import 'plugin_compatibility.dart';
 import 'plugin_manifest_reader.dart';
 import 'plugin_mirror_store.dart';
+import 'plugin_service_mirror.dart';
 import 'plugin_store_client.dart';
 
 /// מסנכרן את הקטלוג מהאתר אל המראה המקומית — פורט של `syncNow` מחנות
@@ -79,9 +80,12 @@ class PluginMirrorSync {
       ),
     );
 
-    final remote = await client.fetchCatalog();
+    final (plugins: remote, :onlineOnlyIds, :onlineOnlyVersions) =
+        await client.fetchCatalogSplit();
     final previousCatalog = await store.load();
-    if (remote.isEmpty && previousCatalog.plugins.isNotEmpty) {
+    if (remote.isEmpty &&
+        onlineOnlyIds.isEmpty &&
+        previousCatalog.plugins.isNotEmpty) {
       throw StateError(strings.syncEmptyCatalogRejected);
     }
     final existing = {
@@ -254,11 +258,8 @@ class PluginMirrorSync {
       home: structure.home,
     );
     Future<PluginCatalog> saveMerged() async {
-      var merged = _mergeConcurrentAdditions(
-        built,
-        previousCatalog,
-        await store.load(),
-      );
+      final latest = await store.load();
+      var merged = _mergeConcurrentAdditions(built, previousCatalog, latest);
       if (!partial && !cancelRequested()) {
         final cleaned = <StorePlugin>[
           for (final plugin in merged.plugins)
@@ -268,7 +269,7 @@ class PluginMirrorSync {
               plugin
             else
               await _pruneSupersededBuilds(
-                plugin,
+                _withoutOnlineFiles(plugin, onlineOnlyVersions[plugin.id]),
                 existing[plugin.id],
                 appVersions,
                 now,
@@ -283,7 +284,22 @@ class PluginMirrorSync {
           );
         }
       }
+      if ((partial || cancelRequested()) && onlineOnlyIds.isNotEmpty) {
+        merged = PluginCatalog(
+          lastSync: merged.lastSync,
+          plugins: [
+            ...merged.plugins,
+            ...latest.plugins
+                .where((plugin) => onlineOnlyIds.contains(plugin.id)),
+          ],
+          categories: merged.categories,
+          home: merged.home,
+        );
+      }
       await store.save(merged);
+      if (!partial && !cancelRequested()) {
+        await _removeFiles(onlineOnlyIds, cancelRequested);
+      }
       for (final plugin in merged.plugins) {
         if (plugin.hasValidId) await store.syncTrustSidecars(plugin);
       }
@@ -333,7 +349,7 @@ class PluginMirrorSync {
       incompleteMedia: incompleteMedia,
       storageFailure: storageFailure,
       versionMismatches: versionMismatches,
-      cancelled: cancelled,
+      cancelled: cancelled || cancelRequested(),
       filteredOut: [
         for (final plan in plans)
           if (plan.plugin.filteredOut) plan.plugin.name,
@@ -344,6 +360,56 @@ class PluginMirrorSync {
             '${plan.plugin.name} (${plan.plugin.lowestSupportedApp ?? '?'})',
       ],
     );
+  }
+
+  static StorePlugin _withoutOnlineFiles(
+      StorePlugin plugin, Set<String>? blocked) {
+    if (blocked == null) return plugin;
+    return plugin.copyWith(localFiles: {
+      for (final file in plugin.localFiles.entries)
+        if (!blocked.contains(file.key)) file.key: file.value,
+    });
+  }
+
+  Stream<Directory> _ownedDirectories(Set<String> pluginIds) async* {
+    if (pluginIds.isEmpty) return;
+    for (final root in [
+      store.filesDir,
+      PluginServiceMirror(store).servicesDir
+    ]) {
+      try {
+        if (await FileSystemEntity.type(root, followLinks: false) !=
+            FileSystemEntityType.directory) {
+          continue;
+        }
+        await for (final entry in Directory(root).list(followLinks: false)) {
+          if (entry is Directory &&
+              pluginIds.contains(p.basename(entry.path))) {
+            yield entry;
+          }
+        }
+      } on FileSystemException {
+        // הכונן יכול להתנתק באמצע הסנכרון.
+      }
+    }
+  }
+
+  /// אילו מ-[pluginIds] עדיין תופסים מקום בכונן.
+  Future<Set<String>> idsWithFiles(Set<String> pluginIds) async => {
+        await for (final directory in _ownedDirectories(pluginIds))
+          p.basename(directory.path),
+      };
+
+  Future<void> _removeFiles(
+      Set<String> pluginIds, bool Function() cancelled) async {
+    await for (final directory in _ownedDirectories(pluginIds)) {
+      if (cancelled()) return;
+      try {
+        await directory.delete(recursive: true);
+      } on FileSystemException {
+        // קובץ נעול — הסנכרון הבא מנסה שוב.
+      }
+    }
   }
 
   /// קטגוריות החנות כפי שהסנכרון מחשב אותן, בלי לכתוב דבר. כשל אינו זורק:

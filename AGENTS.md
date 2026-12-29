@@ -1724,6 +1724,13 @@ and falls back to x64 only when the installed exe is not ARM64 (PE header).
 
 ### 5.6 Plugins
 
+**Filter network-only builds before choosing a compatible plugin version.**
+The website marks the live and archived builds separately (#492); filtering the
+whole plugin would drop offline-capable builds still used by older Otzaria.
+An absent `worksOffline` keeps legacy data. Remove files only after the catalog
+commits, outside partial or cancelled syncs. `PluginStoreClient.fetchCatalogSplit`,
+`PluginMirrorSync`.
+
 **Install-state matching uses `manifestId`, not the catalog `id`.**
 `/api/plugins` gives the website's id; installed folders use the manifest id.
 `manifestId` comes from website `pluginUid`, or a downloaded archive's
