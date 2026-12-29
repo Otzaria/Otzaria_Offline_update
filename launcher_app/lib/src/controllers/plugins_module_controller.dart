@@ -1194,6 +1194,33 @@ class PluginsModuleController extends ChangeNotifier
   bool canDirectInstall(StorePlugin plugin) =>
       targetOf(plugin)?.supportsDirectInstall ?? plugin.supportsDirectInstall;
 
+  /// בילד מההיסטוריה שיש טעם להציע: בכונן, תואם, אינו ה-[targetOf], ואוצריא
+  /// תקבל אותו — היא דוחה גרסה ישנה מהמותקנת.
+  bool canInstallStored(StorePlugin plugin, PluginVersionEntry entry) {
+    if (!_isStoredAlternative(plugin, entry)) return false;
+    final installed = installedVersionOf(plugin);
+    return installed == null ||
+        comparePluginVersions(entry.version, installed) > 0;
+  }
+
+  /// יש בכונן בילד ישן שלא מוצע רק כי המותקן חדש ממנו.
+  bool hasStoredOlderThanInstalled(StorePlugin plugin) {
+    final installed = installedVersionOf(plugin);
+    return installed != null &&
+        plugin.versions.any((entry) =>
+            _isStoredAlternative(plugin, entry) &&
+            comparePluginVersions(entry.version, installed) < 0);
+  }
+
+  bool _isStoredAlternative(StorePlugin plugin, PluginVersionEntry entry) =>
+      // שער השירות ומידע השירות שבכונן שייכים לבילד הראשי בלבד.
+      !plugin.hasService &&
+      plugin.localFileFor(entry.version) != null &&
+      entry.version != targetOf(plugin)?.version &&
+      entry.supportsDirectInstall &&
+      !isDevelopmentInOtzaria(plugin) &&
+      isCompatibleWithApp(entry, appVersion);
+
   String suggestedFileName(StorePlugin plugin) =>
       _manager.suggestedFileName(plugin, appVersion: appVersion);
 
@@ -1242,7 +1269,14 @@ class PluginsModuleController extends ChangeNotifier
       _savingCopies > 0 ||
       _exportRun != null;
 
-  Future<PluginInstallResult> directInstall(StorePlugin plugin) async {
+  Future<PluginInstallResult> directInstall(StorePlugin plugin) =>
+      _directInstall(plugin, null);
+
+  /// [version] `null` = הבילד שהחנות מציעה; אחרת בילד מסוים שכבר בכונן.
+  Future<PluginInstallResult> _directInstall(
+    StorePlugin plugin,
+    String? version,
+  ) async {
     // Older portable runners forward links to the user folder (#196).
     if (Platform.isWindows &&
         appVersion != null &&
@@ -1260,14 +1294,20 @@ class PluginsModuleController extends ChangeNotifier
     }
     final handedOffAt = DateTime.now();
     var current = plugin;
-    final result = await _manager.directInstall(
-      plugin,
-      appVersion: appVersion,
-      onPluginUpdated: (updated) {
-        current = updated;
-        _replacePlugin(updated);
-      },
-    );
+    final result = version != null
+        ? await _manager.installStoredVersion(
+            plugin,
+            version,
+            appVersion: appVersion,
+          )
+        : await _manager.directInstall(
+            plugin,
+            appVersion: appVersion,
+            onPluginUpdated: (updated) {
+              current = updated;
+              _replacePlugin(updated);
+            },
+          );
     if (result.success) {
       watchForInstall(
         current,
@@ -1292,7 +1332,7 @@ class PluginsModuleController extends ChangeNotifier
 
   /// [directInstall] עם סימון "בשליחה" עד שהמסירה חוזרת; חריגה היא כישלון של
   /// התוסף הזה. מסירה של תוסף שכבר בשליחה מצטרפת אליה.
-  Future<PluginInstallResult> deliver(StorePlugin plugin) {
+  Future<PluginInstallResult> deliver(StorePlugin plugin, {String? version}) {
     if (_delivering[plugin.id] case final running?) return running;
     if (_closing) return Future.value(const PluginInstallResult.failure(null));
     // מסירה עשויה גם להוריד קובץ חסר אל המראה — ולכן לא באמצע העתקה.
@@ -1301,7 +1341,8 @@ class PluginsModuleController extends ChangeNotifier
     if (blocked != null) {
       return Future.value(PluginInstallResult.failure(blocked));
     }
-    final run = _delivering[plugin.id] = _deliver(plugin).whenComplete(() {
+    final run =
+        _delivering[plugin.id] = _deliver(plugin, version).whenComplete(() {
       _delivering.remove(plugin.id);
       _signalIdle();
       if (!isDisposed) notifyListeners();
@@ -1310,9 +1351,14 @@ class PluginsModuleController extends ChangeNotifier
     return run;
   }
 
-  Future<PluginInstallResult> _deliver(StorePlugin plugin) async {
+  Future<PluginInstallResult> _deliver(
+    StorePlugin plugin,
+    String? version,
+  ) async {
     try {
-      return await directInstall(plugin);
+      return version == null
+          ? await directInstall(plugin)
+          : await _directInstall(plugin, version);
     } catch (error, stackTrace) {
       AppLogger.instance.error(
         'מסירת ${plugin.name} לאוצריא נכשלה',

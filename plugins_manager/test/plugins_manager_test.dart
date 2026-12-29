@@ -233,6 +233,59 @@ void main() {
     });
   });
 
+  group('installStoredVersion', () {
+    test('בילד ישן שבכונן מגיע למסירה', () async {
+      var reachedInstall = false;
+      final entry = withLocalFile();
+
+      await expectLater(
+        PluginsManager(
+          resolveMirrorDir: () async => temp.path,
+          resolvePluginsDir: () async => temp.path,
+          otzariaLaunchPath: () async {
+            reachedInstall = true;
+            throw const _StopBeforeLaunch();
+          },
+        ).installStoredVersion(entry, '1.0.0'),
+        throwsA(isA<_StopBeforeLaunch>()),
+      );
+      expect(reachedInstall, isTrue);
+    });
+
+    test('קובץ פגום נדחה', () async {
+      final entry = withLocalFile();
+      File(store.absolutePath(entry.anyLocalFile!.relativePath))
+          .writeAsStringSync('x');
+
+      final result = await manager().installStoredVersion(entry, '1.0.0');
+
+      expect(result.error, strings.localPluginFileCorrupt);
+    });
+
+    test('גרסה שאינה בקטלוג נדחית', () async {
+      final result =
+          await manager().installStoredVersion(withLocalFile(), '0.9.0');
+
+      expect(result.error, strings.noCompatibleBuild);
+    });
+
+    test('גרסה שלא ירדה לכונן לא מורדת מהרשת', () async {
+      var requests = 0;
+      final result = await manager(
+        client: MockClient((_) async {
+          requests++;
+          return http.Response('', 404);
+        }),
+      ).installStoredVersion(
+        plugin(downloadUrl: '/api/plugins/a/download'),
+        '1.0.0',
+      );
+
+      expect(result.error, strings.pluginFileNotAvailable);
+      expect(requests, 0);
+    });
+  });
+
   group('directInstall', () {
     test('בלי קובץ ובלי כתובת הורדה — כשל מנוסח, בלי רשת', () async {
       final result = await manager().directInstall(plugin());

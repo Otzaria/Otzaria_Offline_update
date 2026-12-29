@@ -2821,6 +2821,13 @@ class _Plugins extends PluginsStrings {
   String get versionLatestTag => 'latest';
   @override
   String get versionInstalledTag => 'installed here';
+
+  @override
+  String installVersionTooltip(String version) => 'Install version $version';
+
+  @override
+  String get olderVersionBlockedNote =>
+      'Otzaria does not install a version older than the one you have.';
   @override
   String get infoDownloads => 'Downloads';
   @override

@@ -1598,6 +1598,74 @@ void main() {
     }
   });
 
+  group('התקנת בילד ישן מהכונן', () {
+    StorePlugin withHistory({bool hasService = false}) => StorePlugin.fromApi({
+          'id': 'a',
+          'hasService': hasService,
+          'name': 'אלף',
+          'version': '3.0.0',
+          'versions': [
+            for (final v in ['3.0.0', '2.0.0', '1.0.0'])
+              {'version': v, 'downloadUrl': '/api/plugins/a@$v/download'},
+          ],
+        }, 'https://otzaria.test')
+            .copyWith(
+          manifestId: 'manifest-a',
+          localFiles: {
+            for (final v in ['3.0.0', '2.0.0'])
+              v: PluginLocalFile(
+                relativePath: 'files/a/plugin-$v.otzplugin',
+                fileName: 'a.otzplugin',
+                ext: '.otzplugin',
+                size: 1,
+              ),
+          },
+        );
+
+    test('מוצע רק מה שבכונן ואינו הבילד הראשי', () {
+      final c = PluginsModuleController(mirrorRootDir: 'unused');
+      addTearDown(c.dispose);
+      final plugin = withHistory();
+      final [latest, stored, missing] = plugin.versions;
+
+      expect(c.canInstallStored(plugin, latest), isFalse);
+      expect(c.canInstallStored(plugin, stored), isTrue);
+      expect(c.canInstallStored(plugin, missing), isFalse);
+      expect(c.hasStoredOlderThanInstalled(plugin), isFalse);
+    });
+
+    test('תוסף עם שירות חיצוני אינו מוצע', () {
+      final c = PluginsModuleController(mirrorRootDir: 'unused');
+      addTearDown(c.dispose);
+      final plugin = withHistory(hasService: true);
+
+      expect(c.canInstallStored(plugin, plugin.versions[1]), isFalse);
+    });
+
+    test('גרסה ישנה מהמותקנת אינה מוצעת', () {
+      final c = PluginsModuleController(mirrorRootDir: 'unused')
+        ..installed = {'manifest-a': '2.5.0'};
+      addTearDown(c.dispose);
+      final plugin = withHistory();
+
+      expect(c.canInstallStored(plugin, plugin.versions[1]), isFalse);
+      expect(c.hasStoredOlderThanInstalled(plugin), isTrue);
+    });
+
+    test('deliver עם גרסה מגיע להתקנה מהכונן ולא לרגילה', () async {
+      final manager = _StoredVersionManager();
+      final c = PluginsModuleController(
+        mirrorRootDir: 'unused',
+        manager: manager,
+      );
+      addTearDown(c.dispose);
+
+      await c.deliver(withHistory(), version: '2.0.0');
+
+      expect(manager.versions, ['2.0.0']);
+    });
+  });
+
   group('canDirectInstall', () {
     test('נקבע לפי הבילד שיותקן ולא לפי הבילד החי', () {
       final entry = StorePlugin.fromApi(const {
@@ -2391,5 +2459,21 @@ class _SearchPlugin extends StorePlugin {
   String get description {
     _descriptionReads[0]++;
     return text;
+  }
+}
+
+class _StoredVersionManager extends PluginsManager {
+  _StoredVersionManager() : super(resolveMirrorDir: () async => 'unused');
+
+  final List<String> versions = [];
+
+  @override
+  Future<PluginInstallResult> installStoredVersion(
+    StorePlugin plugin,
+    String version, {
+    String? appVersion,
+  }) async {
+    versions.add(version);
+    return const PluginInstallResult.ok();
   }
 }

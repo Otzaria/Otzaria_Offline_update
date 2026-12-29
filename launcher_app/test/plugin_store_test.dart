@@ -841,6 +841,55 @@ void main() {
     expect(find.text(t.factNotOnDrive), findsNothing);
   });
 
+  testWidgets('גרסה ששמורה בכונן מוצעת להתקנה גם מעבר לארבע הראשונות',
+      (tester) async {
+    final history = ['6.0', '5.0', '4.0', '3.0', '2.0', '1.0'];
+    final plugin = StorePlugin.fromApi({
+      'id': 'a',
+      'name': 'תוסף a',
+      'version': '6.0',
+      'versions': [
+        for (final v in history)
+          {'version': v, 'downloadUrl': '/api/plugins/a@$v/download'},
+      ],
+    }, 'https://otzaria.org')
+        .copyWith(
+      localFiles: {
+        for (final v in ['6.0', '1.0'])
+          v: PluginLocalFile(
+            relativePath: 'files/a/$v.otzplugin',
+            fileName: 'a.otzplugin',
+            ext: '.otzplugin',
+            size: 1,
+          ),
+      },
+    );
+    await seed(tester, catalog: [plugin]);
+    final picked = <String>[];
+
+    await pumpScreen(
+      tester,
+      PluginDetailView(
+        plugin: plugins.plugins.single,
+        controller: plugins,
+        onSave: () {},
+        onInstall: () {},
+        onInstallVersion: picked.add,
+        onTagSelected: (_) {},
+        onCategorySelected: (_) {},
+      ),
+      size: const Size(1200, 2400),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('2.0'), findsNothing);
+    final install = find.byTooltip(t.installVersionTooltip('1.0'));
+    expect(install, findsOneWidget);
+    expect(find.text(t.olderVersionBlockedNote), findsNothing);
+    await tester.tap(install);
+    expect(picked, ['1.0']);
+  });
+
   testWidgets('בדף צר נשארים שלושה תאי נתונים, בעמודה אחת', (tester) async {
     await seed(tester, catalog: [storePlugin('a', withLocalFile: true)]);
 
@@ -851,6 +900,7 @@ void main() {
         controller: plugins,
         onSave: () {},
         onInstall: () {},
+        onInstallVersion: (_) {},
         onTagSelected: (_) {},
         onCategorySelected: (_) {},
       ),

@@ -1444,6 +1444,8 @@ abstract class PluginsStrings {
   String get versionsTitle;
   String get versionLatestTag;
   String get versionInstalledTag;
+  String installVersionTooltip(String version);
+  String get olderVersionBlockedNote;
   String get infoDownloads;
   String get infoSource;
   String get copyAddressTooltip;
