@@ -181,6 +181,7 @@ final class DownloadTask extends ShellTask {
 typedef UpdateHereRequest = ({
   List<GuidanceItem> items,
   bool reinstallApp,
+  bool cleanInstall,
   bool fullLibrary,
 });
 

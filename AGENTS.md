@@ -1663,6 +1663,15 @@ target). Detection first matches the Inno uninstall key
 `checkForUpdate`). The install dir is not where the DB lives
 (`%APPDATA%\otzaria\`); `adoptInstallDir` covers anything else.
 
+**The one exception is the clean install** (`update(cleanInstall: true)`, only when
+nothing is detected): leftover folders make `GetDefaultInstallDir` return the old
+location, so it passes `/DIR=%LOCALAPPDATA%\Programs\Otzaria`, `/CURRENTUSER` and
+`/MERGETASKS=resetsettings` (pre-checked in the wizard), after
+`OtzariaSettingsBackup` copies the user data into the preserved `backups` folder.
+It skips only the library the installer protects (same lookup and string compare as
+`otzaria.iss`) and refuses on any directory link the reset would walk into.
+Choosing "all users" inside the wizard relaunches it without those flags.
+
 **Never return the first `.exe` in the install folder.** `crashpad_handler.exe` ships
 next to `otzaria.exe`, sorts before it, *and* carries its own version resource
 (0.15.4) — so reporting the first match produced a confident, completely wrong

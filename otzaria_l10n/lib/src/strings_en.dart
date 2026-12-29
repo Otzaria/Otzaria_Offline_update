@@ -1628,6 +1628,25 @@ class _AppScreen extends AppScreenStrings {
       'No Otzaria installation was found in that folder';
 
   @override
+  String get cleanInstallTitle => 'Fresh, clean install';
+  @override
+  String get cleanInstallBody =>
+      'Ignores folders left by a previous installation and resets the settings';
+  @override
+  String get cleanInstallButton => 'Clean install';
+  @override
+  String get cleanInstallDialogBody =>
+      'The Otzaria setup wizard will open on the default folder of a clean '
+      'computer, and you can choose another one there. "Reset user settings" '
+      'will be pre-checked, and you can uncheck it. Choosing "all users" in '
+      'the wizard drops both the check and the folder.';
+  @override
+  String get cleanInstallDialogWarning =>
+      'Resetting the settings deletes personal notes, bookmarks, history and '
+      'plugin data. The books are kept. A copy of the data is saved first in '
+      'Otzaria\'s backups folder.';
+
+  @override
   String get mirrorEmpty =>
       'None — Download updates to the drive on a computer with internet, from the home page';
 
@@ -4244,6 +4263,15 @@ class _AppDomain extends AppDomainStrings {
   @override
   String installerExitCode(int exitCode, String output) =>
       'The installer exited with code $exitCode.\n$output';
+  @override
+  String settingsBackupFailed(String error) =>
+      'Backing up the existing settings failed, so the clean install did not '
+      'start.\n$error';
+  @override
+  String cleanInstallBlockedByLink(String path) =>
+      'The clean install did not start: Otzaria\'s data contains a folder '
+      'link, and resetting the settings would delete what it points to:\n'
+      '$path';
   @override
   String installerLogTail(String tail) => 'End of the installer log:\n$tail';
   @override

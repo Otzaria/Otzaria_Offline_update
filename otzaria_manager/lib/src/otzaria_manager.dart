@@ -27,6 +27,7 @@ import 'services/otzaria_installer.dart';
 import 'services/otzaria_launcher.dart';
 import 'services/otzaria_process_closer.dart';
 import 'services/otzaria_release_client.dart';
+import 'services/otzaria_settings_backup.dart';
 import 'services/otzaria_state_store.dart';
 import 'services/running_otzaria_locator.dart';
 import 'services/windows_arch.dart';
@@ -84,10 +85,13 @@ class OtzariaManager {
     OtzariaArch? Function(String exePath)? exeArchOf,
     List<String>? legacyInstallDirs,
     void Function(FileSystemException error)? onStateNotSaved,
+    void Function(String path)? onSettingsBackup,
+    OtzariaInstaller? installer,
     LibraryMirrorUpdateTiming mirrorUpdateTiming =
         const LibraryMirrorUpdateTiming(),
     Future<bool> Function(String mirrorRoot)? isMirrorIndexReady,
   })  : _onStateNotSaved = onStateNotSaved,
+        _onSettingsBackup = onSettingsBackup,
         _mirrorUpdateTiming = mirrorUpdateTiming,
         _isMirrorIndexReady = isMirrorIndexReady ?? _mirrorIndexExists,
         _mirrorRoot = p.absolute(p.join(dataDir, 'mirror')),
@@ -110,11 +114,12 @@ class OtzariaManager {
     _versionReader = versionReader ?? installedVersionReaderFor(_platform);
     _releaseClient = OtzariaReleaseClient(platform: _platform);
     _changelogClient = OtzariaChangelogClient();
-    _installer = OtzariaInstaller(
-      cacheDir: p.join(mirrorDir, 'installers'),
-      appLocator: _appLocator,
-      versionReader: _versionReader,
-    );
+    _installer = installer ??
+        OtzariaInstaller(
+          cacheDir: p.join(mirrorDir, 'installers'),
+          appLocator: _appLocator,
+          versionReader: _versionReader,
+        );
     _mirror = OtzariaAppMirror(
       mirrorDir: mirrorDir,
       releaseClient: _releaseClient,
@@ -188,6 +193,7 @@ class OtzariaManager {
 
   final OtzariaStateStore _stateStore;
   final void Function(FileSystemException error)? _onStateNotSaved;
+  final void Function(String path)? _onSettingsBackup;
 
   /// The state file is only a cache (see [OtzariaStateStore]); failing to
   /// write it must not fail an install or a detection that already succeeded.
@@ -404,6 +410,7 @@ class OtzariaManager {
   Future<OtzariaInstallState> update(
     OtzariaUpdateCheckResult check, {
     bool useWizard = false,
+    bool cleanInstall = false,
     void Function()? onSetupContinuesElsewhere,
     bool Function()? isWaitCancelled,
   }) async {
@@ -415,18 +422,26 @@ class OtzariaManager {
 
     await _refuseIfRunningOnMac();
 
-    final installDir = await _installDirFor(check.currentState);
+    final clean = cleanInstall &&
+        useWizard &&
+        supportsCleanInstall &&
+        check.currentState == null;
+    final installDir =
+        clean ? _cleanInstallDir : await _installDirFor(check.currentState);
+    if (clean) await _backupSettings();
     final state = useWizard &&
             selected.release.installerKind ==
                 OtzariaInstallerKind.windowsSetupExe &&
-            OtzariaInstaller.windowsInstallScopeOf(installDir) !=
-                OtzariaWindowsInstallScope.portable
+            (clean ||
+                OtzariaInstaller.windowsInstallScopeOf(installDir) !=
+                    OtzariaWindowsInstallScope.portable)
         ? await _installer.installWithWizard(
             release: selected.release,
             installerPath: selected.installerPath,
             locateInstalled: (accept) =>
                 _detectInKnownDirs(accept: accept, fresh: true),
             installDir: installDir,
+            cleanInstall: clean,
             onSetupContinuesElsewhere: onSetupContinuesElsewhere,
             isWaitCancelled: isWaitCancelled,
           )
@@ -438,6 +453,27 @@ class OtzariaManager {
           );
     await _saveStateBestEffort(state);
     return state;
+  }
+
+  bool get supportsCleanInstall => _platform == OtzariaTargetPlatform.windows;
+
+  /// ברירת המחדל של מחשב נקי. בלי `/DIR=` המתקין חוזר לתיקייה שנשארה מהתקנה
+  /// שהוסרה (`GetDefaultInstallDir` ב-`otzaria.iss`).
+  String? get _cleanInstallDir {
+    final local = _environment['LOCALAPPDATA'];
+    return local == null ? null : p.join(local, 'Programs', 'Otzaria');
+  }
+
+  Future<void> _backupSettings() async {
+    try {
+      final path =
+          await OtzariaSettingsBackup.create(environment: _environment);
+      if (path != null) _onSettingsBackup?.call(path);
+    } on FileSystemException catch (e) {
+      throw OtzariaUserError(
+        AppL10n.strings.appDomain.settingsBackupFailed(e.toString()),
+      );
+    }
   }
 
   Future<void> _refuseIfRunningOnMac() async {

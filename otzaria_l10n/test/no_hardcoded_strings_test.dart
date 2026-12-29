@@ -75,6 +75,7 @@ const _nameLiterals = <String>{
   // שם קובץ יומן השינויים, כמו באוצריא — הוא גם הנתיב שנשלף מהתג ב-GitHub.
   'launcher_app/lib/src/self_update/launcher_changelog.dart|'
       'assets/יומן שינויים.md',
+  'otzaria_manager/lib/src/services/otzaria_settings_backup.dart|אוצריא',
   'otzaria_manager/lib/src/services/running_otzaria_locator.dart|אוצריא',
   'library_manager/lib/src/services/companion_assets_installer.dart|תלמוד בבלי',
   // תבנית שמזהה את שם המערכת בשם תוכנה — מתורגמת, לא הייתה תופסת "אוצריא".

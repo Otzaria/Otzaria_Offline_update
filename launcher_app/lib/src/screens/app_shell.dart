@@ -466,6 +466,19 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
         ),
       );
 
+  Future<void> _cleanInstall() async {
+    final t = context.strings.appScreen;
+    final confirmed = await showWarningDialog(
+      context: context,
+      title: t.cleanInstallTitle,
+      content: t.cleanInstallDialogBody,
+      subtitle: t.cleanInstallDialogWarning,
+    );
+    if (!confirmed || !mounted) return;
+
+    await _session.updateHere([GuidanceItem.app], cleanInstall: true);
+  }
+
   Future<void> _openLauncherFolder() async {
     final dir = _session.launcherUpdate.mirrorDir;
     if (await FileReveal.revealDirectory(dir)) return;
@@ -694,6 +707,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           saferMode: s.saferMode,
           busy: s.appInstallBlocked,
           onReinstall: () => _updateOnly(GuidanceItem.app, reinstallApp: true),
+          onCleanInstall: () => unawaited(_cleanInstall()),
         ),
       ShellSection.customApps => CustomAppsScreen(
           controller: s.customApps,

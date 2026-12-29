@@ -81,9 +81,11 @@ class OtzariaModulePort
   void stopWaiting() => _otzaria.stopWaitingForSetup();
 
   @override
-  Future<AppInstallOutcome> installWithWizard() async {
+  Future<AppInstallOutcome> installWithWizard({
+    bool cleanInstall = false,
+  }) async {
     _otzaria.lastInstallResult = null;
-    await _otzaria.install();
+    await _otzaria.install(cleanInstall: cleanInstall);
     if (_otzaria.lastInstallResult == OtzariaInstallResult.installed) {
       await onInstalled?.call();
     }

@@ -670,7 +670,9 @@ class _FlowApp implements UpdateHereApp {
   bool canReinstall = false;
 
   @override
-  Future<AppInstallOutcome> installWithWizard() async {
+  Future<AppInstallOutcome> installWithWizard({
+    bool cleanInstall = false,
+  }) async {
     onInstall?.call();
     hasUpdateAvailable = false;
     return AppInstallOutcome.installed;

@@ -76,6 +76,7 @@ abstract final class ShellKeys {
   static const appAdvanced = ValueKey('otzaria.advanced');
   static const appChannel = ValueKey('otzaria.channel');
   static const appReinstall = ValueKey('otzaria.reinstall');
+  static const appCleanInstall = ValueKey('otzaria.cleanInstall');
   static const appAwaitsNewer = ValueKey('otzaria.awaitsNewer');
   static const pageBusyNote = ValueKey('page.busyNote');
   static const libraryLocation = ValueKey('library.location');

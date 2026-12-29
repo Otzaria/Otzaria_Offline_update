@@ -57,12 +57,17 @@ class OtzariaModuleController extends ChangeNotifier
               runningLocator: runningLocator,
               launcher: launcher,
               onStateNotSaved: logStateNotSaved,
+              onSettingsBackup: logSettingsBackup,
               isMirrorIndexReady: isMirrorIndexReady,
             );
 
   @visibleForTesting
   static void logStateNotSaved(FileSystemException error) =>
       AppLogger.maybeInstance?.warn('שמירת מצב ההתקנה של אוצריא נכשלה: $error');
+
+  @visibleForTesting
+  static void logSettingsBackup(String path) => AppLogger.maybeInstance
+      ?.info('גיבוי נתוני אוצריא לפני התקנה נקייה: $path');
 
   final OtzariaManager _manager;
 
@@ -102,6 +107,16 @@ class OtzariaModuleController extends ChangeNotifier
   String? lastInstallNotice;
 
   bool installNotDetected = false;
+
+  bool get canCleanInstall {
+    final check = _lastCheck;
+    return _manager.supportsCleanInstall &&
+        check != null &&
+        check.currentState == null &&
+        !check.needsDownload &&
+        currentVersion == null &&
+        status == OtzariaModuleStatus.updateAvailable;
+  }
 
   bool needsElevation = false;
 
@@ -387,7 +402,10 @@ class OtzariaModuleController extends ChangeNotifier
     notifyListeners();
   }
 
-  Future<void> install({bool useWizard = true}) async {
+  Future<void> install({
+    bool useWizard = true,
+    bool cleanInstall = false,
+  }) async {
     if (_lastCheck == null || _installing) return;
     if (_refuseWhileLibraryApplies()) return;
     for (var pending = _checkInFlight;
@@ -420,6 +438,7 @@ class OtzariaModuleController extends ChangeNotifier
       final state = await _manager.update(
         check,
         useWizard: useWizard,
+        cleanInstall: cleanInstall,
         onSetupContinuesElsewhere: () {
           installStage = AppL10n.strings.appDomain.setupContinuesElsewhere;
           if (!isDisposed) notifyListeners();

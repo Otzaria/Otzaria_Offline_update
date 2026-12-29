@@ -41,7 +41,7 @@ abstract interface class UpdateHereApp {
   bool get canReinstall;
 
   /// האשף של אוצריא — המשתמש ממשיך בו בחלון נפרד.
-  Future<AppInstallOutcome> installWithWizard();
+  Future<AppInstallOutcome> installWithWizard({bool cleanInstall});
   void stopWaiting();
 }
 
@@ -190,12 +190,14 @@ class UpdateHereFlow {
     List<GuidanceItem> items, {
     bool reinstallApp = false,
     bool fullLibrary = false,
+    bool cleanInstall = false,
     Set<GuidanceItem> Function()? blocked,
   }) =>
       _start(
         items,
         reinstallApp: reinstallApp,
         fullLibrary: fullLibrary,
+        cleanInstall: cleanInstall,
         blocked: blocked,
       );
 
@@ -209,6 +211,7 @@ class UpdateHereFlow {
     List<GuidanceItem> items, {
     required bool reinstallApp,
     required bool fullLibrary,
+    required bool cleanInstall,
     Set<GuidanceItem> Function()? blocked,
     bool recheckLibrary = false,
   }) async {
@@ -219,6 +222,7 @@ class UpdateHereFlow {
         items,
         reinstallApp: reinstallApp,
         fullLibrary: fullLibrary,
+        cleanInstall: cleanInstall,
         blocked: blocked,
         recheckLibrary: recheckLibrary,
       );
@@ -231,6 +235,7 @@ class UpdateHereFlow {
     List<GuidanceItem> items, {
     required bool reinstallApp,
     required bool fullLibrary,
+    required bool cleanInstall,
     required Set<GuidanceItem> Function()? blocked,
     required bool recheckLibrary,
   }) async {
@@ -284,6 +289,7 @@ class UpdateHereFlow {
           items: List.unmodifiable(items),
           reinstallApp: reinstallApp,
           fullLibrary: true,
+          cleanInstall: cleanInstall,
         ),
       );
       _tasks
@@ -323,6 +329,7 @@ class UpdateHereFlow {
         items: List.unmodifiable(items),
         reinstallApp: reinstallApp,
         fullLibrary: fullLibrary,
+        cleanInstall: cleanInstall,
       ),
     );
     try {
@@ -332,6 +339,7 @@ class UpdateHereFlow {
         first: !app.isInstalled,
         reinstallApp: reinstallApp,
         fullLibrary: fullLibrary,
+        cleanInstall: cleanInstall,
         recheckLibrary: recheckLibrary,
         // בהתקנה ראשונה ובספרייה המלאה השלבים נקבעים מראש.
         libraryMayJoin: app.isInstalled &&
@@ -358,6 +366,7 @@ class UpdateHereFlow {
       request.items,
       reinstallApp: request.reinstallApp,
       fullLibrary: request.fullLibrary,
+      cleanInstall: request.cleanInstall,
       blocked: blocked,
       recheckLibrary: _libraryRecheckFailed,
     );
@@ -369,6 +378,7 @@ class UpdateHereFlow {
     required bool first,
     required bool reinstallApp,
     required bool fullLibrary,
+    required bool cleanInstall,
     required bool recheckLibrary,
     required bool libraryMayJoin,
     Set<GuidanceItem> Function()? blocked,
@@ -402,6 +412,7 @@ class UpdateHereFlow {
             first: first,
             ranAny: ranAny,
             reinstall: reinstallApp,
+            cleanInstall: cleanInstall,
             libraryJoins: !mayJoin
                 ? null
                 : () async {
@@ -661,6 +672,7 @@ class UpdateHereFlow {
     required bool first,
     required bool ranAny,
     bool reinstall = false,
+    bool cleanInstall = false,
     Future<bool> Function()? libraryJoins,
   }) async {
     final closed = await _ensureClosed(ranAny: ranAny);
@@ -670,7 +682,7 @@ class UpdateHereFlow {
       return true;
     }
     _tasks.stageRunning(GuidanceItem.app);
-    final outcome = await app.installWithWizard();
+    final outcome = await app.installWithWizard(cleanInstall: cleanInstall);
     if (!host.isActive) return false;
     final stopped = switch (_tasks.updateTask) {
       UpdateHereTask(:final stopWaitingRequested) => stopWaitingRequested,

@@ -1577,6 +1577,24 @@ class _AppScreen extends AppScreenStrings {
   String get installNotFoundSnack => 'לא נמצאה התקנת אוצריא בתיקייה שנבחרה';
 
   @override
+  String get cleanInstallTitle => 'התקנה חדשה ונקייה';
+  @override
+  String get cleanInstallBody =>
+      'מתעלמת מתיקיות שנשארו מהתקנה קודמת ומאפסת את ההגדרות';
+  @override
+  String get cleanInstallButton => 'התקנה נקייה';
+  @override
+  String get cleanInstallDialogBody =>
+      'אשף ההתקנה של אוצריא ייפתח על תיקיית ברירת המחדל של מחשב נקי, ואפשר '
+      'לבחור בו תיקייה אחרת. האפשרות "איפוס הגדרות משתמש" תהיה מסומנת מראש, '
+      'ואפשר להסיר את הסימון. בחירה באשף בהתקנה "לכל המשתמשים" מבטלת את '
+      'הסימון ואת התיקייה.';
+  @override
+  String get cleanInstallDialogWarning =>
+      'איפוס ההגדרות מוחק הערות אישיות, סימניות, היסטוריה ונתוני תוספים. '
+      'הספרים נשמרים. לפני כן נשמר עותק של הנתונים בתיקיית backups של אוצריא.';
+
+  @override
   String get mirrorEmpty =>
       'אין — הורד עדכונים לכונן במחשב עם אינטרנט, מדף הבית';
 
@@ -4003,6 +4021,13 @@ class _AppDomain extends AppDomainStrings {
   @override
   String installerExitCode(int exitCode, String output) =>
       'אשף ההתקנה הסתיים בשגיאה (קוד $exitCode).\n$output';
+  @override
+  String settingsBackupFailed(String error) =>
+      'גיבוי ההגדרות הקיימות נכשל, ולכן ההתקנה הנקייה לא התחילה.\n$error';
+  @override
+  String cleanInstallBlockedByLink(String path) =>
+      'ההתקנה הנקייה לא התחילה, כי בנתוני אוצריא יש קישור לתיקייה, ואיפוס '
+      'ההגדרות היה מוחק את מה שנמצא ביעד שלו:\n${_ltr(path)}';
   @override
   String installerLogTail(String tail) => 'סוף יומן ההתקנה:\n$tail';
   @override

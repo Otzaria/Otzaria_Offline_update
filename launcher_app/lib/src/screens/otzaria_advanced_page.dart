@@ -20,6 +20,7 @@ class OtzariaAdvancedPage extends StatelessWidget {
     this.onInstallAdopted,
     this.saferMode,
     this.onReinstall,
+    this.onCleanInstall,
     this.busy = false,
   });
 
@@ -32,6 +33,8 @@ class OtzariaAdvancedPage extends StatelessWidget {
   final SaferModeGate? saferMode;
 
   final VoidCallback? onReinstall;
+
+  final VoidCallback? onCleanInstall;
 
   final bool busy;
 
@@ -73,6 +76,16 @@ class OtzariaAdvancedPage extends StatelessWidget {
                 canReinstall && !busy && !_installing ? onReinstall : null,
           ),
         ),
+        if (c.canCleanInstall && onCleanInstall != null)
+          AppRow(
+            key: ShellKeys.appCleanInstall,
+            title: a.cleanInstallTitle,
+            subtitle: busy ? t.pageBusyNote : a.cleanInstallBody,
+            trailing: ActionButton.neutral(
+              text: a.cleanInstallButton,
+              onPressed: busy ? null : onCleanInstall,
+            ),
+          ),
         AppRow(
           title: t.appLocationTitle,
           subtitle: launchPath == null ? a.noInstallDetected : null,

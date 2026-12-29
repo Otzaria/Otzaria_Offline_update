@@ -377,7 +377,10 @@ class _UpdatedApp extends OtzariaModuleController {
   OtzariaInstallResult result = OtzariaInstallResult.installed;
 
   @override
-  Future<void> install({bool useWizard = true}) async {
+  Future<void> install({
+    bool useWizard = true,
+    bool cleanInstall = false,
+  }) async {
     if (result == OtzariaInstallResult.installed) {
       currentVersion = '0.9.97';
       status = OtzariaModuleStatus.upToDate;

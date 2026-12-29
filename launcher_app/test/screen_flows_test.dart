@@ -24,7 +24,10 @@ class _FakeOtzaria extends OtzariaModuleController {
   int installs = 0;
 
   @override
-  Future<void> install({bool useWizard = true}) async {
+  Future<void> install({
+    bool useWizard = true,
+    bool cleanInstall = false,
+  }) async {
     installs++;
     onInstall?.call(this);
   }

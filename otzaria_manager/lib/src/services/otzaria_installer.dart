@@ -356,6 +356,7 @@ class OtzariaInstaller {
       bool Function(OtzariaInstallState candidate) accept,
     ) locateInstalled,
     String? installDir,
+    bool cleanInstall = false,
     Duration detectTimeout = wizardDetectTimeout,
     void Function()? onSetupContinuesElsewhere,
     bool Function()? isWaitCancelled,
@@ -367,14 +368,19 @@ class OtzariaInstaller {
     );
     final previousExe = await _exeSnapshotIn(installDir);
     final previousVersion = previousExe?.version;
-    final scope = windowsInstallScopeOf(installDir);
+    // שארית בתיקיית ברירת המחדל לא קובעת היקף להתקנה נקייה.
+    final scope = cleanInstall
+        ? OtzariaWindowsInstallScope.currentUser
+        : windowsInstallScopeOf(installDir);
     final modernUpgrade =
         previousVersion != null && !_isOlderBase(previousVersion, '0.9.88');
     final result = await Process.run(installerPath, [
       if (installDir != null) '/DIR=$installDir',
       '/NOLAUNCH=1',
       // Explicit scope prevents 0.9.88+ upgrades from relaunching silently.
-      if ((modernUpgrade || _isElevated()) &&
+      if (cleanInstall) ...cleanInstallWizardArgs,
+      if (!cleanInstall &&
+          (modernUpgrade || _isElevated()) &&
           scope == OtzariaWindowsInstallScope.currentUser)
         '/CURRENTUSER',
       if (modernUpgrade && scope == OtzariaWindowsInstallScope.allUsers)
@@ -628,6 +634,13 @@ class OtzariaInstaller {
           '/MERGETASKS=$_desktopIconTask',
         '/LOG=$logPath',
       ];
+
+  /// `/CURRENTUSER` מונע מ-`InitializeSetup` לשגר את עצמו (כולל UAC) בגלל
+  /// שאריות ישנות; `resetsettings` מסומנת באשף, והמשתמש יכול להסיר את הסימון.
+  static const List<String> cleanInstallWizardArgs = [
+    '/CURRENTUSER',
+    '/MERGETASKS=resetsettings',
+  ];
 
   static const String portableMarkerFileName = 'portable.marker';
   static const String systemInstallMarkerFileName = 'system_install.marker';

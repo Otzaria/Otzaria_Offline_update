@@ -1400,6 +1400,7 @@ void main() {
         request: (
           items: const [GuidanceItem.library],
           reinstallApp: false,
+          cleanInstall: false,
           fullLibrary: true,
         ),
       );

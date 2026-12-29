@@ -837,6 +837,12 @@ abstract class AppScreenStrings {
   String get installAdoptedSnack;
   String get installNotFoundSnack;
 
+  String get cleanInstallTitle;
+  String get cleanInstallBody;
+  String get cleanInstallButton;
+  String get cleanInstallDialogBody;
+  String get cleanInstallDialogWarning;
+
   String get mirrorEmpty;
 
   String get launchButton;
@@ -2138,6 +2144,8 @@ abstract class AppDomainStrings {
   String installerSizeMismatch(int received, int expected);
   String get installerDigestMismatch;
   String installerExitCode(int exitCode, String output);
+  String settingsBackupFailed(String error);
+  String cleanInstallBlockedByLink(String path);
   String installerLogTail(String tail);
   String get macAppNotFoundInArchive;
   String macReplaceFailed(String error);

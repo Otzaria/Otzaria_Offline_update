@@ -1671,6 +1671,7 @@ class AppSession extends ChangeNotifier {
     List<GuidanceItem> items, {
     bool reinstallApp = false,
     bool fullLibrary = false,
+    bool cleanInstall = false,
   }) async {
     if (!_canStartUpdateHere) return;
     // נאמר לפני ההתחלה: השלב שנשמט לא יופיע במסך הסיום.
@@ -1679,6 +1680,7 @@ class AppSession extends ChangeNotifier {
       items,
       reinstallApp: reinstallApp,
       fullLibrary: fullLibrary,
+      cleanInstall: cleanInstall,
       blocked: () => installsBlockedByDownload,
     );
   }

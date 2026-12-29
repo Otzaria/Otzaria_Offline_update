@@ -912,6 +912,7 @@ class _NotDetectedManager extends OtzariaManager {
   Future<OtzariaInstallState> update(
     OtzariaUpdateCheckResult check, {
     bool useWizard = false,
+    bool cleanInstall = false,
     void Function()? onSetupContinuesElsewhere,
     bool Function()? isWaitCancelled,
   }) async =>

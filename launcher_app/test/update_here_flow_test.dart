@@ -40,7 +40,9 @@ class _App implements UpdateHereApp {
   void Function()? onInstall;
 
   @override
-  Future<AppInstallOutcome> installWithWizard() async {
+  Future<AppInstallOutcome> installWithWizard({
+    bool cleanInstall = false,
+  }) async {
     installs++;
     log.add('app');
     await gate?.future;

@@ -1482,6 +1482,7 @@ ${build == null ? '' : '<key>CFBundleVersion</key><string>$build</string>'}
   // מסלול האשף לא משתיק ולא מסמן משימות במקום המשתמש. `/DIR=` כן נמסר —
   // אבל רק מהתיקייה שנמסרה לו, כדי שעדכון ייכנס למקום ההתקנה הקיימת.
   // גם כאן אין דרך להזריק לתהליך, ולכן זה נאכף על הקוד.
+  // החריג היחיד ל-MERGETASKS הוא `cleanInstallWizardArgs` (איפוס, בהתקנה נקייה).
   test('מסלול האשף אינו משתיק, ומוסר /DIR= רק מהתיקייה שנמסרה', () {
     final source = File(
       p.join('lib', 'src', 'services', 'otzaria_installer.dart'),
