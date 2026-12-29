@@ -1072,27 +1072,22 @@ void main() {
       );
     });
 
-    test('שם מקורי חדש מתקבל לפי התיאור, אבל מלאה ויומי לא מתחלפות', () async {
-      Future<String?> verifyNamed(String name, String? description) {
+    test('נדרש שם החבילה הצפוי גם כשגרסה וחתימה תואמות', () async {
+      for (final name in ['renamed.exe', 'mpam-d.exe', 'MsMpEng.exe']) {
         signatures['mpam-fe.exe'] = DefenderSignatureReport(
           trustResult: 0,
           subject: subject,
           root: root,
           originalFilename: name,
-          fileDescription: description,
           fileVersion: fullVersion,
         );
-        return verifier()
-            .verify(exe, fileName: 'mpam-fe.exe', version: fullVersion);
+        expect(
+          await verifier()
+              .verify(exe, fileName: 'mpam-fe.exe', version: fullVersion),
+          isNotNull,
+          reason: name,
+        );
       }
-
-      const description = DefenderVerifier.packageDescription;
-      expect(await verifyNamed('renamed.exe', description), isNull);
-      expect(await verifyNamed('mpam-d.exe', description), isNotNull);
-      expect(
-        await verifyNamed('MsMpEng.exe', 'Antimalware Service Executable'),
-        isNotNull,
-      );
     });
 
     test('בדיקה שלא רצה: נדחית כברירת מחדל, ומתקבלת כשלא קשיח', () async {

@@ -348,13 +348,17 @@ class DefenderMirror {
         await _deleteFile(leftover);
       }
     }
+    var reportedTotal = false;
     final result = await downloadFile(
       client: _httpClient,
       url: '$url',
       destinationPath: target,
       connectTimeout: connectTimeout,
       stallTimeout: stallTimeout,
-      onProgress: (received, total) => onProgress?.call(arch, received, total),
+      onProgress: (received, total) {
+        if (total > 0) reportedTotal = true;
+        onProgress?.call(arch, received, total);
+      },
       checkCancelled: () => _checkCancelled(isCancelled),
       keepPartialOnCancel: true,
       calculateSha256: true,
@@ -380,6 +384,7 @@ class DefenderMirror {
       throw DefenderException(t.downloadRejected(rejected));
     }
     if (target != destination) await File(target).rename(destination);
+    if (!reportedTotal) onProgress?.call(arch, result.size, result.size);
     return (result.size, sha, check.signedAt);
   }
 

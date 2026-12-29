@@ -17,7 +17,6 @@ class DefenderSignatureReport {
     this.root,
     this.originalFilename,
     this.fileVersion,
-    this.fileDescription,
     this.signedAt,
   });
 
@@ -26,7 +25,6 @@ class DefenderSignatureReport {
   final String? root;
   final String? originalFilename;
   final String? fileVersion;
-  final String? fileDescription;
 
   /// חותמת הזמן של מיקרוסופט, או `null` כשאין. אינה תלויה בשעון המחשב.
   final DateTime? signedAt;
@@ -63,11 +61,6 @@ class DefenderVerifier {
   static const String microsoftSubject =
       'CN=Microsoft Corporation, O=Microsoft Corporation, '
       'L=Redmond, S=Washington, C=US';
-
-  /// התיאור שבשתי החבילות, המלאה והיומית.
-  static const String packageDescription = 'AntiMalware Definition Update';
-
-  static const Set<String> _packageNames = {'mpam-fe.exe', 'mpam-d.exe'};
 
   /// `TRUST_E_NOSIGNATURE`, `TRUST_E_EXPLICIT_DISTRUST`, `TRUST_E_BAD_DIGEST`,
   /// `CERT_E_REVOKED`: הכרעה על הקובץ עצמו, ולא על המחשב שבודק.
@@ -177,12 +170,7 @@ class DefenderVerifier {
       return t.signatureRoot(root ?? '');
     }
     final name = report.originalFilename ?? '';
-    // שם חדש אצל מיקרוסופט לא חוסם עדכונים, אבל מלאה ויומי לא מתחלפות.
-    if (name.toLowerCase() != fileName &&
-        (_packageNames.contains(name.toLowerCase()) ||
-            report.fileDescription?.trim() != packageDescription)) {
-      return t.signatureFileName(name);
-    }
+    if (name.toLowerCase() != fileName) return t.signatureFileName(name);
     final actual = report.fileVersion;
     if (actual == null ||
         !isDefenderVersion(actual) ||
@@ -347,15 +335,13 @@ DefenderSignatureReport _probeSync(String path) => using((arena) {
             ? nullptr.cast<_ProviderSigner>()
             : signerFromChain(provider, 0, FALSE, 0);
         final chain = signer == nullptr ? 0 : signer.ref.csCertChain;
-        final (originalFilename, fileVersion, description) =
-            _versionInfo(path, arena);
+        final (originalFilename, fileVersion) = _versionInfo(path, arena);
         return DefenderSignatureReport(
           trustResult: result,
           subject: chain == 0 ? null : subjectOf(certFromChain(signer, 0)),
           root: chain == 0 ? null : subjectOf(certFromChain(signer, chain - 1)),
           originalFilename: originalFilename,
           fileVersion: fileVersion,
-          fileDescription: description,
           signedAt: signer == nullptr ? null : _timestampOf(signer.ref),
         );
       } finally {
@@ -370,13 +356,13 @@ DateTime? _timestampOf(_ProviderSigner signer) {
   return defenderFileTime((signer.verifyAsOfHigh << 32) | signer.verifyAsOfLow);
 }
 
-/// `OriginalFilename`, מספר הגרסה (`VS_FIXEDFILEINFO`) ו-`FileDescription`.
-(String?, String?, String?) _versionInfo(String path, Arena arena) {
+/// `OriginalFilename` ומספר הגרסה המספרי (`VS_FIXEDFILEINFO`).
+(String?, String?) _versionInfo(String path, Arena arena) {
   final name = path.toNativeUtf16(allocator: arena);
   final size = GetFileVersionInfoSize(name, arena<Uint32>());
-  if (size == 0) return (null, null, null);
+  if (size == 0) return (null, null);
   final block = arena<Uint8>(size);
-  if (GetFileVersionInfo(name, 0, size, block) == 0) return (null, null, null);
+  if (GetFileVersionInfo(name, 0, size, block) == 0) return (null, null);
   final value = arena<Pointer>();
   final length = arena<Uint32>();
   bool query(String key) =>
@@ -393,19 +379,15 @@ DateTime? _timestampOf(_ProviderSigner signer) {
   }
 
   String? original;
-  String? description;
   if (query(r'\VarFileInfo\Translation')) {
     final pairs = value.value.cast<Uint16>();
     final count = length.value ~/ 4;
-    String? text(String key) =>
-        query(key) ? value.value.cast<Utf16>().toDartString() : null;
     String hex(int v) => v.toRadixString(16).padLeft(4, '0');
     for (var i = 0; i < count && original == null; i++) {
-      final table = '\\StringFileInfo\\${hex(pairs[i * 2])}'
-          '${hex(pairs[i * 2 + 1])}';
-      original = text('$table\\OriginalFilename');
-      description ??= text('$table\\FileDescription');
+      final key = '\\StringFileInfo\\${hex(pairs[i * 2])}'
+          '${hex(pairs[i * 2 + 1])}\\OriginalFilename';
+      if (query(key)) original = value.value.cast<Utf16>().toDartString();
     }
   }
-  return (original, version, description);
+  return (original, version);
 }

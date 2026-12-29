@@ -1114,12 +1114,7 @@ Microsoft republishes ~220 MB files 1–5 times daily, while bases roll every
 `defenderRefreshDays`, using the full package's base/engine for small deltas;
 a full-package response freezes deltas until the next full download.
 `DefenderVerifier` checks MZ and offline `WinVerifyTrust` before execution;
-success requires a registry re-read. The timestamped signature does not depend on
-the machine clock (measured 2009–2036 on Windows 11). `isDue` waits for metadata
-(§5.9).
-Applying shares no file with an Otzaria install or a library apply, so neither
-blocks the other: `homeTaskRunning` leaves Defender out, and the "update here" task
-screen carries `DefenderTaskCard`. `longTaskRunning` (exit, sleep, exe swap) keeps it.
+success requires a registry re-read. `isDue` waits for metadata (§5.9).
 
 ### 5.3 State that travels on the drive
 
@@ -2462,6 +2457,11 @@ leaves the `IndexedStack`. Help is open, but not its edit mode; so is "Otzaria �
 advanced" (`OtzariaAdvancedPage`: reinstall and install folder act on this machine),
 Its tile and Settings link both `select` it, never stacking it on Settings. Details: `launcher_app/README.md`.
 
+**Defender can apply alongside an Otzaria update.** The previous global task
+block covered the Defender page and hid the Otzaria update offer (#503).
+`homeTaskRunning` omits Defender and `DefenderTaskCard` remains on the task
+screen. `longTaskRunning` still protects exit, sleep and exe replacement.
+
 **At startup only two dialogs: the crash prompt and, once per drive, the
 "several computers or only mine" question** (§5.4; maintainer, 2026-10-26: a
 home row went unseen). It waits for the crash prompt in `DialogQueue` and for
@@ -2474,7 +2474,7 @@ elevation); other dialogs answer a click.
 auto-install on, `_autoInstallIfEnabled` starts an install without a dialog — so the
 hero's retry for an app error calls `otzaria.checkForUpdate` only. The status-bar
 link, the hero's "check again" and the action share one block (`checkNowBlocked` =
-`longTaskRunning`), the startup check counts as running (`isCheckingNow`), a
+`homeTaskRunning`), the startup check counts as running (`isCheckingNow`), a
 read-only drive runs `checkAll` only, and Ctrl+R/F5 stay local-only
 (`AppSession.checkNow`).
 

@@ -885,6 +885,29 @@ void main() {
       );
     });
 
+    test('הגודל בפועל מדווח בסוף הורדה בלי Content-Length', () async {
+      final chunked = build(MockClient.streaming((request, _) async {
+        final response = await server.handle(http.Request('GET', request.url));
+        return http.StreamedResponse(
+          Stream.value(response.bodyBytes),
+          response.statusCode,
+          headers: response.headers,
+        );
+      }));
+      addTearDown(chunked.dispose);
+      final sizes = <int>[];
+      await chunked.sync(
+        archs: {DefenderArch.x64},
+        refreshDays: 7,
+        isCancelled: never,
+        onProgress: (_, received, total) {
+          if (received == total && total > 0) sizes.add(total);
+        },
+      );
+      final package = (await chunked.load())!.packages[DefenderArch.x64]!;
+      expect(sizes, [package.sizeBytes, package.delta!.sizeBytes]);
+    });
+
     test('כשל באחת הארכיטקטורות: השנייה נשמרת וה-checkedAt לא מתקדם', () async {
       server.failing.add(DefenderArch.arm64);
 

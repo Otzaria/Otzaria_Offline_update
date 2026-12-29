@@ -379,7 +379,7 @@ class DefenderModuleController extends ChangeNotifier
 
   Future<DefenderApplyOutcome> _applyFromDrive() async {
     lastApply = null;
-    if (isDownloading || isRemoving) {
+    if (isDownloading || isRemoving || isScanning || isStartingService) {
       return _finishApply(
         DefenderApplyFailed(AppL10n.strings.defender.applyBlockedBusy),
       );
@@ -477,7 +477,7 @@ class DefenderModuleController extends ChangeNotifier
   }
 
   Future<DefenderScanOutcome> scan(String target) async {
-    if (isScanning) return const DefenderScanCancelled();
+    if (isScanning || isApplying) return const DefenderScanCancelled();
     isScanning = true;
     notifyListeners();
     DefenderScanOutcome outcome;
