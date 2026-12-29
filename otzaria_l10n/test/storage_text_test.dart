@@ -262,6 +262,19 @@ void main() {
     }
   });
 
+  test('הנתיב שייך לשגיאת האחסון בטקסט מעורב', () {
+    final denied =
+        FileSystemException('open', 'E:/other/file', OSError('', 32));
+    final corrupt = FileSystemException('read', 'broken.db', OSError('', 1392));
+    for (final text in ['$denied\n$corrupt', '$corrupt\n$denied']) {
+      final failure = storageCorruptFromUpstream(text, windows: true)!;
+      expect(failure.path, 'broken.db');
+      expect(failure.dir, isNull);
+    }
+    expect(
+        storageCorruptFromUpstream(corrupt, windows: true)!.path, 'broken.db');
+  });
+
   group('isLocalWorkStage', () {
     // שם נכס שנראה כמו כיתוב אימות בשתי השפות.
     const verifyLookalikes = ['מאמת x — 5%', 'Verifying x — 5%'];
