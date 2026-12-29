@@ -60,6 +60,7 @@ class _CrashPromptDialogState extends State<CrashPromptDialog> {
       fallbackTitle: context.strings.appReports.crashFallbackTitle,
     ),
     signature: widget.candidate.signature,
+    attachmentCollector: widget.reports.collectorForCrash(widget.candidate),
   );
   final _description = TextEditingController();
   late final _email = TextEditingController(text: _form.email);

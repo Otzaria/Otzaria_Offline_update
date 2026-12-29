@@ -15,11 +15,13 @@ class SessionLock {
     required this.version,
     required this.startedAt,
     this.host,
+    this.headerAt,
   });
 
   final int pid;
   final String version;
   final DateTime startedAt;
+  final DateTime? headerAt;
 
   /// המחשב שכתב את הנעילה. הכונן נודד, ו-pid ממחשב אחר אינו אומר כאן דבר.
   final String? host;
@@ -28,6 +30,7 @@ class SessionLock {
         'pid': pid,
         'version': version,
         'startedAt': startedAt.toUtc().toIso8601String(),
+        if (headerAt != null) 'headerAt': headerAt!.toUtc().toIso8601String(),
         if (host != null) 'host': host,
       };
 
@@ -43,6 +46,7 @@ class SessionLock {
         pid: pid,
         version: '${json['version'] ?? ''}',
         startedAt: startedAt,
+        headerAt: DateTime.tryParse('${json['headerAt']}'),
         host: host is String ? host : null,
       );
     } catch (_) {
@@ -119,6 +123,7 @@ class UncleanExitDetector {
       version: version,
       startedAt: _processStartedAt,
       host: _currentHost,
+      headerAt: currentHeaderAt,
     );
     final file = File(lockPath);
     await file.parent.create(recursive: true);
@@ -158,7 +163,11 @@ class UncleanExitDetector {
   }
 
   bool _isCurrentSession(SessionLock lock) =>
-      lock.pid == _currentPid && !lock.startedAt.isBefore(_processStartedAt);
+      lock.pid == _currentPid &&
+      (lock.headerAt != null
+          ? currentHeaderAt != null &&
+              lock.headerAt!.isAtSameMomentAs(currentHeaderAt!)
+          : !lock.startedAt.isBefore(_processStartedAt));
 
   Future<CrashCandidate?> detectPreviousCrash() async {
     final SessionLock lock;
@@ -176,7 +185,7 @@ class UncleanExitDetector {
     if (_isCurrentSession(lock)) return null;
     if (_isStillRunning(lock)) return null;
 
-    final blocks = await _blocksSince(lock.startedAt);
+    final blocks = await _blocksSince(lock);
     final evidence = blocks.crashEvidence;
     if (evidence.isEmpty) return null;
 
@@ -197,27 +206,22 @@ class UncleanExitDetector {
     }
   }
 
-  Future<List<LauncherLogBlock>> _blocksSince(DateTime since) async {
-    final parts = <String>[];
-    final fresh = <String>[];
+  Future<List<LauncherLogBlock>> _blocksSince(SessionLock previous) async {
+    final parts = <({String content, bool fresh})>[];
+    final oldest = previous.startedAt.subtract(_logModifiedSlack);
     for (final name in LauncherLogFormat.fileNames) {
       try {
         final file = File(p.join(logsDirectory, name));
         if (!await file.exists()) continue;
         final modified = (await file.stat()).modified;
         final content = await readTail(file, maxLogReadBytes);
-        parts.add(content);
-        // רק לנפילה לפי זמנים: שעון שהוזז מקדים את ה-mtime של הקובץ.
-        if (!modified.isBefore(since.subtract(_logModifiedSlack))) {
-          fresh.add(content);
-        }
+        parts.add((content: content, fresh: !modified.isBefore(oldest)));
       } catch (_) {}
     }
     if (parts.isEmpty) return const [];
     return _blocksInIsolate(
-      parts.join('\n'),
-      fresh.join('\n'),
-      since,
+      parts,
+      previous,
       _processStartedAt,
       currentHeaderAt,
     );
@@ -225,21 +229,27 @@ class UncleanExitDetector {
 
   /// סטטית: סגירה בתוך מתודת מופע עלולה ללכוד את `this` שאינו ניתן להעברה.
   static Future<List<LauncherLogBlock>> _blocksInIsolate(
-    String content,
-    String fresh,
-    DateTime since,
+    List<({String content, bool fresh})> parts,
+    SessionLock previous,
     DateTime until,
     DateTime? currentHeaderAt,
   ) =>
       Isolate.run(() {
-        final session = _sessionBlocks(
-            parseLauncherLog(content), since, until, currentHeaderAt);
+        final all =
+            parseLauncherLog(parts.map((part) => part.content).join('\n'));
+        final session = _sessionBlocks(all, previous, until, currentHeaderAt);
         if (session != null) return session;
-        final blocks = parseLauncherLog(fresh)
+        final fresh = parts.every((part) => part.fresh)
+            ? all
+            : parseLauncherLog(parts
+                .where((part) => part.fresh)
+                .map((part) => part.content)
+                .join('\n'));
+        final blocks = fresh
             .where(
               (b) =>
                   b.timestamp != null &&
-                  !b.timestamp!.isBefore(since) &&
+                  !b.timestamp!.isBefore(previous.startedAt) &&
                   // רשומות של התהליך הנוכחי אינן ראיה לקריסה של הקודם.
                   b.timestamp!.isBefore(until),
             )
@@ -259,7 +269,7 @@ class UncleanExitDetector {
   /// שונים. `null` כשכותרת ההפעלה אינה ביומן.
   static List<LauncherLogBlock>? _sessionBlocks(
     List<LauncherLogBlock> blocks,
-    DateTime since,
+    SessionLock previous,
     DateTime until,
     DateTime? currentHeaderAt,
   ) {
@@ -271,14 +281,25 @@ class UncleanExitDetector {
         b.isSessionStart &&
         (currentHeaderAt == null
             ? startedWithin(b.timestamp, until)
-            : b.timestamp == currentHeaderAt));
+            : b.timestamp?.isAtSameMomentAs(currentHeaderAt) == true));
+    final beforeCurrent = current < 0 ? blocks.length : current;
+    if (previous.headerAt case final exact?) {
+      if (beforeCurrent == 0) return const [];
+      final index = blocks.lastIndexWhere(
+        (block) =>
+            block.timestamp?.isAtSameMomentAs(exact) == true &&
+            block.isSessionStart,
+        beforeCurrent - 1,
+      );
+      return index < 0 ? const [] : _fromHeader(blocks, index);
+    }
+
+    final since = previous.startedAt;
     int? start;
     Duration? best;
-    for (var i = 0; i < blocks.length; i++) {
+    for (var i = 0; i < beforeCurrent; i++) {
       final at = blocks[i].timestamp;
-      if (i == current ||
-          !blocks[i].isSessionStart ||
-          !startedWithin(at, since)) {
+      if (!startedWithin(at, since) || !blocks[i].isSessionStart) {
         continue;
       }
       final delay = at!.difference(since);
@@ -287,7 +308,11 @@ class UncleanExitDetector {
         best = delay;
       }
     }
-    if (start == null) return null;
+    return start == null ? null : _fromHeader(blocks, start);
+  }
+
+  static List<LauncherLogBlock> _fromHeader(
+      List<LauncherLogBlock> blocks, int start) {
     final next = blocks.indexWhere((b) => b.isSessionStart, start + 1);
     return blocks.sublist(start, next < 0 ? blocks.length : next);
   }

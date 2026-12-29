@@ -41,9 +41,7 @@ class AppLogger {
     final file = File(p.join(await _resolveLogDir(dataDir), 'launcher.log'));
     final logger = AppLogger._(file);
     _instance = logger;
-    // דרך המחרוזת: כך החותמת זהה לזו שתפוענח מהקובץ.
-    final startedAt = DateTime.parse(DateTime.now().toIso8601String());
-    logger.headerAt = startedAt;
+    final startedAt = logger._headerAt = DateTime.now().toUtc();
     logger._write('INFO',
         startLine(version: version, payloadVersion: payloadVersion), startedAt);
     // **הנתיב, בכל הרצה.** הלוג נודד לתיקיית המחשב כשהכונן מוגן מכתיבה, ואז
@@ -103,7 +101,8 @@ class AppLogger {
   final File _file;
 
   /// חותמת שורת הפתיחה של ההפעלה הזו.
-  DateTime? headerAt;
+  DateTime? _headerAt;
+  DateTime? get headerAt => _headerAt;
 
   String get filePath => _file.path;
   String get logDir => p.dirname(_file.path);

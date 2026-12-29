@@ -19,6 +19,7 @@ class AppReportForm extends ChangeNotifier {
     this.initialType,
     this.initialTitle = '',
     this.signature,
+    this.attachmentCollector,
     DateTime Function()? clock,
   })  : _clock = clock ?? DateTime.now,
         type = initialType,
@@ -30,6 +31,7 @@ class AppReportForm extends ChangeNotifier {
   final AppReportType? initialType;
   final String initialTitle;
   final CrashSignature? signature;
+  final AppReportAttachmentsCollector? attachmentCollector;
   final DateTime Function() _clock;
 
   /// הצרופות עדיין נאספות; הטופס עדיין לא מוצג.
@@ -67,7 +69,8 @@ class AppReportForm extends ChangeNotifier {
 
   Future<void> loadAttachments() async {
     try {
-      final attachments = await reports.collector.collect();
+      final attachments =
+          await (attachmentCollector ?? reports.collector).collect();
       diagnostics = attachments.diagnostics;
       errorLog = attachments.errorLog;
     } catch (error, stack) {

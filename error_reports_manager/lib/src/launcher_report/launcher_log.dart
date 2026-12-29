@@ -59,10 +59,9 @@ class LauncherLogBlock {
 
   /// ההודעה בשורת הכותרת, בלי הזמן והרמה.
   String get message {
-    final lines = _lines;
-    if (lines.isEmpty) return '';
-    final header = _header.firstMatch(lines.first);
-    return header == null ? lines.first : header.group(3)!.trim();
+    final newline = text.indexOf('\n');
+    final first = newline < 0 ? text : text.substring(0, newline);
+    return _header.firstMatch(first)?.group(3)?.trim() ?? first;
   }
 
   bool _isKind(List<String> kinds) =>
@@ -185,6 +184,7 @@ String crashSessionExcerpt(
   List<LauncherLogBlock> session, {
   required Set<String> included,
   required int maxBytes,
+  String Function(String)? redact,
 }) {
   final missing =
       session.where((block) => !included.contains(block.text)).toList();
@@ -192,13 +192,12 @@ String crashSessionExcerpt(
   var bytes = 0;
   for (final block in [...missing.crashEvidence.reversed, ...missing]) {
     if (kept.containsKey(block)) continue;
-    var text = block.text;
-    var size = utf8.encode(text).length + 1;
-    // רשומה שגדולה מהתקציב כולו נחתכת ולא נעלמת: ראשה הוא החשוב.
-    if (size > maxBytes) {
-      text = _head(text, maxBytes ~/ 2);
-      size = utf8.encode(text).length + 1;
-    }
+    final raw = utf8.encode(block.text);
+    final head =
+        raw.length < maxBytes ? block.text : _completeLines(raw, maxBytes ~/ 2);
+    if (head.isEmpty) continue;
+    final text = redact?.call(head) ?? head;
+    final size = utf8.encode(text).length + 1;
     if (bytes + size > maxBytes) continue;
     kept[block] = text;
     bytes += size;
@@ -209,13 +208,10 @@ String crashSessionExcerpt(
   ].join('\n');
 }
 
-String _head(String text, int maxBytes) {
-  final bytes = utf8.encode(text);
-  if (maxBytes <= 0) return '';
-  final cut = utf8.decode(bytes.sublist(0, maxBytes), allowMalformed: true);
-  // רק בגבול מילה: מייל חתוך באמצע לא היה מזוהה בהסתרה.
-  final end = cut.lastIndexOf(RegExp(r'\s'));
-  return end > 0 ? cut.substring(0, end) : cut;
+// קיטום של שורה באמצע עלול להסתיר את גבולותיו של פרט אישי לפני ההסתרה.
+String _completeLines(List<int> bytes, int maxBytes) {
+  final end = bytes.lastIndexOf(10, maxBytes - 1);
+  return end < 0 ? '' : utf8.decode(bytes.sublist(0, end));
 }
 
 extension LauncherLogBlocks on List<LauncherLogBlock> {

@@ -781,7 +781,10 @@ error: A RenderFlex overflowed by 4 pixels
         );
 
     void writeLock(
-        {int pid = 1000, DateTime? startedAt, String? host = 'PC1'}) {
+        {int pid = 1000,
+        DateTime? startedAt,
+        DateTime? headerAt,
+        String? host = 'PC1'}) {
       File(p.join(logs.path, UncleanExitDetector.lockFileName))
           .writeAsStringSync(
         jsonEncode({
@@ -789,6 +792,7 @@ error: A RenderFlex overflowed by 4 pixels
           'version': '0.24',
           'startedAt': (startedAt ?? previousStart).toIso8601String(),
           if (host != null) 'host': host,
+          if (headerAt != null) 'headerAt': headerAt.toUtc().toIso8601String(),
         }),
       );
     }
@@ -1015,6 +1019,18 @@ error: A RenderFlex overflowed by 4 pixels
           currentHost: 'PC1',
           processStartedAt: at,
         );
+
+    test('כותרת מדויקת מבדילה הפעלות סמוכות עם שעונים שונים', () async {
+      final at = previousStart.add(const Duration(seconds: 10));
+      writeLock(headerAt: at);
+      writeLog(header(previousStart) + stallAt(15) + header(at));
+      expect(await detector().detectPreviousCrash(), isNull);
+
+      writeLog(header(previousStart) + header(at) + stallAt(15));
+      final candidate = await detector().detectPreviousCrash();
+      expect(candidate!.entries, hasLength(2));
+      expect(candidate.entries.first.timestamp!.toUtc(), at.toUtc());
+    });
 
     test('כותרת ההפעלה הנוכחית טרם בדיסק: הקודמת אינה נחשבת לה', () async {
       writeLock();

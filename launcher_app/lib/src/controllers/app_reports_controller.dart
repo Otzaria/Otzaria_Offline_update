@@ -47,7 +47,6 @@ class AppReportsController extends ChangeNotifier with DisposeGuard {
       collector: LauncherReportCollector(
         logsDirectory: logsDirectory,
         state: () => controller.stateProvider(),
-        crash: () => controller._crash,
       ),
       settings: settings,
       logsDirectory: logsDirectory,
@@ -78,9 +77,6 @@ class AppReportsController extends ChangeNotifier with DisposeGuard {
   Map<String, dynamic> Function() stateProvider = () => const {};
 
   late final StreamSubscription<void> _changes;
-
-  /// נשמרת כדי שהראיה תצורף לדיווח גם כשהיא ישנה מחלון היומן.
-  CrashCandidate? _crash;
 
   int _pendingCount = 0;
   int _sentTotal = 0;
@@ -144,25 +140,33 @@ class AppReportsController extends ChangeNotifier with DisposeGuard {
         isProcessAlive: isProcessAlive,
       );
       if (candidate == null) return null;
-      _crash = candidate;
       AppLogger.maybeInstance?.warn(
         'ההפעלה הקודמת נסגרה באופן לא צפוי: ${candidate.signature}',
       );
-      return await crashFlow(showPrompt: showPrompt).handle(candidate);
+      return await crashFlow(showPrompt: showPrompt, candidate: candidate)
+          .handle(candidate);
     } catch (error, stack) {
       AppLogger.maybeInstance?.error('בדיקת הקריסה נכשלה', error, stack);
       return null;
     }
   }
 
+  AppReportAttachmentsCollector collectorForCrash(CrashCandidate candidate) {
+    final reports = collector;
+    return reports is LauncherReportCollector
+        ? reports.forCrash(candidate)
+        : reports;
+  }
+
   @visibleForTesting
   CrashReportFlow crashFlow({
     required Future<bool> Function(CrashCandidate candidate) showPrompt,
+    CrashCandidate? candidate,
   }) =>
       CrashReportFlow(
         showPrompt: showPrompt,
         service: service,
-        collector: collector,
+        collector: candidate == null ? collector : collectorForCrash(candidate),
         throttle: throttle,
         readMode: () => crashMode,
         savedEmail: () => savedEmail,

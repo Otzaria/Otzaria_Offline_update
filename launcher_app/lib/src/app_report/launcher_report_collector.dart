@@ -49,7 +49,7 @@ class LauncherReportCollector implements AppReportAttachmentsCollector {
   final String logsDirectory;
 
   /// הקריסה שזוהתה בעלייה הזו, או `null`.
-  final CrashCandidate? Function()? crash;
+  final CrashCandidate? crash;
 
   /// מצב המודולים בלבד — בלי נתיבים ושמות קבצים של המשתמש.
   final Map<String, dynamic> Function() state;
@@ -57,6 +57,15 @@ class LauncherReportCollector implements AppReportAttachmentsCollector {
   final Map<String, String> _environment;
   final AppReportRedactor _redactor;
   final DateTime Function() _clock;
+
+  LauncherReportCollector forCrash(CrashCandidate candidate) =>
+      LauncherReportCollector(
+        logsDirectory: logsDirectory,
+        state: state,
+        crash: candidate,
+        environment: _environment,
+        clock: _clock,
+      );
 
   @override
   Future<AppReportAttachments> collect() async {
@@ -74,7 +83,7 @@ class LauncherReportCollector implements AppReportAttachmentsCollector {
       'appInfo': await _guard('appInfo', () async => appInfo()),
       'system': await _guard('system', () async => systemInfo()),
       'state': await _guard('state', () async => state()),
-      if (crash?.call()?.previousSession case final previous?)
+      if (crash?.previousSession case final previous?)
         'crashedSession': {
           'startedAt': previous.startedAt.toUtc().toIso8601String(),
           'version': previous.version,
@@ -103,7 +112,7 @@ class LauncherReportCollector implements AppReportAttachmentsCollector {
         parts.add('[$name unavailable: $error]');
       }
     }
-    final session = crash?.call()?.entries ?? const <LauncherLogBlock>[];
+    final session = crash?.entries ?? const <LauncherLogBlock>[];
     if (parts.isEmpty && session.isEmpty) return '';
     final content = parts.join('\n');
     return _excerptInIsolate(content, since, session, _environment);
@@ -124,16 +133,19 @@ class LauncherReportCollector implements AppReportAttachmentsCollector {
           maxBytes:
               session.isEmpty ? maxLogBytes : maxLogBytes - maxCrashLogBytes,
         );
+        final redactor = AppReportRedactor(environment: environment);
+        String redact(String text) =>
+            AppReportRedactor.reducePaths(redactor.redactText(text));
+        if (session.isEmpty) return redact(recent);
         final older = crashSessionExcerpt(
           session,
           included: {for (final b in parseLauncherLog(recent)) b.text},
           maxBytes: maxCrashLogBytes,
+          redact: redact,
         );
-        final excerpt =
-            [older, recent].where((part) => part.isNotEmpty).join('\n');
-        final redacted =
-            AppReportRedactor(environment: environment).redactText(excerpt);
-        return AppReportRedactor.reducePaths(redacted);
+        return [older, redact(recent)]
+            .where((part) => part.isNotEmpty)
+            .join('\n');
       });
 
   static Map<String, dynamic> appInfo() => {

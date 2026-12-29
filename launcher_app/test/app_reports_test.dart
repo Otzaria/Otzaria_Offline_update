@@ -1638,17 +1638,22 @@ void main() {
     final collector = LauncherReportCollector(
       logsDirectory: tmp.path,
       state: () => const {},
-      crash: () => CrashCandidate(
+      environment: const {},
+      clock: () => now,
+    );
+    final crashCollector = collector.forCrash(
+      CrashCandidate(
         previousSession:
             SessionLock(pid: 1, version: '0.30', startedAt: old.toUtc()),
         entries: parseLauncherLog(line),
         signature: null,
         hasStartupStall: true,
       ),
-      environment: const {},
-      clock: () => now,
     );
-    final attachments = await collector.collect();
+    final manual = await collector.collect();
+    expect(manual.errorLog, isEmpty);
+    expect(manual.diagnostics, isNot(contains('crashedSession')));
+    final attachments = await crashCollector.collect();
     expect(attachments.errorLog, line);
     expect(attachments.diagnostics['crashedSession'], {
       'startedAt': old.toUtc().toIso8601String(),
@@ -1667,7 +1672,7 @@ void main() {
     final collector = LauncherReportCollector(
       logsDirectory: tmp.path,
       state: () => const {},
-      crash: () => CrashCandidate(
+      crash: CrashCandidate(
         previousSession:
             SessionLock(pid: 1, version: '0.30', startedAt: now.toUtc()),
         entries: parseLauncherLog(line),
