@@ -1306,6 +1306,21 @@ void main() {
       expect(percent(tester), '62%');
     });
 
+    test('הגודל שהתברר ל-Defender גובר על ההערכה', () {
+      DownloadOverall measure(int? bytes) => DownloadOverallMeter().measure(
+            components: const [MirrorComponent.defender],
+            expectedBytes: const {MirrorComponent.defender: 8},
+            snapshot: DownloadSnapshot(
+              current: MirrorComponent.defender,
+              fraction: 0.5,
+              defenderBytes: bytes,
+            ),
+          );
+      expect(measure(null).sizes, [8]);
+      expect(measure(225).sizes, [225]);
+      expect(measure(225).expected[MirrorComponent.defender], 225);
+    });
+
     test('אחוז שלם בלי שגיאת עיגול של שברים עשרוניים', () {
       expect(wholePercent(0.29), 29);
       expect(wholePercent(0.57), 57);

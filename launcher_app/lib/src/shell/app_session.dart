@@ -347,7 +347,7 @@ class AppSession extends ChangeNotifier {
   bool get isCheckingNow => _checkingNow || _isCheckingOnline;
 
   /// משימה ארוכה חוסמת את "בדוק עכשיו" — אותו תנאי לקישור, לכפתור ולפעולה.
-  bool get checkNowBlocked => longTaskRunning;
+  bool get checkNowBlocked => homeTaskRunning;
 
   /// תורי דיווחים ישנים שלא הועברו — הסבר בבית עד "הבנתי".
   bool get showsLegacyReportsNotice => _legacyReportsNotice;
@@ -1194,9 +1194,15 @@ class AppSession extends ChangeNotifier {
   /// לפעולה אחרת: לזה משמשים הגטרים שלפי משאב שאחריו.
   bool get longTaskRunning => _downloads.isDownloading || _otherLongTask;
 
+  /// מה שתופס את הגיבור בבית. בלי Defender: הוא רץ לצד כל פעולה אחרת.
+  bool get homeTaskRunning =>
+      _downloads.isDownloading || _otherLongTaskBesidesDefender;
+
+  bool get _otherLongTaskBesidesDefender =>
+      _otherLongTaskBesidesDelivery || _plugins.isUpdatingAll;
+
   bool get _otherLongTask =>
-      _otherLongTaskBesidesDelivery ||
-      _plugins.isUpdatingAll ||
+      _otherLongTaskBesidesDefender ||
       _defender.isApplying ||
       _defender.isScanning ||
       _defender.isStartingService ||
@@ -1257,10 +1263,11 @@ class AppSession extends ChangeNotifier {
       };
 
   /// מה הבית מציע להתקין כאן בזמן הורדה שרצה ברקע — רק כשהיא המשימה היחידה.
-  Set<GuidanceItem>? get hereDuringDownload =>
-      _downloads.isDownloading && tasks.downloadHidden && !_otherLongTask
-          ? GuidanceItem.values.toSet().difference(installsBlockedByDownload)
-          : null;
+  Set<GuidanceItem>? get hereDuringDownload => _downloads.isDownloading &&
+          tasks.downloadHidden &&
+          !_otherLongTaskBesidesDefender
+      ? GuidanceItem.values.toSet().difference(installsBlockedByDownload)
+      : null;
 
   /// התקנה, שמירה וייצוא בחנות: קוראות את מראה התוספים ומוסרות לאוצריא.
   bool get pluginActionsBlockedElsewhere =>
@@ -1849,9 +1856,9 @@ class AppSession extends ChangeNotifier {
 
   /// Ctrl+R/F5: קורא מחדש מה מותקן ומה יש על הכונן, בלי ההצעות של העלייה.
   Future<void> refreshFromKeyboard() async {
-    // לא `longTaskRunning` עצמו: `isBlocked` של ההורדה נשען עליו, והיה
+    // לא `homeTaskRunning` עצמו: `isBlocked` של ההורדה נשען עליו, והיה
     // עוצר את ההורדה של המשימה עצמה.
-    if (longTaskRunning || tasks.anyRunning) return;
+    if (homeTaskRunning || tasks.anyRunning) return;
     await _launcherFlow.checkMirror();
     if (!isActive) return;
     await _otzaria.checkForUpdate();

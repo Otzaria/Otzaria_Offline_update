@@ -13,6 +13,7 @@ import '../../services/timestamps.dart';
 import '../../theme/theme_exports.dart';
 import '../../widgets/screen_body.dart';
 import '../../widgets/widgets_exports.dart';
+import 'defender_apply_time.dart';
 
 /// "עדכון Defender": החבילה שבכונן מול מה שמותקן, העדכון, סריקת הכונן
 /// ומחיקת החבילות.
@@ -45,10 +46,12 @@ class DefenderPage extends StatefulWidget {
 }
 
 class _DefenderPageState extends State<DefenderPage> {
-  DefenderApplyOutcome? _applyResult;
   DefenderScanOutcome? _scanResult;
+  late final AppLifecycleListener _lifecycle;
 
   DefenderModuleController get _c => widget.controller;
+
+  DefenderApplyOutcome? get _applyResult => _c.lastApply;
 
   bool get _windows => widget.isWindows ?? Platform.isWindows;
 
@@ -58,16 +61,32 @@ class _DefenderPageState extends State<DefenderPage> {
   void initState() {
     super.initState();
     unawaited(_c.load());
+    _lifecycle = AppLifecycleListener(onResume: () => unawaited(_reread()));
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  /// Defender מתעדכן גם מחוץ לתוכנה, למשל בהרצה ידנית של החבילה.
+  Future<void> _reread() async {
+    if (_c.isApplying ||
+        _c.isStartingService ||
+        _c.isDownloading ||
+        _c.isRemoving) {
+      return;
+    }
+    await _c.load();
+    if (!mounted || _c.driveIsNewer) return;
+    if (_applyResult is DefenderUpdated) return;
+    _c.clearLastApply();
   }
 
   Future<void> _apply() async {
-    setState(() {
-      _applyResult = null;
-      _scanResult = null;
-    });
-    final outcome = await _c.applyFromDrive();
-    if (!mounted) return;
-    setState(() => _applyResult = outcome);
+    setState(() => _scanResult = null);
+    await _c.applyFromDrive();
   }
 
   Future<void> _startService() async {
@@ -85,10 +104,8 @@ class _DefenderPageState extends State<DefenderPage> {
   }
 
   Future<void> _scan() async {
-    setState(() {
-      _applyResult = null;
-      _scanResult = null;
-    });
+    setState(() => _scanResult = null);
+    _c.clearLastApply();
     final outcome = await _c.scan(
       DefenderModuleController.scanTargetFor(widget.scanPath),
     );
@@ -112,7 +129,7 @@ class _DefenderPageState extends State<DefenderPage> {
     try {
       await _c.removeFromDrive();
       if (!mounted) return;
-      setState(() => _applyResult = null);
+      _c.clearLastApply();
       UiSnack.showSuccess(t.removeDone);
     } catch (e) {
       if (!mounted) return;
@@ -256,14 +273,20 @@ class _DefenderPageState extends State<DefenderPage> {
   List<Widget> _applySection(BuildContext context) {
     final t = context.strings.defender;
     if (_c.packageForThisMachine == null) return const [];
-    final enabled = _c.driveIsNewer &&
-        !_c.serviceStopped &&
-        !_c.isStartingService &&
-        !_c.isApplying &&
-        !_c.isScanning &&
-        !widget.downloadPending;
+    final enabled = _c.canApply && !widget.downloadPending;
     return [
       SectionLabel(t.applySection),
+      if (_c.clockIsBehind())
+        NoticeBanner(
+          key: const ValueKey('defender.clock'),
+          leading: const IconTile(
+            icon: FluentIcons.clock_24_regular,
+            tone: IconTileTone.quiet,
+          ),
+          title: t.clockBehindTitle,
+          body: t.clockBehindBody,
+          kind: NoticeKind.notice,
+        ),
       if (_c.serviceStopped) _serviceBanner(context),
       if (_applyResult != null) _applyBanner(context, _applyResult!),
       AppCard(
@@ -286,14 +309,22 @@ class _DefenderPageState extends State<DefenderPage> {
               _stepList(steps),
               const SizedBox(height: 12),
             ],
-            if (_c.isApplying)
+            if (_c.isApplying) ...[
               Text(
                 t.applyRunning,
                 style: AppTextStyles.rowSub.copyWith(
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
-              )
-            else
+              ),
+              const SizedBox(height: 4),
+              DefenderApplyTime(
+                key: const ValueKey('defender.apply.time'),
+                controller: _c,
+                style: AppTextStyles.rowTitle.copyWith(
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+            ] else
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: ActionButton.recommended(
@@ -354,6 +385,8 @@ class _DefenderPageState extends State<DefenderPage> {
           const SizedBox(height: 4),
           Text(t.planWhyTwo, style: style),
         ],
+        const SizedBox(height: 4),
+        Text(t.applyExpected(full: plan.needsFull), style: style),
         if (plan.fallback != null) ...[
           const SizedBox(height: 4),
           Text(
@@ -482,6 +515,15 @@ class _DefenderPageState extends State<DefenderPage> {
           key: const ValueKey('defender.apply.declined'),
           leading: info,
           title: t.applyDeclined,
+        ),
+      DefenderSignatureInvalid(:final message, inconclusive: true) =>
+        NoticeBanner(
+          key: const ValueKey('defender.apply.inconclusive'),
+          leading: warn,
+          title: t.inconclusiveTitle,
+          body: t.inconclusiveBody,
+          below: detail(message),
+          kind: NoticeKind.warning,
         ),
       DefenderDamaged(:final message) ||
       DefenderSignatureInvalid(:final message) =>

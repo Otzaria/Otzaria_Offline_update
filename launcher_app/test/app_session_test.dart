@@ -1180,6 +1180,13 @@ void main() {
         expect(s.longTaskRunning, isTrue);
         expect(s.exitWouldInterrupt, isTrue);
         expect(sleep.isActive, isTrue);
+        // לא חוסם התקנה, הורדה או את ההצעה בבית: הם רצים במקביל.
+        expect(s.homeTaskRunning, isFalse);
+        expect(s.checkNowBlocked, isFalse);
+        expect(guidanceFactsFromSession(s).longTaskRunning, isFalse);
+        expect(s.appInstallBlocked, isFalse);
+        expect(s.libraryApplyBlocked, isFalse);
+        expect(s.downloadBlocked, isFalse);
         setBusy(false);
         s.defender.notifyListeners();
         expect(s.longTaskRunning, isFalse);
@@ -3272,6 +3279,18 @@ void main() {
         await s.downloadAll();
         expect(mirror.syncs, 0);
         expect(task(s).components, isNot(contains(MirrorComponent.defender)));
+      });
+
+      test('בזמן עדכון Defender: שאר ההורדה רצה, והוא לא מוצע', () async {
+        final s = await defenderSession();
+        s.defender.isApplying = true;
+        expect(s.defenderDownloadDue, isFalse);
+        await s.downloadAll();
+        expect(mirror.syncs, 0);
+        expect(task(s).phase, DownloadTaskPhase.done);
+        expect(task(s).components, isNot(contains(MirrorComponent.defender)));
+        s.defender.isApplying = false;
+        expect(s.defenderDownloadDue, isTrue);
       });
 
       test('כשל: רק היא בכשלים, והמסך מציג כשל', () async {

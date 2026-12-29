@@ -89,6 +89,8 @@ class DefenderModuleController extends ChangeNotifier
   /// מקומי בלבד, בלי רשת: האם הגיע הזמן להוריד שוב.
   bool isDue(AppSettings settings, {DateTime? now}) {
     if (!settings.defenderUpdates || !_metadataLoaded) return false;
+    // התיקייה בשימוש; הכללה בתוכנית הייתה דוחה את כל ההורדה.
+    if (isApplying || isRemoving) return false;
     return DefenderMirror.isDue(
       metadata: _metadata,
       archs: selectedArchs(settings),
@@ -99,28 +101,37 @@ class DefenderModuleController extends ChangeNotifier
   /// גודל חבילה מלאה כשאין בכונן חבילה קודמת שמעידה עליו.
   static const int assumedPackageBytes = 230 * 1000 * 1000;
 
-  /// גודל עדכון יומי כשאין בכונן עדכון קודם שמעיד עליו.
-  static const int assumedDeltaBytes = 30 << 20;
+  /// גודל עדכון יומי כשאין בכונן עדכון קודם שמעיד עליו (נמדד: 8.5MB).
+  static const int assumedDeltaBytes = 10 * 1000 * 1000;
 
-  /// הערכה למשקלי ההתקדמות בלבד; גודל חבילה קודמת אינו חסם לחבילה הבאה.
-  int downloadBytesEstimate(AppSettings settings, {DateTime? now}) {
+  /// הערכה למשקלי ההתקדמות בלבד. מלאה חוזרת רק עם בסיס או מנוע חדש, ו-
+  /// `deltaFrozen` הוא הסימן המוקדם היחיד לכך; אחרת [downloadRunBytes] מתקן.
+  int downloadBytesEstimate(AppSettings settings) {
     if (!_metadataLoaded) return 0;
-    final at = now ?? DateTime.now();
-    return [
-      for (final arch in selectedArchs(settings))
-        switch (_metadata?.packages[arch]) {
-          final package?
-              when !DefenderMirror.mayDownloadFull(
-                package,
-                settings.defenderRefreshDays,
-                at,
-              ) =>
-            package.delta?.sizeBytes ?? assumedDeltaBytes,
-          final package? => package.sizeBytes,
-          null => assumedPackageBytes,
-        },
-    ].fold(0, (sum, bytes) => sum + bytes);
+    return selectedArchs(settings)
+        .fold(0, (sum, a) => sum + _estimateOf(a, settings));
   }
+
+  int _estimateOf(DefenderArch arch, AppSettings settings) =>
+      switch (_metadata?.packages[arch]) {
+        final package?
+            when package.deltaFrozen &&
+                DefenderMirror.mayDownloadFull(
+                  package,
+                  settings.defenderRefreshDays,
+                  DateTime.now(),
+                ) =>
+          package.sizeBytes,
+        final package? => package.delta?.sizeBytes ?? assumedDeltaBytes,
+        null => assumedPackageBytes,
+      };
+
+  final Map<DefenderArch, int> _runBytes = {};
+
+  /// מה שההורדה הנוכחית (או האחרונה) מביאה: הגודל שהשרת דיווח, ועד אז הערכה.
+  int? get downloadRunBytes => _runBytes.isEmpty
+      ? null
+      : _runBytes.values.fold<int>(0, (sum, bytes) => sum + bytes);
 
   /// לא זורקת: כשל נשמר ב-[downloadError], וביטול חוזר ללא שגיאה.
   Future<void> download(
@@ -140,6 +151,10 @@ class DefenderModuleController extends ChangeNotifier
     downloadCause = null;
     downloadFraction = null;
     downloadStage = null;
+    _runBytes
+      ..clear()
+      ..addAll({for (final arch in archs) arch: _estimateOf(arch, settings)});
+    final seen = <(DefenderArch, DefenderPart), int>{};
     notifyListeners();
 
     double fractionOf(DefenderArch arch, double within) =>
@@ -172,6 +187,11 @@ class DefenderModuleController extends ChangeNotifier
           downloadStage = part == DefenderPart.full
               ? t.downloadingPackage(arch.fwlinkArch)
               : t.downloadingDelta(arch.fwlinkArch);
+          if (total > 0) {
+            seen[(arch, part)] = total;
+            _runBytes[arch] = (seen[(arch, DefenderPart.full)] ?? 0) +
+                (seen[(arch, DefenderPart.delta)] ?? 0);
+          }
           downloadFraction = fractionOf(
             arch,
             within(total > 0 ? (received / total).clamp(0.0, 1.0) : 0),
@@ -179,6 +199,9 @@ class DefenderModuleController extends ChangeNotifier
           notifyProgress();
         },
       );
+      for (final arch in archs) {
+        if (!seen.keys.any((key) => key.$1 == arch)) _runBytes[arch] = 0;
+      }
     } catch (e, st) {
       if (isCancelled()) {
         AppLogger.maybeInstance?.info('הורדת חתימות Defender בוטלה: $e');
@@ -192,7 +215,9 @@ class DefenderModuleController extends ChangeNotifier
       downloadFraction = null;
       isDownloading = false;
     }
+    final before = packageForThisMachine?.newestVersion;
     await _reloadMetadata();
+    if (packageForThisMachine?.newestVersion != before) lastApply = null;
     notifyListeners();
   }
 
@@ -219,6 +244,19 @@ class DefenderModuleController extends ChangeNotifier
 
   DefenderMachineState? machineState;
   bool isApplying = false;
+
+  /// מונוטוני: Defender עצמו או המשתמש עשויים לתקן את השעון באמצע.
+  final Stopwatch _applyWatch = Stopwatch();
+
+  Duration applyElapsed() => _applyWatch.elapsed;
+
+  /// העדכון שרץ, או שיורץ, כולל את החבילה המלאה.
+  bool get applyIsFull => applyPlan?.needsFull ?? false;
+
+  /// עד כאן זה רגיל; אחריו המסך אומר שזה נמשך יותר, ולא שמשהו נכשל.
+  static Duration usualApplyTime({required bool full}) =>
+      Duration(minutes: full ? 5 : 1);
+
   bool isScanning = false;
   bool isStartingService = false;
 
@@ -256,8 +294,18 @@ class DefenderModuleController extends ChangeNotifier
     return DefenderMirror.calendarDaysBetween(applied, now ?? DateTime.now());
   }
 
+  static const Duration _clockTolerance = Duration(days: 1);
+
+  /// שעון המחשב מראה זמן שלפני חתימת החבילה שבכונן, ולכן הוא בוודאות מפגר.
+  bool clockIsBehind({DateTime? now}) {
+    final signed = packageForThisMachine?.newestSignedAt;
+    return signed != null &&
+        (now ?? DateTime.now()).add(_clockTolerance).isBefore(signed);
+  }
+
   /// מה יורץ אם ילחצו עכשיו; `null` כשאין חבילה למחשב הזה.
   DefenderApplyPlan? get applyPlan {
+    if (_runPlan case final plan?) return plan;
     final package = packageForThisMachine;
     if (package == null) return null;
     return DefenderApplyPlan.build(
@@ -267,6 +315,9 @@ class DefenderModuleController extends ChangeNotifier
     );
   }
 
+  /// התוכנית שרצה עכשיו: באמצע הריצה המחשב כבר מעודכן חלקית.
+  DefenderApplyPlan? _runPlan;
+
   /// הכונן מחזיק גרסה חדשה ממה שמותקן (או שהמותקן לא ידוע).
   bool get driveIsNewer => !(applyPlan?.isCurrent ?? true);
 
@@ -275,15 +326,41 @@ class DefenderModuleController extends ChangeNotifier
 
   /// קורא את הכונן, ואת מצב Defender רק כשיש בכונן חבילה למחשב הזה.
   Future<void> load() async {
+    if (isApplying) return;
     await _reloadMetadata();
     machineState =
         packageForThisMachine != null ? await _installer.machineState() : null;
+    _dropStaleResult();
     notifyListeners();
+  }
+
+  /// "עודכן" כשיש שוב מה לעדכן, או כשל כשכבר אין — מצב שהשתנה מאז.
+  void _dropStaleResult() {
+    if ((lastApply is DefenderUpdated) == driveIsNewer) lastApply = null;
   }
 
   Future<void> _reloadMetadata() async {
     _metadata = await _mirror.load();
     _metadataLoaded = true;
+  }
+
+  /// אפשר ללחוץ "עדכון" עכשיו. אינו תלוי בעדכון אוצריא: אין ביניהם קובץ משותף.
+  bool get canApply =>
+      driveIsNewer &&
+      !serviceStopped &&
+      !isStartingService &&
+      !isApplying &&
+      !isScanning &&
+      !isRemoving &&
+      !isDownloading;
+
+  /// התוצאה האחרונה, לדף ולמסך המשימה כאחד.
+  DefenderApplyOutcome? lastApply;
+
+  void clearLastApply() {
+    if (lastApply == null) return;
+    lastApply = null;
+    notifyListeners();
   }
 
   Future<DefenderApplyOutcome>? _applying;
@@ -292,27 +369,46 @@ class DefenderModuleController extends ChangeNotifier
   Future<DefenderApplyOutcome> applyFromDrive() =>
       _applying ??= _applyFromDrive().whenComplete(() => _applying = null);
 
+  DefenderApplyOutcome _finishApply(DefenderApplyOutcome outcome) {
+    isApplying = false;
+    _runPlan = null;
+    lastApply = outcome;
+    notifyListeners();
+    return outcome;
+  }
+
   Future<DefenderApplyOutcome> _applyFromDrive() async {
-    if (isDownloading || isRemoving) {
-      return DefenderApplyFailed(
-        AppL10n.strings.defender.applyBlockedBusy,
+    lastApply = null;
+    if (isDownloading || isRemoving || isScanning || isStartingService) {
+      return _finishApply(
+        DefenderApplyFailed(AppL10n.strings.defender.applyBlockedBusy),
       );
     }
     final package = packageForThisMachine;
     final path = package?.pathIn(_mirror.defenderDir);
     if (package == null || path == null) {
-      return DefenderApplyFailed(
-        AppL10n.strings.defender.noPackageForThisComputer,
+      return _finishApply(
+        DefenderApplyFailed(AppL10n.strings.defender.noPackageForThisComputer),
       );
     }
     isApplying = true;
+    _applyWatch
+      ..reset()
+      ..start();
     notifyListeners();
     DefenderApplyOutcome outcome;
+    DefenderMachineState? before;
     try {
-      machineState = await _installer.machineState();
+      machineState = before = await _installer.machineState();
       outcome = serviceStopped
           ? DefenderApplyFailed(AppL10n.strings.defender.serviceStoppedBody)
-          : await _installer.apply(applyPlan!);
+          : await _installer.apply(
+              _runPlan = applyPlan!,
+              onFallback: (plan) {
+                _runPlan = plan;
+                notifyListeners();
+              },
+            );
     } catch (e, st) {
       AppLogger.maybeInstance?.error('עדכון Defender נכשל', e, st);
       outcome = DefenderApplyFailed(describeFailure(e));
@@ -320,9 +416,44 @@ class DefenderModuleController extends ChangeNotifier
     try {
       machineState = await _installer.machineState();
     } catch (_) {}
-    isApplying = false;
-    notifyListeners();
-    return outcome;
+    _applyWatch.stop();
+    _logApply(package, before, outcome);
+    return _finishApply(outcome);
+  }
+
+  /// היומן נוסע בכונן, והוא העדות היחידה למה שקרה במחשב המנותק.
+  void _logApply(
+    DefenderPackage package,
+    DefenderMachineState? before,
+    DefenderApplyOutcome outcome,
+  ) {
+    String state(DefenderMachineState? s) => s == null
+        ? 'unreadable'
+        : 'sig=${s.signatureVersion} base=${s.baseVersion} '
+            'engine=${s.engineVersion} service=${s.serviceRunning}';
+    final (failed, result) = switch (outcome) {
+      DefenderUpdated(:final version) => (false, 'updated $version'),
+      DefenderAlreadyCurrent() => (false, 'already current'),
+      DefenderDeclined() => (false, 'declined'),
+      DefenderDamaged(:final message) => (true, 'damaged: $message'),
+      DefenderSignatureInvalid(:final message, :final inconclusive) => (
+          true,
+          'signature (inconclusive=$inconclusive): $message',
+        ),
+      DefenderApplyFailed(:final message, :final exitCode) => (
+          true,
+          'failed (exit=$exitCode): $message',
+        ),
+    };
+    final line = '$result | took=${_applyWatch.elapsed.inSeconds}s | '
+        'drive=${package.newestVersion} full=${package.version} '
+        'engine=${package.engineVersion} signedAt=${package.newestSignedAt} | '
+        'before: ${state(before)} | after: ${state(machineState)}';
+    if (failed) {
+      AppLogger.maybeInstance?.warn('עדכון Defender: $line');
+    } else {
+      AppLogger.maybeInstance?.info('עדכון Defender: $line');
+    }
   }
 
   /// לא זורקת: כל כשל חוזר כתוצאה.
@@ -346,7 +477,7 @@ class DefenderModuleController extends ChangeNotifier
   }
 
   Future<DefenderScanOutcome> scan(String target) async {
-    if (isScanning) return const DefenderScanCancelled();
+    if (isScanning || isApplying) return const DefenderScanCancelled();
     isScanning = true;
     notifyListeners();
     DefenderScanOutcome outcome;

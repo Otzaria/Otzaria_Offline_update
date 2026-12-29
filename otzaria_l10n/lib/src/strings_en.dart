@@ -6010,7 +6010,27 @@ class _Defender extends DefenderStrings {
   @override
   String get applyButton => 'Update Defender';
   @override
-  String get applyRunning => 'Updating the Defender definitions…';
+  String get applyRunning =>
+      'Updating the Defender definitions. If a Windows permission prompt opens, '
+      'approve it; the update then runs in the background with no other window.';
+  @override
+  String applyExpected({required bool full}) => full
+      ? 'It usually takes ${_minutesRange(2, 5)}, depending on the computer.'
+      : 'It usually takes up to a minute.';
+  @override
+  String applyElapsed(String elapsed) => '$elapsed elapsed';
+  @override
+  String get applySlow =>
+      'This is taking longer than usual, but the update is still running. Do '
+      'not turn the computer off.';
+  @override
+  String get taskOffer =>
+      'The drive has a Defender update. You can run it now, in parallel.';
+  @override
+  String get taskFailed =>
+      'The update did not complete. See the Defender page for details.';
+  @override
+  String get homeApplying => 'Updating Defender…';
   @override
   String get planOneStep => 'The update has one step:';
   @override
@@ -6026,8 +6046,7 @@ class _Defender extends DefenderStrings {
   @override
   String get stepFullTitle => 'Scan engine and signature base';
   @override
-  String stepFullDetail(String size) =>
-      'The full package, about $size. Takes about a minute.';
+  String stepFullDetail(String size) => 'The full package, about $size.';
   @override
   String get stepDeltaTitle => 'The daily updates';
   @override
@@ -6055,6 +6074,17 @@ class _Defender extends DefenderStrings {
       'nothing changed.';
   @override
   String get applyFailedTitle => 'The update failed';
+  @override
+  String get inconclusiveTitle =>
+      'The file could not be verified on this computer';
+  @override
+  String get inconclusiveBody =>
+      'Windows could not confirm that the file is from Microsoft, so no update step was run. The problem may be this computer rather than the file, but that is not certain: do not run it manually. Restart the computer and try again; if it happens again, send the software log.';
+  @override
+  String get clockBehindTitle => 'This computer\'s clock is behind';
+  @override
+  String get clockBehindBody =>
+      'According to the clock, today is earlier than the release of the update on the drive. This does not affect the Defender update, but the clock should be corrected.';
   @override
   String get tamperTitle => 'The file on the drive was not run';
   @override

@@ -63,7 +63,11 @@ class UpdateHereTaskView extends StatelessWidget {
     required this.libraryProgress,
     required this.librarySnapshot,
     required this.actions,
+    this.alongside,
   });
+
+  /// מה שאפשר להריץ במקביל — עדכון Defender.
+  final Widget? alongside;
 
   final UpdateHereTask task;
   final Listenable libraryProgress;
@@ -218,6 +222,7 @@ class UpdateHereTaskView extends StatelessWidget {
                 _stageRow(context, s, i, closing: closing, compact: narrow),
             ],
           ),
+          if (alongside case final alongside?) alongside,
         ],
       ),
     );
@@ -498,6 +503,7 @@ class UpdateHereTaskView extends StatelessWidget {
       extra: [
         SizedBox(height: narrow ? 12 : 20),
         RowsCard(children: [for (final s in task.stages) row(s)]),
+        if (alongside case final alongside?) alongside,
         if (libraryNote.details case final details?
             when outcomes[GuidanceItem.library] != StageOutcome.skipped)
           TechDetails(text: details),

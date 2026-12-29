@@ -8,6 +8,7 @@ import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:path/path.dart' as p;
 import 'package:win32/win32.dart';
 
+import '../services/app_logger.dart';
 import '../services/failure_text.dart';
 import 'defender_models.dart';
 import 'defender_signature.dart';
@@ -206,8 +207,11 @@ class DefenderDamaged extends DefenderApplyOutcome {
 
 /// הבדיקה של Authenticode נכשלה — שום שלב לא הורץ. [message] מפרט למה.
 class DefenderSignatureInvalid extends DefenderApplyOutcome {
-  const DefenderSignatureInvalid(this.message);
+  const DefenderSignatureInvalid(this.message, {this.inconclusive = false});
   final String message;
+
+  /// ראו [DefenderCheck.inconclusive].
+  final bool inconclusive;
 }
 
 /// ההרצה לא הצליחה במלואה; [results] אומרות אילו שלבים חלו בפועל.
@@ -250,6 +254,7 @@ class DefenderInstaller {
     Directory? tempRoot,
     Map<String, String>? environment,
     this.settleAttempts = 20,
+    this.fullSettleAttempts = 120,
     this.settleDelay = const Duration(milliseconds: 500),
   })  : _runProcess = runProcess ?? _defaultRunProcess,
         _runElevated = runElevated ?? _defaultRunElevated,
@@ -265,6 +270,9 @@ class DefenderInstaller {
 
   /// הרישום מתעדכן לפעמים רגע אחרי שהמתקין יוצא; עד כמה פעמים לקרוא שוב.
   final int settleAttempts;
+
+  /// כנ"ל אחרי חבילה מלאה: טעינת בסיס ומנוע חדשים אורכת הרבה יותר.
+  final int fullSettleAttempts;
   final Duration settleDelay;
 
   /// מצבי `WinDefend` (`STOPPED`, `RUNNING`) ו-`ERROR_SERVICE_DOES_NOT_EXIST`.
@@ -311,6 +319,7 @@ class DefenderInstaller {
         executable,
         arguments,
         rawLastArgument: rawLastArgument,
+        hidden: true,
       );
 
   /// מצב החתימות ב-Defender, או `null` כשאי אפשר לקרוא את הרישום.
@@ -386,14 +395,16 @@ class DefenderInstaller {
       ticks =
           (ticks << 8) | int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16);
     }
-    if (ticks <= 0) return null;
-    final at = DateTime.utc(1601).add(Duration(microseconds: ticks ~/ 10));
-    return at.year < 2000 || at.year > 2200 ? null : at;
+    return defenderFileTime(ticks);
   }
 
   /// מאמת את כל קבצי [plan] ורק אז מריץ אותם, בחלון הרשאה אחד כשאפשר.
   /// כשהיומי לבדו לא חל, מנסה פעם אחת את [DefenderApplyPlan.fallback].
-  Future<DefenderApplyOutcome> apply(DefenderApplyPlan plan) async {
+  /// [onFallback] — התוכנית שרצה מעכשיו במקום [plan].
+  Future<DefenderApplyOutcome> apply(
+    DefenderApplyPlan plan, {
+    void Function(DefenderApplyPlan plan)? onFallback,
+  }) async {
     if (plan.isCurrent) {
       return DefenderAlreadyCurrent(plan.machine?.signatureVersion ?? '');
     }
@@ -407,6 +418,13 @@ class DefenderInstaller {
           outcome.results.isEmpty) {
         return outcome;
       }
+      onFallback?.call(
+        DefenderApplyPlan(
+          steps: fallback,
+          package: plan.package,
+          machine: plan.machine,
+        ),
+      );
       final retry = await _attempt(plan, fallback, temp);
       return retry is DefenderDeclined ? outcome : retry;
     } finally {
@@ -423,6 +441,22 @@ class DefenderInstaller {
     List<DefenderPlanStep> steps,
     Directory temp,
   ) async {
+    final locks = <_ReadLock>[];
+    try {
+      return await _runVerified(plan, steps, temp, locks);
+    } finally {
+      for (final lock in locks) {
+        lock.release();
+      }
+    }
+  }
+
+  Future<DefenderApplyOutcome> _runVerified(
+    DefenderApplyPlan plan,
+    List<DefenderPlanStep> steps,
+    Directory temp,
+    List<_ReadLock> locks,
+  ) async {
     final t = AppL10n.strings.defender;
     final dir = await temp.createTemp('run');
     final copies = <String>[];
@@ -430,6 +464,8 @@ class DefenderInstaller {
       final copy = p.join(dir.path, step.fileName);
       try {
         await File(step.sourcePath).copy(copy);
+        // לפני הבדיקה ועד סוף ההרצה: מה שנבדק הוא מה שירוץ כמנהל.
+        locks.add(_ReadLock.acquire(copy));
       } on FileSystemException catch (e) {
         return DefenderApplyFailed(t.copyFailed(describeFailure(e)));
       }
@@ -440,14 +476,23 @@ class DefenderInstaller {
         return DefenderApplyFailed(t.copyFailed(describeFailure(e)));
       }
       if (digest != step.sha256.toLowerCase()) {
+        AppLogger.maybeInstance?.warn(
+          'קובץ Defender פגום: ${step.fileName} sha256=$digest '
+          'expected=${step.sha256}',
+        );
         return DefenderDamaged(t.fileDamaged);
       }
-      final failure = await _verifier.verify(
+      final check = await _verifier.check(
         copy,
         fileName: step.fileName,
         version: step.version,
       );
-      if (failure != null) return DefenderSignatureInvalid(failure);
+      if (check.failure case final failure?) {
+        return DefenderSignatureInvalid(
+          failure,
+          inconclusive: check.inconclusive,
+        );
+      }
       copies.add(copy);
     }
 
@@ -505,8 +550,11 @@ class DefenderInstaller {
     var after = await machineState();
     var results = resultsFor(after);
     final settle = lastExit == 0 && !laterCancelled;
+    final attempts = steps.any((s) => s.kind == DefenderStepKind.full)
+        ? fullSettleAttempts
+        : settleAttempts;
     for (var i = 0;
-        settle && i < settleAttempts && !results.every((r) => r.applied);
+        settle && i < attempts && !results.every((r) => r.applied);
         i++) {
       await Future<void>.delayed(settleDelay);
       after = await machineState();
@@ -581,5 +629,39 @@ class DefenderInstaller {
         return wanted == null ||
             (engine != null && compareDefenderVersions(engine, wanted) >= 0);
     }
+  }
+}
+
+/// ידית קריאה שמונעת מכל תהליך אחר לשנות, למחוק או להחליף את הקובץ.
+class _ReadLock {
+  _ReadLock._(this._handle);
+
+  final int? _handle;
+
+  static _ReadLock acquire(String path) {
+    if (!Platform.isWindows) return _ReadLock._(null);
+    return using((arena) {
+      final handle = CreateFile(
+        path.toNativeUtf16(allocator: arena),
+        GENERIC_READ,
+        FILE_SHARE_READ,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        NULL,
+      );
+      if (handle == INVALID_HANDLE_VALUE) {
+        throw FileSystemException(
+          'CreateFile',
+          path,
+          OSError('', GetLastError()),
+        );
+      }
+      return _ReadLock._(handle);
+    });
+  }
+
+  void release() {
+    if (_handle case final handle?) CloseHandle(handle);
   }
 }

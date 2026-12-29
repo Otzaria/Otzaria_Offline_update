@@ -6,6 +6,7 @@ import 'package:ffi/ffi.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:win32/win32.dart';
 
+import '../services/app_logger.dart';
 import 'defender_models.dart';
 
 /// מה ש-Windows מדווח על קובץ אחד. [trustResult] אפס — חתימה תקפה.
@@ -16,6 +17,7 @@ class DefenderSignatureReport {
     this.root,
     this.originalFilename,
     this.fileVersion,
+    this.signedAt,
   });
 
   final int trustResult;
@@ -23,6 +25,24 @@ class DefenderSignatureReport {
   final String? root;
   final String? originalFilename;
   final String? fileVersion;
+
+  /// חותמת הזמן של מיקרוסופט, או `null` כשאין. אינה תלויה בשעון המחשב.
+  final DateTime? signedAt;
+}
+
+/// תוצאת בדיקה של קובץ אחד; [failure] הוא `null` כשהוא התקבל.
+class DefenderCheck {
+  const DefenderCheck({
+    this.failure,
+    this.inconclusive = false,
+    this.signedAt,
+  });
+
+  final String? failure;
+
+  /// Windows לא הגיע להכרעה: ייתכן שהבעיה במחשב, וייתכן שבקובץ.
+  final bool inconclusive;
+  final DateTime? signedAt;
 }
 
 typedef DefenderSignatureProbe = Future<DefenderSignatureReport> Function(
@@ -42,6 +62,15 @@ class DefenderVerifier {
       'CN=Microsoft Corporation, O=Microsoft Corporation, '
       'L=Redmond, S=Washington, C=US';
 
+  /// `TRUST_E_NOSIGNATURE`, `TRUST_E_EXPLICIT_DISTRUST`, `TRUST_E_BAD_DIGEST`,
+  /// `CERT_E_REVOKED`: הכרעה על הקובץ עצמו, ולא על המחשב שבודק.
+  static const Set<int> _verdicts = {
+    0x800B0100,
+    0x800B0111,
+    0x80096010,
+    0x800B010C,
+  };
+
   static final RegExp microsoftRoot = RegExp(
     r'^CN=Microsoft Root Certificate Authority [^,]*, '
     r'(.*, )?O=Microsoft Corporation(,|$)',
@@ -55,17 +84,55 @@ class DefenderVerifier {
     required String fileName,
     required String version,
     bool strict = true,
+  }) async =>
+      (await check(
+        path,
+        fileName: fileName,
+        version: version,
+        strict: strict,
+      ))
+          .failure;
+
+  /// כמו [verify], עם מועד החתימה ועם ההבחנה בין פסילה לבדיקה שלא הוכרעה.
+  Future<DefenderCheck> check(
+    String path, {
+    required String fileName,
+    required String version,
+    bool strict = true,
   }) async {
     final t = AppL10n.strings.defender;
-    if (!await isExecutable(path)) return t.notExecutable;
-    if (!_isWindows) return null;
+    if (!await isExecutable(path)) {
+      return DefenderCheck(failure: t.notExecutable);
+    }
+    if (!_isWindows) return const DefenderCheck();
     final DefenderSignatureReport report;
     try {
       report = await _probe(path);
-    } on Object {
-      return strict ? t.signatureCheckUnavailable : null;
+    } on Object catch (e, st) {
+      AppLogger.maybeInstance?.error('בדיקת החתימה של Defender לא רצה', e, st);
+      return strict
+          ? DefenderCheck(
+              failure: t.signatureCheckUnavailable,
+              inconclusive: true,
+            )
+          : const DefenderCheck();
     }
-    return judge(report, fileName: fileName, version: version);
+    final failure = judge(report, fileName: fileName, version: version);
+    if (failure != null) {
+      AppLogger.maybeInstance?.warn(
+        'חתימת Defender נדחתה: ${hresult(report.trustResult)} '
+        'subject=${report.subject} root=${report.root} '
+        'name=${report.originalFilename} version=${report.fileVersion} '
+        'expected=$fileName $version signedAt=${report.signedAt} '
+        'clock=${DateTime.now().toUtc()}',
+      );
+    }
+    return DefenderCheck(
+      failure: failure,
+      inconclusive: report.trustResult != 0 &&
+          !_verdicts.contains(report.trustResult & 0xffffffff),
+      signedAt: report.signedAt,
+    );
   }
 
   /// דף חסימה של מסנן מגיע לפעמים עם קוד 200; קובץ הרצה מתחיל ב-`MZ`.
@@ -178,6 +245,13 @@ final class _ProviderSigner extends Struct {
   @Uint32()
   external int csCertChain;
   external Pointer pasCertChain;
+  @Uint32()
+  external int dwSignerType;
+  external Pointer psSigner;
+  @Uint32()
+  external int dwError;
+  @Uint32()
+  external int csCounterSigners;
 }
 
 /// תחילת `CRYPT_PROVIDER_CERT`.
@@ -254,25 +328,33 @@ DefenderSignatureReport _probeSync(String path) => using((arena) {
       final action = GUIDFromString(_genericVerifyV2, allocator: arena);
       final result = winVerifyTrust(INVALID_HANDLE_VALUE, action, data);
       try {
-        if (result != 0) return DefenderSignatureReport(trustResult: result);
-        final provider = provData(data.ref.hWVTStateData);
+        // גם בכישלון: הפרטים הולכים ליומן, ו-judge דוחה לפי הקוד לפניהם.
+        final state = data.ref.hWVTStateData;
+        final provider = state == 0 ? nullptr : provData(state);
         final signer = provider == nullptr
             ? nullptr.cast<_ProviderSigner>()
             : signerFromChain(provider, 0, FALSE, 0);
         final chain = signer == nullptr ? 0 : signer.ref.csCertChain;
         final (originalFilename, fileVersion) = _versionInfo(path, arena);
         return DefenderSignatureReport(
-          trustResult: 0,
+          trustResult: result,
           subject: chain == 0 ? null : subjectOf(certFromChain(signer, 0)),
           root: chain == 0 ? null : subjectOf(certFromChain(signer, chain - 1)),
           originalFilename: originalFilename,
           fileVersion: fileVersion,
+          signedAt: signer == nullptr ? null : _timestampOf(signer.ref),
         );
       } finally {
         data.ref.dwStateAction = _wtdStateActionClose;
         winVerifyTrust(INVALID_HANDLE_VALUE, action, data);
       }
     });
+
+/// בלי חותמת זמן `sftVerifyAsOf` הוא פשוט השעה עכשיו, ולכן הוא לא נקרא.
+DateTime? _timestampOf(_ProviderSigner signer) {
+  if (signer.csCounterSigners == 0) return null;
+  return defenderFileTime((signer.verifyAsOfHigh << 32) | signer.verifyAsOfLow);
+}
 
 /// `OriginalFilename` ומספר הגרסה המספרי (`VS_FIXEDFILEINFO`).
 (String?, String?) _versionInfo(String path, Arena arena) {

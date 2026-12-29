@@ -3019,6 +3019,18 @@ abstract class DefenderStrings {
   String get applyBody;
   String get applyButton;
   String get applyRunning;
+
+  /// הזמן הרגיל, לפני ההרצה ובמהלכה.
+  String applyExpected({required bool full});
+
+  /// [elapsed] מגיע כ-`mm:ss`.
+  String applyElapsed(String elapsed);
+  String get applySlow;
+
+  /// השורה שבמסך "עדכון כאן".
+  String get taskOffer;
+  String get taskFailed;
+  String get homeApplying;
   String get planOneStep;
   String get planTwoSteps;
   String get planWhyTwo;
@@ -3039,6 +3051,12 @@ abstract class DefenderStrings {
   String get applyFailedTitle;
   String get tamperTitle;
   String get tamperBody;
+
+  /// Windows לא הכריע לגבי החתימה, בניגוד ל-[tamperBody].
+  String get inconclusiveTitle;
+  String get inconclusiveBody;
+  String get clockBehindTitle;
+  String get clockBehindBody;
 
   // ── סריקה ────────────────────────────────────────────────────────────────
   String get scanSection;

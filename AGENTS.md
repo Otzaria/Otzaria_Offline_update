@@ -2457,6 +2457,11 @@ leaves the `IndexedStack`. Help is open, but not its edit mode; so is "Otzaria �
 advanced" (`OtzariaAdvancedPage`: reinstall and install folder act on this machine),
 Its tile and Settings link both `select` it, never stacking it on Settings. Details: `launcher_app/README.md`.
 
+**Defender can apply alongside an Otzaria update.** The previous global task
+block covered the Defender page and hid the Otzaria update offer (#503).
+`homeTaskRunning` omits Defender and `DefenderTaskCard` remains on the task
+screen. `longTaskRunning` still protects exit, sleep and exe replacement.
+
 **At startup only two dialogs: the crash prompt and, once per drive, the
 "several computers or only mine" question** (§5.4; maintainer, 2026-10-26: a
 home row went unseen). It waits for the crash prompt in `DialogQueue` and for
@@ -2469,7 +2474,7 @@ elevation); other dialogs answer a click.
 auto-install on, `_autoInstallIfEnabled` starts an install without a dialog — so the
 hero's retry for an app error calls `otzaria.checkForUpdate` only. The status-bar
 link, the hero's "check again" and the action share one block (`checkNowBlocked` =
-`longTaskRunning`), the startup check counts as running (`isCheckingNow`), a
+`homeTaskRunning`), the startup check counts as running (`isCheckingNow`), a
 read-only drive runs `checkAll` only, and Ctrl+R/F5 stay local-only
 (`AppSession.checkNow`).
 
@@ -2716,7 +2721,7 @@ verify something new.
 | `ZstdFileDecompressor` | Verified against real libzstd on Windows (`library_manager/test/zstd_file_decompressor_test.dart`) — **not** on a full ~1GB DB. `flutter test` never builds the plugin binary, so `_openLibrary` falls back to `ZSTD_LIBRARY_PATH` and then the system `libzstd`; the zstd tests load it through `nativeZstd()` (`test/support/zstd_fixtures.dart`), which skips without it unless `REQUIRE_NATIVE_ZSTD=1` — set on the Linux `analyze + native zstd (linux)` CI job, so there they run instead of skipping. Locally on macOS: `ZSTD_LIBRARY_PATH=/opt/homebrew/lib/libzstd.dylib` |
 | `LibraryUpdateApplier` on Windows | Not verified on real hardware (full ~1GB download, delta chains, the running-Otzaria probe) |
 | `RunningOtzariaLocator` FFI half (`QueryFullProcessImageNameW`), Windows `.db` picker filter | Not verified |
-| Microsoft Defender updates | Unit- and widget-tested. The PR author verified redirects, registry reads, signatures and scanning on Windows; no real offline installation/UAC flow was run. The documented verification-to-elevation TOCTOU window remains. |
+| Microsoft Defender updates | Unit- and widget-tested. The PR author verified redirects, registry reads, signatures and scanning on Windows; no real offline installation/UAC flow was run. The staged copies are held open without write/delete sharing from verification until the installer exits (tested on Windows with a fake elevated runner). |
 | Plugin store round trip | Unit-tested only — never a real `sync()` against `otzaria.org`, a USB trip, and `install-local` against a real Otzaria |
 | Existing custom-app detection (§5.7) | Unit- and widget-tested; real Windows registry, executable scan and version reader found an existing VS Code 1.144.1 from a record without detection rules or an install folder (2026-11-04). No install or launch; Zayit itself was not installed on the test machine. |
 | Launcher self-update | Dart side unit-tested end to end (GitHub client against a mock, mirror round trip, location fallbacks, a real swap in a temp dir asserting `OtzariaData/` survives); `stub.c` compiles clean at `/W4`. **Never run for real**: a published tag found by a shipped exe, the `--after-update=<pid>` wait, the re-extract over a live `app-files\`, the macOS bundle swap |

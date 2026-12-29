@@ -1,8 +1,24 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 
+import 'package:ffi/ffi.dart';
 import 'package:otzaria_downloads/otzaria_downloads.dart';
 import 'package:test/test.dart';
+import 'package:win32/win32.dart';
+
+/// "מכיל" ולא שוויון: בתהליך מורם Windows מקדים לכותרת "Administrator:".
+int _findWindow(String title) => using((arena) {
+      final text = arena<Uint16>(512).cast<Utf16>();
+      var window = 0;
+      while ((window = FindWindowEx(0, window, nullptr, nullptr)) != 0) {
+        final length = GetWindowText(window, text, 512);
+        if (length > 0 && text.toDartString(length: length).contains(title)) {
+          return window;
+        }
+      }
+      return 0;
+    });
 
 void main() {
   test('ארגומנטים להפעלה לא-מורמת מצוטטים כמו ב-CommandLineToArgvW', () {
@@ -80,6 +96,30 @@ void main() {
         elevate: false,
       );
       expect(result.exitCode, 7);
+    }, testOn: 'windows');
+
+    test('hidden: לתהליך אין חלון גלוי, והוא רץ עד הסוף', () async {
+      final title = 'otzaria-hidden-$pid';
+      final run = ElevatedProcess.run(
+        'cmd.exe',
+        ['/d', '/c', 'title $title&ping -n 3 127.0.0.1 >nul&exit 7'],
+        elevate: false,
+        rawLastArgument: true,
+        hidden: true,
+      );
+      var done = false;
+      unawaited(run.whenComplete(() => done = true));
+      var seen = 0;
+      while (!done) {
+        final window = _findWindow(title);
+        if (window != 0) {
+          seen++;
+          expect(IsWindowVisible(window), 0);
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      expect(seen, isPositive);
+      expect((await run).exitCode, 7);
     }, testOn: 'windows');
   });
 

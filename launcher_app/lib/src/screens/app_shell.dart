@@ -46,6 +46,7 @@ import 'app_report/crash_prompt_dialog.dart';
 import 'custom_apps/custom_apps_manage_page.dart';
 import 'custom_apps/custom_apps_screen.dart';
 import 'defender/defender_page.dart';
+import 'defender/defender_task_card.dart';
 import 'error_reports_flow.dart';
 import 'help/help_page.dart';
 import 'home/home_page.dart';
@@ -580,6 +581,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           defenderUpdateVersion: Platform.isWindows && s.defender.driveIsNewer
               ? s.defender.packageForThisMachine?.newestVersion
               : null,
+          defenderApplying: s.defender.isApplying,
         );
       },
     );
@@ -840,13 +842,13 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           personalMachines: s.library.registeredMachines,
           onChoosePersonal: (personal) =>
               s.choosePersonalScope(personal: personal),
-          onRemoveMachine: s.longTaskRunning
+          onRemoveMachine: s.homeTaskRunning
               ? null
               : (key) => unawaited(s.forgetRegisteredMachine(key)),
-          onRegisterHere: s.longTaskRunning || s.otzaria.currentVersion == null
+          onRegisterHere: s.homeTaskRunning || s.otzaria.currentVersion == null
               ? null
               : _registerHere,
-          onAddMachine: s.longTaskRunning
+          onAddMachine: s.homeTaskRunning
               ? null
               : (name, version) =>
                   unawaited(s.registerMachineManually(name, version)),
@@ -1067,6 +1069,10 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
     };
     final finished = s.finishedDownloads;
     final probe = s.library.downloadSizeProbe;
+    final defenderBytes = running.contains(MirrorComponent.defender) ||
+            finished.contains(MirrorComponent.defender)
+        ? s.defender.downloadRunBytes
+        : null;
     switch (current) {
       case MirrorComponent.app:
         return DownloadSnapshot(
@@ -1077,6 +1083,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           fraction: appFraction(),
           others: others,
           finished: finished,
+          defenderBytes: defenderBytes,
           stages: stages,
         );
       case MirrorComponent.library:
@@ -1087,6 +1094,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           fraction: s.library.downloadProgress,
           others: others,
           finished: finished,
+          defenderBytes: defenderBytes,
           stages: stages,
           localWork: s.library.downloadLocalWork,
         );
@@ -1097,6 +1105,7 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           fraction: s.plugins.syncProgress,
           others: others,
           finished: finished,
+          defenderBytes: defenderBytes,
           stages: stages,
         );
       case MirrorComponent.defender:
@@ -1105,10 +1114,15 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
           fraction: s.defender.downloadFraction,
           others: others,
           finished: finished,
+          defenderBytes: defenderBytes,
           stages: stages,
         );
       case null:
-        return DownloadSnapshot(libraryProbe: probe, finished: finished);
+        return DownloadSnapshot(
+          libraryProbe: probe,
+          defenderBytes: defenderBytes,
+          finished: finished,
+        );
     }
   }
 
@@ -1159,6 +1173,11 @@ class _AppShellState extends State<AppShell> implements SessionPrompts {
         final library = s.library;
         return UpdateHereTaskView(
           task: task,
+          alongside: DefenderTaskCard(
+            controller: s.defender,
+            downloadPending:
+                s.mirrorBeingWritten.contains(MirrorComponent.defender),
+          ),
           libraryProgress: library.progress,
           librarySnapshot: () => LibraryApplySnapshot(
             fraction: library.applyProgress,

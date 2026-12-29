@@ -20,15 +20,17 @@ class _FakeVerifier extends DefenderVerifier {
   String? reject;
   final checked = <({String name, String version, bool strict})>[];
 
+  final signedAt = DateTime.utc(2026, 12, 12, 9, 30);
+
   @override
-  Future<String?> verify(
+  Future<DefenderCheck> check(
     String path, {
     required String fileName,
     required String version,
     bool strict = true,
   }) async {
     checked.add((name: fileName, version: version, strict: strict));
-    return reject;
+    return DefenderCheck(failure: reject, signedAt: signedAt);
   }
 }
 
@@ -573,6 +575,15 @@ void main() {
       ]);
     });
 
+    test('מועד החתימה של כל קובץ נשמר בכונן ונקרא ממנו', () async {
+      await mirror
+          .sync(archs: {DefenderArch.x64}, refreshDays: 7, isCancelled: never);
+      final saved = (await mirror.load())!.packages[DefenderArch.x64]!;
+      expect(saved.signedAt, verifier.signedAt);
+      expect(saved.delta!.signedAt, verifier.signedAt);
+      expect(saved.newestSignedAt, verifier.signedAt);
+    });
+
     test('כתובת הורדה שאינה של מיקרוסופט — לא יורדת', () async {
       final requests = <Uri>[];
       final evil = DefenderMirror(
@@ -872,6 +883,29 @@ void main() {
             .existsSync(),
         isTrue,
       );
+    });
+
+    test('הגודל בפועל מדווח בסוף הורדה בלי Content-Length', () async {
+      final chunked = build(MockClient.streaming((request, _) async {
+        final response = await server.handle(http.Request('GET', request.url));
+        return http.StreamedResponse(
+          Stream.value(response.bodyBytes),
+          response.statusCode,
+          headers: response.headers,
+        );
+      }));
+      addTearDown(chunked.dispose);
+      final sizes = <int>[];
+      await chunked.sync(
+        archs: {DefenderArch.x64},
+        refreshDays: 7,
+        isCancelled: never,
+        onProgress: (_, received, total) {
+          if (received == total && total > 0) sizes.add(total);
+        },
+      );
+      final package = (await chunked.load())!.packages[DefenderArch.x64]!;
+      expect(sizes, [package.sizeBytes, package.delta!.sizeBytes]);
     });
 
     test('כשל באחת הארכיטקטורות: השנייה נשמרת וה-checkedAt לא מתקדם', () async {

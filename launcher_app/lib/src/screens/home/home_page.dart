@@ -110,6 +110,7 @@ class HomePage extends StatelessWidget {
     this.taskProgress,
     this.launcherProgress,
     this.defenderUpdateVersion,
+    this.defenderApplying = false,
   });
 
   final HomeViewModel model;
@@ -118,6 +119,7 @@ class HomePage extends StatelessWidget {
   /// גרסת חתימות Defender שבכונן כשהיא חדשה ממה שמותקן — שורה בתחתית; `null`
   /// מסתיר אותה.
   final String? defenderUpdateVersion;
+  final bool defenderApplying;
 
   /// מד ההתקדמות של המשימה שרצה — `ListenableBuilder` על ה-progress של
   /// הקונטרולרים, שהמסגרת בונה.
@@ -219,6 +221,7 @@ class HomePage extends StatelessWidget {
               actions: actions,
               launcherProgress: launcherProgress,
               defenderUpdateVersion: defenderUpdateVersion,
+              defenderApplying: defenderApplying,
             ),
           ],
         );
@@ -2164,12 +2167,14 @@ class _StatusBar extends StatelessWidget {
     required this.actions,
     this.launcherProgress,
     this.defenderUpdateVersion,
+    this.defenderApplying = false,
   });
 
   final HomeViewModel model;
   final HomeActions actions;
   final Widget? launcherProgress;
   final String? defenderUpdateVersion;
+  final bool defenderApplying;
 
   @override
   Widget build(BuildContext context) {
@@ -2308,18 +2313,15 @@ class _StatusBar extends StatelessWidget {
 
   Widget _defender(BuildContext context, String version) {
     final t = context.strings.defender;
-    final busy = model.guidance.primary == GuidancePrimary.taskInProgress;
     return Tooltip(
       key: ShellKeys.defenderLine,
-      message:
-          busy ? context.strings.pages.pageBusyNote : t.homeTooltip(version),
+      message: t.homeTooltip(version),
       child: ActionButton.neutral(
         key: ShellKeys.defenderButton,
-        text: t.homeButton,
+        text: defenderApplying ? t.homeApplying : t.homeButton,
         icon: FluentIcons.shield_checkmark_24_regular,
         size: ActionButtonSize.sm,
-        onPressed:
-            busy ? null : () => actions.onOpenSection(ShellSection.defender),
+        onPressed: () => actions.onOpenSection(ShellSection.defender),
       ),
     );
   }

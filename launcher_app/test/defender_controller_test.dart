@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:launcher_app/src/defender/defender_mirror.dart';
 import 'package:launcher_app/src/defender/defender_models.dart';
 import 'package:launcher_app/src/defender/defender_scanner.dart';
 import 'package:launcher_app/src/defender/defender_signature.dart';
+import 'package:launcher_app/src/services/app_logger.dart';
 import 'package:launcher_app/src/settings/app_settings.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_manager/otzaria_manager.dart' show OtzariaArch;
@@ -21,6 +23,7 @@ class _FakeInstaller extends DefenderInstaller {
   DefenderMachineState? machine;
   DefenderApplyOutcome outcome = const DefenderDeclined();
   DefenderApplyPlan? appliedPlan;
+  void Function(DefenderApplyPlan plan)? onFallback;
   DefenderMachineState? machineAfter;
   Completer<void>? applyGate;
   DefenderServiceOutcome serviceOutcome = const DefenderServiceStarted();
@@ -39,8 +42,12 @@ class _FakeInstaller extends DefenderInstaller {
   }
 
   @override
-  Future<DefenderApplyOutcome> apply(DefenderApplyPlan plan) async {
+  Future<DefenderApplyOutcome> apply(
+    DefenderApplyPlan plan, {
+    void Function(DefenderApplyPlan plan)? onFallback,
+  }) async {
     appliedPlan = plan;
+    this.onFallback = onFallback;
     await applyGate?.future;
     machine = machineAfter ?? machine;
     return outcome;
@@ -57,13 +64,13 @@ DefenderMachineState _state(String version, {String? engine}) =>
 /// גוף הקבצים בשרת המדומה אינו EXE; הבדיקה עצמה נבחנת בבדיקות המתקין.
 class _PassVerifier extends DefenderVerifier {
   @override
-  Future<String?> verify(
+  Future<DefenderCheck> check(
     String path, {
     required String fileName,
     required String version,
     bool strict = true,
   }) async =>
-      null;
+      const DefenderCheck();
 }
 
 class _FakeScanner extends DefenderScanner {
@@ -270,7 +277,7 @@ void main() {
         fractions.whereType<double>().every((f) => f >= 0 && f <= 1), isTrue);
   });
 
-  test('downloadBytesEstimate: חבילה חסרה, בתוך המרווח ואחריו', () async {
+  test('downloadBytesEstimate: מלאה רק כשחסרה, גם אחרי המרווח', () async {
     await controller.ensureLoaded();
     expect(
       controller.downloadBytesEstimate(enabled),
@@ -279,8 +286,32 @@ void main() {
 
     await controller.download(enabled, isCancelled: never);
     expect(controller.downloadBytesEstimate(enabled), 100);
-    final later = DateTime.now().add(const Duration(days: 8));
-    expect(controller.downloadBytesEstimate(enabled, now: later), 1000);
+    expect(controller.downloadRunBytes, 1100, reason: 'מלאה ועדכון יומי');
+
+    // המרווח עבר (הורדה מלאה "כל יום"), אבל אין בסיס או מנוע חדש.
+    final file = File(p.join(root, 'defender', 'defender.json'));
+    final json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+    ((json['packages'] as Map)['x64'] as Map)['downloadedAt'] =
+        DateTime.utc(2020).toIso8601String();
+    await file.writeAsString(jsonEncode(json));
+    await controller.load();
+    expect(controller.downloadBytesEstimate(enabled), 100);
+
+    // בסיס חדש כבר נראה בבדיקה קודמת: עכשיו המלאה באמת צפויה.
+    ((json['packages'] as Map)['x64'] as Map)['deltaFrozen'] = true;
+    await file.writeAsString(jsonEncode(json));
+    await controller.load();
+    expect(controller.downloadBytesEstimate(enabled), 1000);
+    expect(
+      controller.downloadBytesEstimate(
+        enabled.copyWith(defenderRefreshDays: 1 << 20),
+      ),
+      100,
+    );
+
+    await controller.download(enabled, isCancelled: never);
+    expect(controller.downloadFailed, isFalse);
+    expect(controller.downloadRunBytes, 0, reason: 'אין חדש, לא ירד דבר');
     expect(
       controller.downloadBytesEstimate(
         const AppSettings(defenderUpdates: true, defenderArm64: true),
@@ -511,6 +542,58 @@ void main() {
       expect(await applying, isA<DefenderUpdated>());
     });
 
+    test('התוכנית קבועה עד סוף הריצה, ומתחלפת רק בגיבוי', () async {
+      installer
+        ..machine = _state('1.400.0.0')
+        ..outcome = const DefenderUpdated('1.465.67.0', [])
+        ..applyGate = Completer<void>();
+      await controller.load();
+      final applying = controller.applyFromDrive();
+      await pumpEventQueue();
+      expect(controller.applyIsFull, isTrue);
+
+      // המלאה כבר חלה, והדף נפתח שוב באמצע.
+      installer.machine = _state('1.465.67.0');
+      await controller.load();
+      expect(controller.applyIsFull, isTrue);
+      expect(controller.driveIsNewer, isTrue);
+
+      final plan = installer.appliedPlan!;
+      installer.onFallback!(
+        DefenderApplyPlan(steps: [plan.steps.last], package: plan.package),
+      );
+      expect(controller.applyIsFull, isFalse);
+
+      installer.applyGate!.complete();
+      await applying;
+      expect(controller.driveIsNewer, isFalse);
+    });
+
+    test('תוצאה ישנה נעלמת כשהמצב השתנה מאז', () async {
+      installer
+        ..machine = _state('1.400.0.0')
+        ..machineAfter = _state('1.465.67.0')
+        ..outcome = const DefenderUpdated('1.465.67.0', []);
+      await controller.load();
+      await controller.applyFromDrive();
+      await controller.load();
+      expect(controller.lastApply, isA<DefenderUpdated>());
+
+      installer.machine = _state('1.400.0.0');
+      await controller.load();
+      expect(controller.lastApply, isNull);
+
+      installer
+        ..machineAfter = null
+        ..outcome = const DefenderApplyFailed('x');
+      await controller.applyFromDrive();
+      await controller.load();
+      expect(controller.lastApply, isA<DefenderApplyFailed>());
+      installer.machine = _state('1.465.67.0');
+      await controller.load();
+      expect(controller.lastApply, isNull, reason: 'עודכן מחוץ לתוכנה');
+    });
+
     test('applyFromDrive מעבירה למתקין את הקובץ שבכונן ומרעננת גרסה', () async {
       installer
         ..machine = _state('1.400.0.0')
@@ -523,6 +606,7 @@ void main() {
       final outcome = await controller.applyFromDrive();
 
       expect(outcome, isA<DefenderUpdated>());
+      expect(controller.lastApply, same(outcome));
       expect(applying, contains(true));
       expect(controller.isApplying, isFalse);
       final steps = installer.appliedPlan!.steps;
@@ -583,6 +667,45 @@ void main() {
       expect(controller.daysSinceApplied(), isNull);
     });
 
+    test('שעון מפגר מזוהה רק מול מועד חתימה, ומעבר ליום', () async {
+      final signed = DateTime.utc(2026, 12, 22, 13);
+      await controller.load();
+      expect(controller.clockIsBehind(now: DateTime.utc(2009)), isFalse,
+          reason: 'כונן ישן, בלי מועד חתימה');
+
+      final file = File(p.join(root, 'defender', 'defender.json'));
+      final json =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      ((json['packages'] as Map)['x64'] as Map)['signedAt'] =
+          signed.toIso8601String();
+      await file.writeAsString(jsonEncode(json));
+      await controller.load();
+
+      bool behind(Duration offset) =>
+          controller.clockIsBehind(now: signed.add(offset));
+      expect(behind(const Duration(days: 3)), isFalse);
+      expect(behind(const Duration(hours: -20)), isFalse);
+      expect(behind(const Duration(days: -2)), isTrue);
+    });
+
+    test('כל ניסיון עדכון נרשם ביומן עם קוד היציאה והגרסאות', () async {
+      final log = await AppLogger.init(root);
+      addTearDown(AppLogger.resetForTest);
+      installer
+        ..machine = _state('1.400.0.0')
+        ..outcome = const DefenderApplyFailed('boom', exitCode: 7);
+      await controller.load();
+      await controller.applyFromDrive();
+      await log.flush();
+
+      final text =
+          await File(p.join(root, 'logs', 'launcher.log')).readAsString();
+      expect(text, contains('failed (exit=7): boom'));
+      expect(text, contains(RegExp(r'took=\d+s')));
+      expect(text, contains('before: sig=1.400.0.0'));
+      expect(text, contains('drive=1.465.67.0'));
+    });
+
     test('applyFromDrive לא זורקת כשהמתקין זורק', () async {
       final throwing = _ThrowingInstaller();
       final c = DefenderModuleController(
@@ -634,6 +757,9 @@ class _ThrowingInstaller extends DefenderInstaller {
   Future<DefenderMachineState?> machineState() async => null;
 
   @override
-  Future<DefenderApplyOutcome> apply(DefenderApplyPlan plan) async =>
+  Future<DefenderApplyOutcome> apply(
+    DefenderApplyPlan plan, {
+    void Function(DefenderApplyPlan plan)? onFallback,
+  }) async =>
       throw StateError('boom');
 }

@@ -7,12 +7,16 @@ import 'package:launcher_app/src/controllers/defender_module_controller.dart';
 import 'package:launcher_app/src/defender/defender_installer.dart';
 import 'package:launcher_app/src/defender/defender_models.dart';
 import 'package:launcher_app/src/defender/defender_scanner.dart';
+import 'package:launcher_app/src/screens/defender/defender_apply_time.dart';
 import 'package:launcher_app/src/screens/defender/defender_page.dart';
+import 'package:launcher_app/src/screens/defender/defender_task_card.dart';
 import 'package:launcher_app/src/screens/home/home_page.dart';
+import 'package:launcher_app/src/screens/home/home_view_model.dart';
 import 'package:launcher_app/src/screens/settings_screen.dart';
 import 'package:launcher_app/src/services/byte_size.dart';
 import 'package:launcher_app/src/services/timestamps.dart';
 import 'package:launcher_app/src/settings/settings_controller.dart';
+import 'package:launcher_app/src/shell/home_guidance.dart';
 import 'package:launcher_app/src/shell/shell_keys.dart';
 import 'package:launcher_app/src/shell/shell_navigator.dart';
 import 'package:launcher_app/src/widgets/widgets_exports.dart';
@@ -92,6 +96,11 @@ class _FakeDefender extends DefenderModuleController {
   Object? removeError;
   DefenderMachineState? machineAfter;
   int serviceStarts = 0;
+  Duration elapsed = Duration.zero;
+
+  @override
+  Duration applyElapsed() => elapsed;
+
   Completer<DefenderServiceOutcome>? _service;
 
   Completer<DefenderApplyOutcome>? _apply;
@@ -112,10 +121,12 @@ class _FakeDefender extends DefenderModuleController {
   @override
   Future<DefenderApplyOutcome> applyFromDrive() async {
     applies++;
+    lastApply = null;
     isApplying = true;
     notifyListeners();
     final outcome = await (_apply = Completer()).future;
     machineState = machineAfter ?? machineState;
+    lastApply = outcome;
     isApplying = false;
     notifyListeners();
     return outcome;
@@ -437,6 +448,46 @@ void main() {
       expect(find.byType(StageRow), findsOneWidget);
     });
 
+    testWidgets('זמן: צפוי לפני ההרצה, ובמהלכה צפוי ושחלף שמתעדכן', (
+      tester,
+    ) async {
+      await open(tester);
+      expect(find.text(t.applyExpected(full: true)), findsOneWidget);
+      expect(key('defender.apply.time'), findsNothing);
+
+      await tester.tap(key('defender.apply'));
+      await tester.pump();
+      expect(
+        find.text(
+          '${t.applyElapsed('00:00')} · ${t.applyExpected(full: true)}',
+        ),
+        findsOneWidget,
+      );
+
+      defender.elapsed = const Duration(seconds: 75);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining(t.applyElapsed('01:15')), findsOneWidget);
+
+      defender.elapsed = const Duration(minutes: 6);
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.text('${t.applyElapsed('06:00')} · ${t.applySlow}'),
+        findsOneWidget,
+      );
+
+      defender.releaseApply(const DefenderDeclined());
+      await tester.pump();
+      expect(key('defender.apply.time'), findsNothing);
+    });
+
+    testWidgets('עדכון יומי: הזמן הצפוי קצר', (tester) async {
+      await open(tester);
+      defender.machineState = _machine('1.465.10.0');
+      defender.notifyListeners();
+      await tester.pump();
+      expect(find.text(t.applyExpected(full: false)), findsOneWidget);
+    });
+
     testWidgets('אחרי ההרצה: כל שלב מסומן כהושלם', (tester) async {
       await open(tester);
       await tester.tap(key('defender.apply'));
@@ -457,6 +508,70 @@ void main() {
       expect(find.byType(StageRow), findsNWidgets(2));
       expect(find.text(t.stepApplied), findsNWidgets(2));
       expect(find.text(t.applyUpdated('1.465.67.0')), findsOneWidget);
+    });
+
+    testWidgets('בדיקה שלא הוכרעה: בלי להאשים בשינוי הקובץ', (tester) async {
+      await open(tester);
+      await tester.tap(key('defender.apply'));
+      await tester.pump();
+      defender.releaseApply(
+        const DefenderSignatureInvalid('0x800B0109', inconclusive: true),
+      );
+      await tester.pump();
+
+      expect(key('defender.apply.inconclusive'), findsOneWidget);
+      expect(key('defender.apply.tamper'), findsNothing);
+    });
+
+    testWidgets('חזרה לחלון אחרי עדכון ידני: המצב נקרא מחדש והכשל נעלם', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.tap(key('defender.apply'));
+      await tester.pump();
+      defender.releaseApply(const DefenderApplyFailed('x'));
+      await tester.pump();
+      expect(key('defender.apply.failed'), findsOneWidget);
+
+      Future<void> resume() async {
+        tester.binding
+          ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+          ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pump();
+        await tester.pump();
+      }
+
+      final loads = defender.loads;
+      defender.isApplying = true;
+      await resume();
+      expect(defender.loads, loads, reason: 'לא קוראים באמצע עדכון');
+
+      defender.isApplying = false;
+      await resume();
+      expect(defender.loads, loads + 1);
+      expect(key('defender.apply.failed'), findsOneWidget);
+
+      defender.machineState = _machine('1.465.67.0');
+      await resume();
+      expect(key('defender.apply.failed'), findsNothing);
+    });
+
+    testWidgets('שעון שמפגר: הודעה, והעדכון נשאר פעיל', (tester) async {
+      final signed = DateTime.now().add(const Duration(days: 400));
+      fake(
+        package: DefenderPackage(
+          arch: DefenderArch.x64,
+          version: '1.465.64.0',
+          file: 'x',
+          sizeBytes: 1,
+          sha256: 'ab',
+          downloadedAt: signed,
+          signedAt: signed,
+        ),
+      );
+      await pumpScreen(tester, page());
+      expect(key('defender.clock'), findsOneWidget);
+      expect(pressed(tester, 'defender.apply'), isNotNull);
     });
 
     testWidgets('כשל חלקי: שלב שהושלם ושלב שלא', (tester) async {
@@ -762,6 +877,121 @@ void main() {
       expect(find.text(t.homeButton), findsOneWidget);
       await tester.tap(find.byKey(ShellKeys.defenderButton));
       expect(opened, [ShellSection.defender]);
+    });
+
+    testWidgets('בזמן משימה אחרת הכפתור פעיל, ובזמן העדכון הוא אומר זאת', (
+      tester,
+    ) async {
+      fake();
+      for (final scenario in ['task', 'uptodate']) {
+        final opened = <ShellSection>[];
+        await pumpScreen(
+          tester,
+          HomePage(
+            model: scenario == 'task'
+                ? HomeViewModel(
+                    guidance: deriveHomeGuidance(
+                      const GuidanceFacts(longTaskRunning: true),
+                    ),
+                  )
+                : homeScenario('uptodate'),
+            defenderUpdateVersion: '1.465.64.0',
+            defenderApplying: scenario == 'uptodate',
+            actions: HomeActions(onOpenSection: opened.add),
+          ),
+        );
+        await tester.pump();
+        expect(
+          find.text(scenario == 'task' ? t.homeButton : t.homeApplying),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(ShellKeys.defenderButton));
+        expect(opened, [ShellSection.defender]);
+      }
+    });
+  });
+
+  group('לצד "עדכון כאן"', () {
+    Widget card({bool downloadPending = false}) => DefenderTaskCard(
+          controller: defender,
+          downloadPending: downloadPending,
+        );
+
+    void ready() => fake(package: _package(DefenderArch.x64)).machineState =
+        _machine('1.400.0.0');
+
+    testWidgets('מוצע, רץ עם זמן, ומסתיים', (tester) async {
+      ready();
+      await pumpScreen(tester, card());
+      expect(find.text(t.taskOffer), findsOneWidget);
+
+      await tester.tap(key('defender.task.apply'));
+      await tester.pump();
+      expect(defender.applies, 1);
+      expect(key('defender.task.running'), findsOneWidget);
+      expect(find.byType(DefenderApplyTime), findsOneWidget);
+      expect(key('defender.task.apply'), findsNothing);
+
+      defender
+        ..machineAfter = _machine('1.465.64.0')
+        ..releaseApply(const DefenderUpdated('1.465.64.0', []));
+      await tester.pump();
+      expect(find.text(t.applyUpdated('1.465.64.0')), findsOneWidget);
+    });
+
+    testWidgets('נדחה או נכשל: נאמר, ואפשר לנסות שוב', (tester) async {
+      ready();
+      await pumpScreen(tester, card());
+      for (final (outcome, text) in [
+        (const DefenderDeclined(), t.applyDeclined),
+        (const DefenderApplyFailed('x'), t.taskFailed),
+      ]) {
+        await tester.tap(key('defender.task.apply'));
+        await tester.pump();
+        defender.releaseApply(outcome);
+        await tester.pump();
+        expect(find.text(text), findsOneWidget);
+      }
+      expect(key('defender.task.apply'), findsOneWidget);
+    });
+
+    testWidgets('כשל כשהשירות נעצר: נאמר בלי כפתור; הצלחה ישנה לא מסתירה', (
+      tester,
+    ) async {
+      ready();
+      defender
+        ..machineState = _machine('1.400.0.0').withService(false)
+        ..lastApply = const DefenderApplyFailed('x');
+      await pumpScreen(tester, card());
+      expect(find.text(t.taskFailed), findsOneWidget);
+      expect(key('defender.task.apply'), findsNothing);
+
+      defender
+        ..machineState = _machine('1.400.0.0')
+        ..lastApply = const DefenderUpdated('1.400.0.0', []);
+      defender.notifyListeners();
+      await tester.pump();
+      expect(find.text(t.taskOffer), findsOneWidget);
+    });
+
+    testWidgets('לא מוצע כשאין מה לעדכן, כשהשירות עצור או בזמן הורדה', (
+      tester,
+    ) async {
+      ready();
+      await pumpScreen(tester, card(downloadPending: true));
+      expect(find.byType(RowsCard), findsNothing);
+
+      await pumpScreen(tester, card());
+      expect(find.byType(RowsCard), findsOneWidget);
+      for (final state in [
+        _machine('1.465.64.0'),
+        _machine('1.400.0.0').withService(false),
+      ]) {
+        defender.machineState = state;
+        defender.notifyListeners();
+        await tester.pump();
+        expect(find.byType(RowsCard), findsNothing);
+      }
     });
   });
 

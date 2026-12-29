@@ -298,11 +298,13 @@ class ElevatedProcess {
 
   /// מריץ דרך `ShellExecuteExW` (ב-isolate) וממתין לסיום. כשל בהפעלה
   /// מוחזר כקוד היציאה; סירוב או חסימה ב-UAC = [cancelledCode].
+  /// [hidden] — בלי חלון, לתוכנה שאין לה מה להציג (חלון שחור של `cmd`).
   static Future<ProcessResult> run(
     String executable,
     List<String> arguments, {
     bool elevate = true,
     bool rawLastArgument = false,
+    bool hidden = false,
   }) {
     final parameters = WindowsElevation.buildCommandLine(arguments,
         rawLastArgument: rawLastArgument);
@@ -311,6 +313,7 @@ class ElevatedProcess {
           parameters,
           verb: elevate ? 'runas' : null,
           wait: true,
+          hidden: hidden,
         ));
   }
 
@@ -353,6 +356,7 @@ ProcessResult shellExecute(
   String? verb,
   required bool wait,
   String? workingDirectory,
+  bool hidden = false,
 }) {
   final info = calloc<SHELLEXECUTEINFO>();
   final file = executable.toNativeUtf16();
@@ -369,7 +373,7 @@ ProcessResult shellExecute(
       ..lpFile = file
       ..lpParameters = params
       ..lpDirectory = dir
-      ..nShow = SW_SHOWNORMAL;
+      ..nShow = hidden ? SW_HIDE : SW_SHOWNORMAL;
     if (ShellExecuteEx(info) == 0) {
       final error = shellExecuteFailureCode(info.ref.hInstApp, verb: verb);
       return ProcessResult(0, error, '', 'ShellExecuteEx failed: $error');
