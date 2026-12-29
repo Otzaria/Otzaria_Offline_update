@@ -276,10 +276,14 @@ class DownloadTaskView extends StatelessWidget {
             icon: FluentIcons.storage_24_regular,
           ),
           title: t.driveDamagedTitle,
-          body: t.driveDamagedBodyFor(
-            failure.tool ?? DriveCheckTool.forPlatform(),
-            failure.errno,
-          ),
+          body: [
+            t.driveDamagedBodyFor(
+              failure.tool ?? DriveCheckTool.forPlatform(),
+              failure.errno,
+            ),
+            if (failure.path case final path?)
+              context.strings.common.storageDamagedPath(path),
+          ].join('\n'),
           extra: tech,
           actions: [retry, home],
         ),

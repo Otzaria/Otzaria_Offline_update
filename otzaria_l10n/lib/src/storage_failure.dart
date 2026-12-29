@@ -58,12 +58,16 @@ bool isStorageFullErrno(int errno, {bool? windows}) {
 class StorageCorruptException implements IOException {
   StorageCorruptException({
     this.dir,
+    this.path,
     this.cause,
     this.errno,
     DriveCheckTool? tool,
   }) : tool = tool ?? DriveCheckTool.forPlatform();
 
   final String? dir;
+
+  /// הנתיב שהמערכת דיווחה; ב-rename זה המקור, לא בהכרח הפגום.
+  final String? path;
   final Object? cause;
 
   /// הקוד האמיתי שהמערכת דיווחה; `null` כשלא ידוע.
@@ -74,9 +78,11 @@ class StorageCorruptException implements IOException {
   String toString() {
     final where = dir;
     final strings = AppL10n.strings.common;
-    return where == null
+    final text = where == null
         ? strings.storageDamagedUnknownDir(tool, errno)
         : strings.storageDamagedNoDetails(where, tool, errno);
+    final file = path;
+    return file == null ? text : '$text\n${strings.storageDamagedPath(file)}';
   }
 }
 

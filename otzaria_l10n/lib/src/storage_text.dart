@@ -62,18 +62,29 @@ import 'storage_failure.dart';
 /// ה-errno שבתוך טקסט של [FileSystemException] (`OS Error: ..., errno = 112`).
 final _osErrno = RegExp(r'OS Error:[\s\S]*?errno = (\d+)');
 
-/// האחרון מבין ה-errno שבטקסט שעונה על [match]: טקסט מעורב (שגיאת רשת ואחריה
-/// שגיאת קובץ) לא נקבע לפי הראשון.
-int? _errnoWhere(String text, bool Function(int errno) match) {
-  int? found;
+final _pathBeforeErrno = RegExp(r"path = '(.*)' \($");
+final _pathAfterErrno = RegExp(r"\), path = '(.*)'(?=\r?$)", multiLine: true);
+
+/// הכשל האחרון מהסוג המבוקש, עם הנתיב מאותה הודעה.
+({int errno, String? path})? _osErrorWhere(
+  String text,
+  bool Function(int errno) match,
+) {
+  ({int errno, String? path})? found;
+  var previousEnd = 0;
   for (final m in _osErrno.allMatches(text)) {
     final errno = int.tryParse(m.group(1) ?? '');
-    if (errno != null && match(errno)) found = errno;
+    if (errno != null && match(errno)) {
+      final path = _pathBeforeErrno
+              .firstMatch(text.substring(previousEnd, m.start))
+              ?.group(1) ??
+          _pathAfterErrno.matchAsPrefix(text, m.end)?.group(1);
+      found = (errno: errno, path: path == '' ? null : path);
+    }
+    previousEnd = m.end;
   }
   return found;
 }
-
-final _errorPath = RegExp(r"path = '([^']*)'");
 
 /// המתאם היחיד לכשלי אחסון ש-`seforim_library_updater` מגיש כטקסט בלבד (בלי
 /// `cause`): `StateError` "אין מספיק מקום" ו-errno בתוך הודעת חריג. אחרת `null`.
@@ -88,13 +99,13 @@ StorageFullException? storageFullFromUpstream(Object? error, {bool? windows}) {
   if (parseNotEnoughSpace(text) != null) {
     return StorageFullException(message: text, cause: error);
   }
-  final errno = _errnoWhere(
+  final failure = _osErrorWhere(
     text,
     (e) => isStorageFullErrno(e, windows: windows),
   );
-  if (errno != null) {
+  if (failure != null) {
     return StorageFullException(
-      dir: _dirOf(_errorPath.firstMatch(text)?.group(1) ?? ''),
+      dir: _dirOf(failure.path ?? ''),
       cause: error,
     );
   }
@@ -104,7 +115,8 @@ StorageFullException? storageFullFromUpstream(Object? error, {bool? windows}) {
 String? _dirOf(String path) {
   if (path.isEmpty) return null;
   final cut = path.lastIndexOf(RegExp(r'[\\/]'));
-  return cut <= 0 ? null : path.substring(0, cut);
+  if (cut < 0) return null;
+  return path.substring(0, cut == 0 ? 1 : cut);
 }
 
 /// המתאם לקובץ פגום שהמנוע מגיש כטקסט (`PatchDownloadException` שעוטף
@@ -122,21 +134,23 @@ StorageCorruptException? storageCorruptFromUpstream(
     final os = error is FileSystemException ? error.osError : error;
     return StorageCorruptException(
       dir: _dirOf(path ?? ''),
+      path: path == '' ? null : path,
       cause: error,
       errno: os is OSError ? os.errorCode : null,
       tool: tool,
     );
   }
   final text = error is StateError ? error.message : error.toString();
-  final errno = _errnoWhere(
+  final failure = _osErrorWhere(
     text,
     (e) => isStorageCorruptErrno(e, windows: windows),
   );
-  if (errno != null) {
+  if (failure != null) {
     return StorageCorruptException(
-      dir: _dirOf(_errorPath.firstMatch(text)?.group(1) ?? ''),
+      dir: _dirOf(failure.path ?? ''),
+      path: failure.path,
       cause: error,
-      errno: errno,
+      errno: failure.errno,
       tool: tool,
     );
   }

@@ -237,6 +237,44 @@ void main() {
     expect(found.toString(), isNot(contains('1392')));
   });
 
+  test('הנתיב המלא של הקובץ הפגום מופיע בהודעה, בכל שפה', () {
+    const path = 'E:/mirror/companions/lexical.db';
+    final found = storageCorruptFromUpstream(
+      const FileSystemException('length failed', path, OSError('', 1392)),
+      windows: true,
+    )!;
+    expect(found.path, path);
+    for (final language in AppLanguage.values) {
+      AppL10n.use(language);
+      expect(found.toString(), contains(path), reason: '$language');
+    }
+  });
+
+  test('נתיב עם גרש בטקסט של שגיאה אינו נקטע', () {
+    const path = "E:/ספרי ש'ס/mirror/x.db";
+    for (final text in [
+      "FileSystemException: failed, path = '$path' (OS Error: bad, errno = 1392)",
+      "FileSystemException: failed (OS Error: bad, errno = 1392), path = '$path'",
+    ]) {
+      final found =
+          storageCorruptFromUpstream(StateError(text), windows: true)!;
+      expect(found.path, path, reason: text);
+    }
+  });
+
+  test('הנתיב שייך לשגיאת האחסון בטקסט מעורב', () {
+    final denied =
+        FileSystemException('open', 'E:/other/file', OSError('', 32));
+    final corrupt = FileSystemException('read', 'broken.db', OSError('', 1392));
+    for (final text in ['$denied\n$corrupt', '$corrupt\n$denied']) {
+      final failure = storageCorruptFromUpstream(text, windows: true)!;
+      expect(failure.path, 'broken.db');
+      expect(failure.dir, isNull);
+    }
+    expect(
+        storageCorruptFromUpstream(corrupt, windows: true)!.path, 'broken.db');
+  });
+
   group('isLocalWorkStage', () {
     // שם נכס שנראה כמו כיתוב אימות בשתי השפות.
     const verifyLookalikes = ['מאמת x — 5%', 'Verifying x — 5%'];

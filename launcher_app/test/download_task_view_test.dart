@@ -32,6 +32,16 @@ void main() {
 
   String? percent(WidgetTester tester) => line(tester, 'task.download.percent');
 
+  testWidgets('a damaged drive names the reported file', (tester) async {
+    const path = 'E:/mirror/companions/lexical.db';
+    downloadScenarios['damagedPath'] = const DownloadTask(
+        phase: DownloadTaskPhase.failed,
+        failure: DownloadFailure(DownloadFailureKind.driveDamaged, path: path));
+    addTearDown(() => downloadScenarios.remove('damagedPath'));
+    await show(tester, 'damagedPath');
+    expect(find.textContaining(path), findsOneWidget);
+  });
+
   testWidgets('an incompatible installer has a visible actionable explanation',
       (tester) async {
     downloadScenarios['installerRequired'] = const DownloadTask(

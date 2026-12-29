@@ -80,6 +80,7 @@ Never throwStorageAware(Object error, StackTrace stack, String fallbackDir) {
           ? damaged
           : StorageCorruptException(
               dir: fallbackDir,
+              path: damaged.path,
               cause: error,
               errno: damaged.errno,
               tool: damaged.tool,
