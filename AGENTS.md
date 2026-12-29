@@ -2354,6 +2354,17 @@ not apply the system dark mode to the frame: it is hidden, and the app is light 
 `flutter create --platforms=windows .` — which CI still runs — only fills in missing files and leaves these alone (verified
 2026-08-12), but it drops the `macos` entry from `.metadata`; check `git diff` after.
 
+**The Windows runner keeps Impeller off.** Impeller has no software backend,
+and an earlier runner could exit after the splash if the engine failed.
+Otzaria has Impeller off and works on the PC in #440. `main.cpp`,
+`runner_renderer_test.dart`.
+
+**A startup that fails must say so and leave a line in `launcher.log`.** An
+error before `runApp`, or an engine that was not created, used to leave the
+splash or nothing, with no log to ask for (#440). `StartupErrors`
+(`startup_failure.dart`) keeps what happens before `AppLogger` exists;
+`startup_log.cpp` writes the native line, its Hebrew box the one string there.
+
 **The custom title bar is Windows-shaped, and macOS needs the other half.**
 `AppTitleBar` (36 high) paints its own Windows 11 caption buttons
 (`WindowCaptionButtons`, 46×36, close hover `#C42B1C`); close goes through

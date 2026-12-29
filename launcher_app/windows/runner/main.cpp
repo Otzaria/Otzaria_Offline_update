@@ -7,6 +7,7 @@
 
 #include "flutter_window.h"
 #include "splash_window.h"
+#include "startup_log.h"
 #include "utils.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
@@ -27,6 +28,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   splash::Show();
 
   flutter::DartProject project(L"data");
+  // ל-Impeller אין נפילה לציור בתוכנה; כשהוא לא עולה, התהליך יוצא בשקט (#440).
+  project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
 
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
@@ -61,6 +64,24 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   const wchar_t* window_title =
       L"\u05E2\u05D3\u05DB\u05D5\u05E0\u05D9 \u05D0\u05D5\u05E6\u05E8\u05D9\u05D0";
   if (!window.Create(window_title, origin, size)) {
+    const std::wstring log_path = startup_log::RecordEngineFailure();
+    splash::Close();
+    // The box pumps messages, and a window without an engine crashes on them.
+    window.Destroy();
+    // Hebrew: "The program could not open.", then "Details were recorded in:".
+    std::wstring text =
+        L"\u05D4\u05EA\u05D5\u05DB\u05E0\u05D4 \u05DC\u05D0 \u05D4\u05E6"
+        L"\u05DC\u05D9\u05D7\u05D4 \u05DC\u05D4\u05D9\u05E4\u05EA\u05D7.";
+    if (!log_path.empty()) {
+      // LRE...PDF, which Windows 8 knows, keeps the path left-to-right.
+      text +=
+          L"\n\n\u05E4\u05E8\u05D8\u05D9 \u05D4\u05E9\u05D2\u05D9\u05D0"
+          L"\u05D4 \u05E0\u05E8\u05E9\u05DE\u05D5 \u05D1\u05E7\u05D5\u05D1"
+          L"\u05E5:\n\u202A" +
+          log_path + L"\u202C";
+    }
+    ::MessageBoxW(nullptr, text.c_str(), window_title,
+                  MB_OK | MB_ICONERROR | MB_RTLREADING | MB_RIGHT);
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

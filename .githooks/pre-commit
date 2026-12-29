@@ -83,6 +83,8 @@ for pkg in $touched; do
   tests=$(related_tests "$pkg")
   (
     cd "$pkg" || exit 1
+    # בעץ עבודה git מגדיר GIT_DIR, ו-Flutter קורא לפיו גרסה 0.0.0-unknown.
+    unset GIT_DIR
     dart format --set-exit-if-changed . || exit 1
     if [ "$is_flutter" = "1" ]; then
       flutter analyze --no-fatal-infos || exit 1

@@ -63,6 +63,8 @@ class EnglishStrings extends AppStrings {
   @override
   PayloadMismatchStrings get payloadMismatch => const _PayloadMismatch();
   @override
+  StartupFailureStrings get startupFailure => const _StartupFailure();
+  @override
   LauncherUpdateStrings get launcherUpdate => const _LauncherUpdate();
   @override
   DefenderStrings get defender => const _Defender();
@@ -6123,4 +6125,21 @@ class _Defender extends DefenderStrings {
   String homeTooltip(String version) =>
       'The drive has a Microsoft Defender definitions update (version '
       '$version).';
+}
+
+class _StartupFailure extends StartupFailureStrings {
+  const _StartupFailure();
+
+  @override
+  String get title => 'The program could not start';
+
+  @override
+  String get explanation =>
+      'Something went wrong while it was opening. Close the program and run it again. If this keeps happening, send the log file to the developers.';
+
+  @override
+  String get logFileTitle => 'Log file';
+
+  @override
+  String get closeButton => 'Close the program';
 }

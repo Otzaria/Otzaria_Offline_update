@@ -66,6 +66,8 @@ class HebrewStrings extends AppStrings {
   @override
   PayloadMismatchStrings get payloadMismatch => const _PayloadMismatch();
   @override
+  StartupFailureStrings get startupFailure => const _StartupFailure();
+  @override
   LauncherUpdateStrings get launcherUpdate => const _LauncherUpdate();
   @override
   DefenderStrings get defender => const _Defender();
@@ -5790,4 +5792,21 @@ class _Defender extends DefenderStrings {
   @override
   String homeTooltip(String version) =>
       'בכונן יש עדכון חתימות של Microsoft Defender (גרסה ${_ltr(version)}).';
+}
+
+class _StartupFailure extends StartupFailureStrings {
+  const _StartupFailure();
+
+  @override
+  String get title => 'התוכנה לא הצליחה לעלות';
+
+  @override
+  String get explanation =>
+      'אירעה שגיאה בזמן הפתיחה. סגור את התוכנה והפעל אותה שוב. אם זה חוזר, שלח את קובץ הלוג למפתחים.';
+
+  @override
+  String get logFileTitle => 'קובץ הלוג';
+
+  @override
+  String get closeButton => 'סגירת התוכנה';
 }

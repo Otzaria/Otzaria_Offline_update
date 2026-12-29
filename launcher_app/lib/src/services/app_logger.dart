@@ -120,6 +120,8 @@ class AppLogger {
 
   final List<String> _pending = [];
   int _dropped = 0;
+
+  bool get hasUnwrittenLines => _dropped > 0;
   Future<void>? _drain;
   IOSink? _sink;
 
