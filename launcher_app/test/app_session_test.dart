@@ -3124,7 +3124,7 @@ void main() {
           catalog: PluginCatalog.empty,
           fetched: 0,
           skipped: 0,
-          storageFailure: StorageFullException(dir: 'E:'),
+          storageFailure: StorageFullException(neededBytes: 2, freeBytes: 1),
         );
         await s.downloadAll();
         expect(engines.plugins.syncCalls, 1);
@@ -3170,7 +3170,7 @@ void main() {
           catalog: PluginCatalog.empty,
           fetched: 0,
           skipped: 0,
-          storageFailure: StorageFullException(dir: 'E:'),
+          storageFailure: StorageFullException(neededBytes: 2, freeBytes: 1),
         );
         await s.downloadAll();
         final t = task(s);

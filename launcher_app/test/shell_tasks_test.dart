@@ -525,6 +525,8 @@ void main() {
         errors: {MirrorComponent.plugins: cause.toString()},
         causes: {MirrorComponent.plugins: cause},
         shabbat: false,
+        // בלי זה נבדק הכונן E: האמיתי של המחשב, אם יש כזה.
+        isFatVolume: (_) => false,
       );
       expect(failure.kind, DownloadFailureKind.diskSpace);
       expect(failure.needed, isNull);
@@ -556,7 +558,9 @@ void main() {
           MirrorComponent.library: const StorageFullException(dir: 'E:'),
         },
         shabbat: false,
+        isFatVolume: (_) => false,
       );
+      expect(unmeasured.kind, DownloadFailureKind.diskSpace);
       expect(unmeasured.needed, isNull);
       expect(unmeasured.free, isNull);
       expect(unmeasured.dir, 'E:');
@@ -582,6 +586,7 @@ void main() {
           errors: const {},
           causes: {MirrorComponent.app: wrapped},
           shabbat: false,
+          isFatVolume: (_) => false,
         );
         expect(
           failure.kind,

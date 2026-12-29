@@ -81,6 +81,7 @@ void main() {
           errors: errors,
           causes: causes,
           shabbat: shabbat,
+          isFatVolume: (_) => false,
         ).kind;
 
     const lib = MirrorComponent.library;
