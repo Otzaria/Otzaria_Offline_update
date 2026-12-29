@@ -299,6 +299,30 @@ void main() {
       });
     }
 
+    test('semanticWaitsForApp: רק כשהחיפוש החכם הוא שמחכה לאוצריא', () async {
+      await check(_unsupported, mirroredAppVersion: '0.10.4');
+      expect(controller.semanticWaitsForApp, isTrue);
+
+      manager.status = _clear;
+      await controller.checkForUpdate(fresh: true);
+      expect(controller.semanticWaitsForApp, isFalse);
+
+      manager.status = _unverified;
+      await controller.checkForUpdate(fresh: true);
+      expect(controller.semanticWaitsForApp, isTrue);
+
+      manager.status = SmartSearchStatus(SmartSearchState.unverified,
+          error: StateError('x'));
+      await controller.checkForUpdate(fresh: true);
+      expect(controller.semanticWaitsForApp, isFalse);
+
+      manager
+        ..status = _unsupported
+        ..dbUpdate = true;
+      await controller.checkForUpdate(fresh: true);
+      expect(controller.semanticWaitsForApp, isFalse);
+    });
+
     test('בדיקה שנכשלה אינה מפנה לעדכון אוצריא', () async {
       await check(
         SmartSearchStatus(SmartSearchState.unverified, error: StateError('x')),

@@ -48,10 +48,13 @@ import 'package:launcher_app/src/shell/shell_tasks.dart';
 import 'package:library_manager/library_manager.dart'
     show
         CompanionAsset,
+        ExternalUpdateNoticeData,
         LibraryManager,
         LibraryStateStore,
         LibraryUpdateCheckResult,
-        MirrorDownloadOutcome;
+        MirrorDownloadOutcome,
+        SmartSearchState,
+        SmartSearchStatus;
 import 'package:otzaria_downloads/otzaria_downloads.dart';
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:otzaria_manager/otzaria_manager.dart';
@@ -1082,6 +1085,32 @@ void main() {
       expect(homeViewModelOf(s).appErrorPicksFolder, isTrue);
       expect(messages, hasLength(1));
       expect(messages.single, isNot(contains('install failed')));
+    });
+
+    test('החיפוש החכם מחכה לאוצריא חדשה — שורת הספרייה מציגה אותו', () async {
+      final s = session(libraryManager: _SmartSearchWaitsLibrary(tempDir.path));
+      await s.library.checkForUpdate();
+      s.library.awaitsOtzariaUpdate = true;
+      s.otzaria
+        ..currentVersion = '0.9.90'
+        ..status = OtzariaModuleStatus.updateAvailable;
+      s.plugins.status = PluginsModuleStatus.ready;
+      final m = homeViewModelOf(s);
+      expect(m.guidance.hereItems, contains(GuidanceItem.library));
+      expect(
+        m.driveCompanionNames,
+        AppL10n.strings.libraryDomain.companionSemanticName,
+      );
+    });
+
+    test('גרסת מסד שכבר מותקנת אינה מוצעת כ"עדכון לגרסה"', () {
+      final s = session();
+      s.library
+        ..localVersion = 44
+        ..targetVersion = 44;
+      expect(homeViewModelOf(s).newerDriveLibraryVersion, isNull);
+      s.library.targetVersion = 45;
+      expect(homeViewModelOf(s).newerDriveLibraryVersion, 45);
     });
 
     test('הודעות הספרייה שדורשות פעולה מגיעות לבית', () async {
@@ -4183,4 +4212,22 @@ class _StopRecordingReports extends ErrorReportsController {
     stopCalls++;
     super.stop();
   }
+}
+
+class _SmartSearchWaitsLibrary extends LibraryManager {
+  _SmartSearchWaitsLibrary(String directory)
+      : super(dataDir: directory, environment: const {});
+
+  @override
+  Future<LibraryUpdateCheckResult> checkForUpdate() async =>
+      LibraryUpdateCheckResult(
+        dbPath: p.join(dataDir, 'books', 'seforim.db'),
+        semanticStatus: const SmartSearchStatus(SmartSearchState.unsupported),
+        plan: null,
+      );
+
+  @override
+  Future<ExternalUpdateNoticeData?> pendingReindexRequest(
+          {String? dbPath}) async =>
+      null;
 }

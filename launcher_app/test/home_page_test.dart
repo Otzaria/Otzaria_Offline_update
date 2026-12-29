@@ -307,6 +307,21 @@ void main() {
       });
     }
 
+    testWidgets('ספרייה שכבר בגרסה שבכונן — בלי "עדכון לגרסה"', (
+      tester,
+    ) async {
+      await pumpScreen(
+        tester,
+        HomePage(model: libraryCurrentAwaitsAppHome()),
+      );
+
+      final list = find.byKey(ShellKeys.heroItems);
+      Finder inList(String text) =>
+          find.descendant(of: list, matching: find.text(text));
+      expect(inList(g.itemLibraryUpdate), findsOneWidget);
+      expect(inList(g.itemLibraryUpdateTo(146)), findsNothing);
+    });
+
     testWidgets('offline: מה ייכלל — רשימה של תוכנה, ספרייה ותוספים, בלי גדלים',
         (
       tester,

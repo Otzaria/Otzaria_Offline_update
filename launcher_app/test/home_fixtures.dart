@@ -77,6 +77,7 @@ HomeViewModel _model(
   bool libraryNotFound = false,
   String? libraryElsewhereFrom,
   String? driveCompanionNames,
+  int? libraryHere,
   HomeTask? task,
   bool personalMode = false,
   int personalMachines = 0,
@@ -100,9 +101,8 @@ HomeViewModel _model(
     onlineAppLatest: checked(GuidanceItem.app) ? onlineApp ?? drive : null,
     libraryHereVersion: installed == null
         ? null
-        : f.libraryStatus == LibraryStatusFact.updateAvailable
-            ? 145
-            : 146,
+        : libraryHere ??
+            (f.libraryStatus == LibraryStatusFact.updateAvailable ? 145 : 146),
     libraryFreshInstall: installed == null,
     driveLibraryVersion: 146,
     driveCompanionNames: driveCompanionNames,
@@ -157,6 +157,17 @@ const _driveUpdate = GuidanceFacts(
   pluginUpdatesOnDrive: 3,
   online: false,
 );
+
+/// הספרייה כבר בגרסה שבכונן, והשורה נשארת כי היא מחכה לעדכון התוכנה.
+HomeViewModel libraryCurrentAwaitsAppHome() => _model(
+      const GuidanceFacts(
+        otzariaStatus: AppStatusFact.updateAvailable,
+        libraryStatus: LibraryStatusFact.upToDate,
+        libraryAwaitsApp: true,
+        online: false,
+      ),
+      libraryHere: 146,
+    );
 
 /// "עדכון Android" בתרחיש הנוכחי; ברירת המחדל כבויה, כמו בהגדרות.
 bool _showAndroid = false;
