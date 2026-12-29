@@ -1627,6 +1627,67 @@ void main() {
     expect(log, isNot(contains('Volumes')));
   });
 
+  test('דיווח קריסה נושא את ראיית ההפעלה שקרסה גם כשהיא ישנה מהחלון', () async {
+    final tmp = Directory.systemTemp.createTempSync('launcher_crash_old_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final now = DateTime(2026, 10, 9, 12);
+    final old = now.subtract(const Duration(days: 400));
+    final line = '${old.toIso8601String()} [WARN] '
+        '${LauncherLogFormat.startupStallTag} no frame';
+    File(p.join(tmp.path, 'launcher.log')).writeAsStringSync('$line\n');
+    final collector = LauncherReportCollector(
+      logsDirectory: tmp.path,
+      state: () => const {},
+      environment: const {},
+      clock: () => now,
+    );
+    final crashCollector = collector.forCrash(
+      CrashCandidate(
+        previousSession:
+            SessionLock(pid: 1, version: '0.30', startedAt: old.toUtc()),
+        entries: parseLauncherLog(line),
+        signature: null,
+        hasStartupStall: true,
+      ),
+    );
+    final manual = await collector.collect();
+    expect(manual.errorLog, isEmpty);
+    expect(manual.diagnostics, isNot(contains('crashedSession')));
+    final attachments = await crashCollector.collect();
+    expect(attachments.errorLog, line);
+    expect(attachments.diagnostics['crashedSession'], {
+      'startedAt': old.toUtc().toIso8601String(),
+      'version': '0.30',
+    });
+  });
+
+  test('דיווח קריסה: ראיה שהגבלת הגודל דחקה מצורפת, והכול בגבול', () async {
+    final tmp = Directory.systemTemp.createTempSync('launcher_crash_big_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final now = DateTime(2026, 10, 9, 12);
+    final at = now.subtract(const Duration(hours: 1)).toIso8601String();
+    final line = '$at [WARN] ${LauncherLogFormat.startupStallTag} no frame';
+    final noise = '$at [INFO] ${'x' * 200}\n' * 2000;
+    File(p.join(tmp.path, 'launcher.log')).writeAsStringSync('$line\n$noise');
+    final collector = LauncherReportCollector(
+      logsDirectory: tmp.path,
+      state: () => const {},
+      crash: CrashCandidate(
+        previousSession:
+            SessionLock(pid: 1, version: '0.30', startedAt: now.toUtc()),
+        entries: parseLauncherLog(line),
+        signature: null,
+        hasStartupStall: true,
+      ),
+      environment: const {},
+      clock: () => now,
+    );
+    final log = (await collector.collect()).errorLog;
+    expect(log, startsWith(line));
+    expect(utf8.encode(log).length,
+        lessThanOrEqualTo(LauncherReportCollector.maxLogBytes + 1));
+  });
+
   group('סיכום "שלח עכשיו" וחלון הניהול', () {
     Future<_MemoryService> openWithPending(WidgetTester tester) async {
       final service = _MemoryService()..pending.add(_report('p1'));

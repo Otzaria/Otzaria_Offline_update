@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:error_reports_manager/error_reports_manager.dart'
+    show LauncherLogFormat;
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:seforim_library_updater/seforim_library_updater.dart';
@@ -39,7 +41,9 @@ class AppLogger {
     final file = File(p.join(await _resolveLogDir(dataDir), 'launcher.log'));
     final logger = AppLogger._(file);
     _instance = logger;
-    logger.info(startLine(version: version, payloadVersion: payloadVersion));
+    final startedAt = logger._headerAt = DateTime.now().toUtc();
+    logger._write('INFO',
+        startLine(version: version, payloadVersion: payloadVersion), startedAt);
     // **הנתיב, בכל הרצה.** הלוג נודד לתיקיית המחשב כשהכונן מוגן מכתיבה, ואז
     // התיקייה שעל הכונן קופאת בלי שדבר יעיד על כך — משתמש שנשאל "שלח לוג"
     // שולח קובץ בן חודשיים ומדווח בצדק "התוכנה לא כותבת ללוג".
@@ -71,11 +75,12 @@ class AppLogger {
   /// עדכון שהותקן באמת עלה — וזו השאלה הראשונה בכל דיווח על עדכון שנתקע.
   /// גרסת ה-payload נוספת רק כשהיא שונה, וזו כבר עדות לתקלה (`PayloadCheck`).
   static String startLine({String? version, String? payloadVersion}) {
-    if (version == null) return '--- launcher started ---';
+    const tag = LauncherLogFormat.sessionStartTag;
+    if (version == null) return '$tag ---';
     if (payloadVersion == null || payloadVersion == version) {
-      return '--- launcher started ($version) ---';
+      return '$tag ($version) ---';
     }
-    return '--- launcher started ($version, stub carries $payloadVersion) ---';
+    return '$tag ($version, stub carries $payloadVersion) ---';
   }
 
   /// זורק [StateError] אם [init] עוד לא נקרא — עדיף להיכשל מוקדם וברור
@@ -94,6 +99,10 @@ class AppLogger {
   static AppLogger? get maybeInstance => _instance;
 
   final File _file;
+
+  /// חותמת שורת הפתיחה של ההפעלה הזו.
+  DateTime? _headerAt;
+  DateTime? get headerAt => _headerAt;
 
   String get filePath => _file.path;
   String get logDir => p.dirname(_file.path);
@@ -125,8 +134,8 @@ class AppLogger {
   Future<void>? _drain;
   IOSink? _sink;
 
-  void _write(String level, String message) {
-    final line = '${DateTime.now().toIso8601String()} [$level] '
+  void _write(String level, String message, [DateTime? at]) {
+    final line = '${(at ?? DateTime.now()).toIso8601String()} [$level] '
         '${withoutBidiMarks(message)}\n';
     if (kDebugMode) {
       // ignore: avoid_print

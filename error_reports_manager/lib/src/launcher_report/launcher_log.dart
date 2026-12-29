@@ -28,6 +28,9 @@ abstract final class LauncherLogFormat {
   /// נרשמת כשהפריים הראשון הוצג אחרי האזהרה; תקיעה שאחריה אינה ראיה לקריסה.
   static const String startupStallRecoveredTag = 'Startup stall recovered';
 
+  /// פתיחת שורת ההפעלה: מפרידה בין הפעלות ביומן.
+  static const String sessionStartTag = '--- launcher started';
+
   /// השורה שנושאת את הטיפוס בזמן ריצה, ואחריה `error:` של `AppLogger.error`.
   static const String typePrefix = 'type: ';
   static const String errorPrefix = 'error: ';
@@ -56,10 +59,9 @@ class LauncherLogBlock {
 
   /// ההודעה בשורת הכותרת, בלי הזמן והרמה.
   String get message {
-    final lines = _lines;
-    if (lines.isEmpty) return '';
-    final header = _header.firstMatch(lines.first);
-    return header == null ? lines.first : header.group(3)!.trim();
+    final newline = text.indexOf('\n');
+    final first = newline < 0 ? text : text.substring(0, newline);
+    return _header.firstMatch(first)?.group(3)?.trim() ?? first;
   }
 
   bool _isKind(List<String> kinds) =>
@@ -77,6 +79,9 @@ class LauncherLogBlock {
 
   bool get isStartupStallRecovered =>
       message.startsWith(LauncherLogFormat.startupStallRecoveredTag);
+
+  bool get isSessionStart =>
+      message.startsWith(LauncherLogFormat.sessionStartTag);
 
   /// שגיאה שלא נתפסה או תקיעה — ראיה לקריסה, בניגוד לשגיאה שטופלה.
   bool get isCrashEvidence => isFatalError || isStartupStall;
@@ -171,6 +176,42 @@ String recentLauncherLogExcerpt(
     bytes += size;
   }
   return kept.reversed.join('\n');
+}
+
+/// רשומות ההפעלה שקרסה שקטע השבוע האחרון ([included]) השמיט. הראיות
+/// נכנסות ראשונות, מהחדשה לישנה, אחריהן תחילת ההפעלה, בגבול [maxBytes].
+String crashSessionExcerpt(
+  List<LauncherLogBlock> session, {
+  required Set<String> included,
+  required int maxBytes,
+  String Function(String)? redact,
+}) {
+  final missing =
+      session.where((block) => !included.contains(block.text)).toList();
+  final kept = <LauncherLogBlock, String>{};
+  var bytes = 0;
+  for (final block in [...missing.crashEvidence.reversed, ...missing]) {
+    if (kept.containsKey(block)) continue;
+    final raw = utf8.encode(block.text);
+    final head =
+        raw.length < maxBytes ? block.text : _completeLines(raw, maxBytes ~/ 2);
+    if (head.isEmpty) continue;
+    final text = redact?.call(head) ?? head;
+    final size = utf8.encode(text).length + 1;
+    if (bytes + size > maxBytes) continue;
+    kept[block] = text;
+    bytes += size;
+  }
+  return [
+    for (final block in missing)
+      if (kept[block] case final text?) text,
+  ].join('\n');
+}
+
+// קיטום של שורה באמצע עלול להסתיר את גבולותיו של פרט אישי לפני ההסתרה.
+String _completeLines(List<int> bytes, int maxBytes) {
+  final end = bytes.lastIndexOf(10, maxBytes - 1);
+  return end < 0 ? '' : utf8.decode(bytes.sublist(0, end));
 }
 
 extension LauncherLogBlocks on List<LauncherLogBlock> {

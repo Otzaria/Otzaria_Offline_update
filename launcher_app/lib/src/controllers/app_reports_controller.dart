@@ -143,21 +143,30 @@ class AppReportsController extends ChangeNotifier with DisposeGuard {
       AppLogger.maybeInstance?.warn(
         'ההפעלה הקודמת נסגרה באופן לא צפוי: ${candidate.signature}',
       );
-      return await crashFlow(showPrompt: showPrompt).handle(candidate);
+      return await crashFlow(showPrompt: showPrompt, candidate: candidate)
+          .handle(candidate);
     } catch (error, stack) {
       AppLogger.maybeInstance?.error('בדיקת הקריסה נכשלה', error, stack);
       return null;
     }
   }
 
+  AppReportAttachmentsCollector collectorForCrash(CrashCandidate candidate) {
+    final reports = collector;
+    return reports is LauncherReportCollector
+        ? reports.forCrash(candidate)
+        : reports;
+  }
+
   @visibleForTesting
   CrashReportFlow crashFlow({
     required Future<bool> Function(CrashCandidate candidate) showPrompt,
+    CrashCandidate? candidate,
   }) =>
       CrashReportFlow(
         showPrompt: showPrompt,
         service: service,
-        collector: collector,
+        collector: candidate == null ? collector : collectorForCrash(candidate),
         throttle: throttle,
         readMode: () => crashMode,
         savedEmail: () => savedEmail,

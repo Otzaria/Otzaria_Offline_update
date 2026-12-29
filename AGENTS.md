@@ -2543,8 +2543,9 @@ read-only drive it stays on that machine); a transient failure keeps it
 queued. Code: `lib/src/launcher_report/`, `launcher_app/lib/src/app_report/`.
 
 **A crash is a leftover `logs/session.lock` plus fatal evidence in
-`launcher.log`.** The lock is opened early (`LauncherCrashSession.begin`,
-also when detection fails) and every orderly exit must clear it
+`launcher.log`.** Since #501, `UncleanExitDetector` locates the UTC log header
+recorded in the lock and reads until the next header. The lock is opened early
+(`LauncherCrashSession.begin`, also when detection fails) and every orderly exit must clear it
 (`closeWindow`, `exitCleanly`, `onExitRequested`) — miss one and every run
 looks like a crash. A lock from another `host` is overwritten, never
 prompted. The prompt waits for a free dialog without a time limit. The
