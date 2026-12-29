@@ -358,6 +358,24 @@ void main() {
     expect(await UserStateReportQueue(dbPath).countSendable(), 1);
   });
 
+  test('הספירה מדווחת מה לא ייאסף: סוג תור לא מוכר ורשומה פסולה', () async {
+    const future = 'plugin_reports_queue/pending_reports_v9';
+    final db = create();
+    insert(db, pending, _stored('a'));
+    insert(db, pending, '{}');
+    insert(db, future, {'reportId': 'x'});
+    insert(db, future, {'reportId': 'y'});
+    insert(db, sent, _stored('old'));
+    db.close();
+    final seen = <SkippedReports>[];
+    final queue = UserStateReportQueue(dbPath, onCounted: seen.add);
+
+    expect(await queue.countSendable(), 1);
+    expect(seen, [
+      {pending: 1, future: 2},
+    ]);
+  });
+
   group('הצעות קישור', () {
     const link = UserStateReportQueue.linkPendingKind;
     final golden = jsonDecode(
@@ -403,6 +421,29 @@ void main() {
       expect(outbox.reports, hasLength(1));
       expect(rows(link), isEmpty);
       expect(rows(pending), isEmpty);
+    });
+
+    test('"זה לא קישור" בלי יעד נאסף, ו"קישור חסר" נשאר בתור', () async {
+      Map<String, dynamic> problem(String id, String kind) {
+        final stored = linkStored(id);
+        final link = Map<String, dynamic>.from(stored['linkTarget'] as Map)
+          ..remove('proposed_target')
+          ..['link_problem'] = kind;
+        return stored..['linkTarget'] = link;
+      }
+
+      final db = create();
+      insert(db, link, problem('no', 'not_a_link'));
+      insert(db, link, problem('missing', 'missing_link'));
+      db.close();
+
+      final outbox = MemoryOutbox(const []);
+      await UserStateReportQueue(dbPath).collectTo(outbox);
+      expect(outbox.reports.map((r) => r.reportId), ['no']);
+      final body = outbox.bodyOf(outbox.reports.single);
+      expect(body['link_problem'], 'not_a_link');
+      expect(body.containsKey('proposed_target'), isFalse);
+      expect(rows(link).map((r) => r['id']), ['missing']);
     });
 
     test('הצעה פגומה או משודרגת נשארת בתור ואינה נספרת', () async {

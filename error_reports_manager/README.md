@@ -313,3 +313,11 @@ lib/src/
 `test/fixtures/link_target_golden.json` הופקו מ־`otzaria_report_contract` באוצריא.
 השרת חייב לאשר `link_target_supported: true`; בלי זה (אתר ישן שקולט כטקסט חופשי) או
 בדחיית השרת מכל סוג, הדיווח נשאר בכונן ומוצגת הודעה — אין מחיקה ואין ספירה כנשלח, ושאר התיבה ממשיכה להישלח.
+
+`link_problem` (`not_a_link` / `wrong_target`, מ־Otzaria/otzaria#8079) מרשה דיווח בלי יעד מוצע;
+השרת חייב לאשר אותו גם ב־`link_problem_supported: true`. הוקטורים ב־`link_problem_golden.json`
+הועתקו מאותו PR. `missing_link` אינו נקרא: האתר דוחה אותו, ולכן הוא נשאר בתור של אוצריא.
+
+כל ספירה מדווחת ב־`onCounted` אילו דיווחים ממתינים לא ייאספו (סוג תור לא מוכר או רשומה
+פסולה), והלאנצ'ר רושם זאת ביומן כשהרשימה משתנה. מסד או `reportsQueueFormat` לא מוכרים אינם
+נקראים כלל, ולכן גם אינם מדווחים שם.

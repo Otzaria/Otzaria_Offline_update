@@ -371,7 +371,10 @@ class ErrorReportUploader {
               expectedImages: path == '/api/plugin-reports' && report.hasImages
                   ? (report.imageCount > 0 ? report.imageCount : 1)
                   : null) &&
-          (!linkTarget || _hasField(responseBody, 'link_target_supported')),
+          (!linkTarget ||
+              _hasField(responseBody, 'link_target_supported') &&
+                  (!report.hasLinkProblem ||
+                      _hasField(responseBody, 'link_problem_supported'))),
       kindRejected: _rejectsReportKind(status, responseBody),
       rejectedField: status == 422 ? _rejectedField(responseBody) : null,
       shabbat: status == 503 && _isShabbat(responseBody),
@@ -531,6 +534,7 @@ class ErrorReportUploader {
         imageCount: item.imageCount,
         hasMinidump: item.hasMinidump,
         isLinkTarget: item.isLinkTarget,
+        hasLinkProblem: item.hasLinkProblem,
         autoUpload: item.autoUpload,
       ),
       fileBytes: OutboxReport.encodeFile(OutboxReport.fileJson(

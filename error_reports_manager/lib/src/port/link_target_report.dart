@@ -11,16 +11,33 @@ class LinkTargetReportData {
   static const int maxAnchorSpans = 256;
   static const int _maxSafeInteger = 9007199254740991;
 
+  static const String target = 'target';
+  static const String notALink = 'not_a_link';
+  static const String wrongTarget = 'wrong_target';
+
+  /// `missing_link` חסר בכוונה: האתר דוחה אותו, ולכן הוא נשאר בתור של אוצריא.
+  static const Set<String> linkProblems = {target, notALink, wrongTarget};
+
   final Map<String, dynamic> context;
-  final String proposedTarget;
+
+  /// חובה ב-[target]; רשות (null) בשאר הסוגים.
+  final String? proposedTarget;
+  final String linkProblem;
 
   LinkTargetReportData({
     required Map<String, dynamic> context,
     required this.proposedTarget,
+    this.linkProblem = target,
   }) : context = freezeContext(context) {
-    if (proposedTarget.trim().isEmpty ||
-        proposedTarget.length > maxProposedTargetLength ||
-        hasLoneSurrogate(proposedTarget)) {
+    if (!linkProblems.contains(linkProblem)) {
+      throw ArgumentError.value(linkProblem, 'link_problem');
+    }
+    final proposal = proposedTarget;
+    if ((linkProblem == target &&
+            (proposal == null || proposal.trim().isEmpty)) ||
+        (proposal != null &&
+            (proposal.length > maxProposedTargetLength ||
+                hasLoneSurrogate(proposal)))) {
       throw ArgumentError.value(proposedTarget, 'proposed_target');
     }
   }
@@ -42,21 +59,33 @@ class LinkTargetReportData {
         _ => value,
       };
 
+  /// השדות בגוף הבקשה. דיווח [target] זהה לדיווח שלפני `link_problem`.
   Map<String, dynamic> toJson() => {
         'link_context': context,
+        if (linkProblem != target) 'link_problem': linkProblem,
+        if (proposedTarget != null) 'proposed_target': proposedTarget,
+      };
+
+  /// השדות באובייקט החתימה (חוזה §4.2): יעד חסר = null.
+  Map<String, dynamic> toDigestMap() => {
+        'link_context': context,
+        if (linkProblem != target) 'link_problem': linkProblem,
         'proposed_target': proposedTarget,
       };
 
   factory LinkTargetReportData.fromJson(Object? raw) {
     if (raw is! Map ||
         raw['link_context'] is! Map ||
-        raw['proposed_target'] is! String) {
+        raw['proposed_target'] is! String? ||
+        raw['link_problem'] is! String?) {
       throw ArgumentError('Invalid link target report');
     }
-    _keys(raw, {'link_context', 'proposed_target'}, 'linkTarget');
+    _keys(
+        raw, {'link_context', 'link_problem', 'proposed_target'}, 'linkTarget');
     return LinkTargetReportData(
       context: Map<String, dynamic>.from(raw['link_context'] as Map),
-      proposedTarget: raw['proposed_target'] as String,
+      proposedTarget: raw['proposed_target'] as String?,
+      linkProblem: (raw['link_problem'] as String?) ?? target,
     );
   }
 

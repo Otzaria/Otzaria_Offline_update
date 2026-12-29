@@ -2626,6 +2626,8 @@ would read them as free text. `UserStateReportQueue` reads that kind too, and
 `link_target_supported: true`; any other answer (an old site that filed it as
 free text, a rejection) keeps it on the drive and the batch moves on — it was
 already posted once, and a 2xx is retried at most `maxUnconfirmedAnswers` times.
+A `link_problem` body also needs `link_problem_supported: true`. A queue kind we do
+not read is invisible to the user (#509), so counting logs what it skips (`onCounted`).
 Port: `port/link_target_report.dart`.
 
 **Never write to a DB we do not understand.** A `reportsQueueFormat` other than 1 or 2 in
