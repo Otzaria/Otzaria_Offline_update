@@ -280,6 +280,56 @@ void main() {
       expect((await manager(site).peekOnlineUpdates()).hasUpdates, isFalse);
     });
 
+    test('בילד היסטורי שעובד בלי רשת נשאר כשהחי דורש רשת', () async {
+      final initial = await sync(_Site(plugins: catalog()));
+      final previous =
+          initial.plugins.singleWhere((plugin) => plugin.id == 'b');
+      final store = PluginMirrorStore(temp.path);
+      final previousFile =
+          File(store.absolutePath(previous.anyLocalFile!.relativePath));
+      expect(previousFile.existsSync(), isTrue);
+
+      final plugins = catalog(worksOffline: false);
+      final b = plugins[1];
+      b['versions'] = [
+        {
+          'version': b['version'],
+          'requiresNetwork': true,
+          'worksOffline': false,
+          'isLatest': true,
+          'downloadUrl': b['downloadUrl'],
+        },
+        {
+          'version': '0.9.0',
+          'requiresNetwork': true,
+          'worksOffline': true,
+          'downloadUrl': b['downloadUrl'],
+        },
+      ];
+      final site = _Site(plugins: plugins);
+      expect((await manager(site).peekOnlineUpdates()).hasUpdates, isTrue);
+      final result = await sync(site);
+      final historical =
+          result.plugins.singleWhere((plugin) => plugin.id == 'b');
+      expect(
+          historical.versionEntries.map((entry) => entry.version), ['0.9.0']);
+      expect(historical.localFileFor('0.9.0'), isNotNull);
+      expect(previousFile.existsSync(), isFalse);
+      expect((await manager(site).peekOnlineUpdates()).hasUpdates, isFalse);
+    });
+
+    test('מזהה שמתנגש באותיות של תוסף פעיל אינו מוחק את קבציו', () async {
+      await sync(_Site(plugins: catalog()));
+      final plugins = catalog()
+        ..add({'id': 'B', 'requiresNetwork': true, 'worksOffline': false});
+      await sync(_Site(plugins: plugins));
+      expect(dirOf('b').existsSync(), isTrue);
+      expect(
+          (await manager(_Site(plugins: plugins)).peekOnlineUpdates())
+              .hasUpdates,
+          isFalse);
+    });
+
     test('כל התוספים דורשים רשת — אינו "קטלוג ריק"', () async {
       await sync(_Site(plugins: catalog()));
       final plugins = catalog(worksOffline: false).sublist(1);
@@ -367,7 +417,7 @@ void main() {
             ),
       ),
     ]) {
-      test('כונן מלא $name — המחיקה רצה בכל זאת', () async {
+      test('כונן מלא $name — המראה הקיימת נשמרת', () async {
         await sync(_Site(plugins: catalog()));
         final site = _Site(plugins: catalog(worksOffline: false));
         site.plugins.first['version'] = '2.0.0';
@@ -377,7 +427,7 @@ void main() {
           overrides(),
         );
 
-        expect(dirOf('b').existsSync(), isFalse);
+        expect(dirOf('b').existsSync(), isTrue);
       });
     }
 

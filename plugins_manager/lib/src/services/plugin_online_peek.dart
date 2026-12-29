@@ -35,7 +35,8 @@ class PluginOnlinePeek {
     List<String> appVersions = const [],
     PluginDownloadFilter filter = PluginDownloadFilter.none,
   }) async {
-    final (plugins: raws, :onlineOnlyIds) = await client.fetchCatalogSplit();
+    final (plugins: raws, :onlineOnlyIds, :onlineOnlyVersions) =
+        await client.fetchCatalogSplit();
     final remote = _prepare(
       raws,
       client.baseUrl,
@@ -96,6 +97,8 @@ class PluginOnlinePeek {
       categoriesOf: categoriesOf,
       filter: filter,
       leftovers: await sync.idsWithFiles(onlineOnlyIds),
+      onlineOnlyIds: onlineOnlyIds,
+      onlineOnlyVersions: onlineOnlyVersions,
     );
   }
 
@@ -223,6 +226,8 @@ class PluginOnlinePeek {
     required Map<String, List<String>> categoriesOf,
     required PluginDownloadFilter filter,
     Set<String> leftovers = const {},
+    Set<String> onlineOnlyIds = const {},
+    Map<String, Set<String>> onlineOnlyVersions = const {},
   }) {
     final mirrored = {for (final plugin in local.plugins) plugin.id: plugin};
     final fresh = <String>[];
@@ -272,7 +277,14 @@ class PluginOnlinePeek {
           if (_needsFetch(target, known, have)) target,
       ];
       if (stale.isEmpty && !pendingAssets.contains(plugin.id)) {
-        if (pendingTrust.contains(plugin.id)) trust.add(plugin.name);
+        final blocked = onlineOnlyVersions[plugin.id];
+        if (blocked != null &&
+            known.versionEntries
+                .any((entry) => blocked.contains(entry.version))) {
+          updated.add(plugin.name);
+        } else if (pendingTrust.contains(plugin.id)) {
+          trust.add(plugin.name);
+        }
         continue;
       }
       fetches(stale);
@@ -297,7 +309,7 @@ class PluginOnlinePeek {
     final removed = [
       for (final plugin in local.plugins)
         if (!remoteIds.contains(plugin.id) &&
-            (remote.isNotEmpty || leftovers.contains(plugin.id)))
+            (remote.isNotEmpty || onlineOnlyIds.contains(plugin.id)))
           plugin.name,
       for (final id in leftovers)
         if (!mirrored.containsKey(id)) id,
