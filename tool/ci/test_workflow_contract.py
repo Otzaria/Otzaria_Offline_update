@@ -53,6 +53,11 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("--min=60 --target=80", job("coverage_total"))
         self.assertIn('REQUIRE_NATIVE_ZSTD: "1"', job("linux_checks"))
 
+    def test_coverage_rerun_and_vm_service_workarounds(self):
+        self.assertIn("overwrite: true\n", job("coverage"))
+        tool = (ROOT / "tool/coverage.dart").read_text(encoding="utf-8")
+        self.assertIn("'--disable-experimental-vm-service'", tool)
+
     def test_release_contract_and_artifact_names(self):
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
         self.assertIn("uses: ./.github/workflows/ci.yml", release)

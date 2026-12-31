@@ -292,6 +292,8 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: coverage-${{ matrix.shard }}
+          # Artifact IDs are not chronological, so a re-run could read the old one.
+          overwrite: true
           path: |
             build/coverage/lcov.info
             build/coverage/run.log
