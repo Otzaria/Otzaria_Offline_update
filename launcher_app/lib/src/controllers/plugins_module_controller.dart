@@ -838,8 +838,9 @@ class PluginsModuleController extends ChangeNotifier
     final clock = Stopwatch()..start();
     var syncedBytes = 0;
     try {
+      final appVersions = await _appVersions();
       final outcome = await _manager.sync(
-        appVersions: await _appVersions(),
+        appVersions: appVersions,
         isCancelled: isCancelled,
         onProgress: (progress) {
           if (progress.phase == PluginSyncPhase.pluginFinished) {
@@ -901,11 +902,10 @@ class PluginsModuleController extends ChangeNotifier
           '${outcome.incompatible.join(', ')}',
         );
       }
-      // המראה זה עתה נמשכה מהאתר — התשובה הישנה של הבדיקה הקלה כבר לא
-      // מתארת אותה, והשארתה הייתה מציגה "יש עדכונים" אחרי שהם כבר ירדו.
-      // כשקובץ תוסף לא ירד המראה עדיין חסרה אותו, ולכן התשובה נשארת — וכך
-      // גם בסנכרון שבוטל, שהשאיר בדיוק את אותו חוסר.
-      if (!outcome.provesMissingContent && !(isCancelled?.call() ?? false)) {
+      // המראה השתנתה, והתשובה הישנה כבר לא מתארת אותה. בביטול היא נשארת,
+      // כי ההורדה הכוללת מחזירה את המראה לאחור.
+      final cancelled = outcome.cancelled || (isCancelled?.call() ?? false);
+      if (!outcome.provesMissingContent && !cancelled) {
         onlineStatus = PluginsOnlineStatus.empty;
         onlineCheckedAt = DateTime.now();
         onlineCheckError = null;
@@ -914,6 +914,8 @@ class PluginsModuleController extends ChangeNotifier
         // "אין שינוי" מלפני הסנכרון כבר אינו נכון: חסרה מדיה או קובץ.
         onlineStatus = null;
         onlineCheckedAt = null;
+      } else if (!cancelled) {
+        await _recountAfterPartialSync(appVersions, isCancelled);
       }
       await load();
     } on PluginStoreShabbatException catch (e) {
@@ -931,6 +933,25 @@ class PluginsModuleController extends ChangeNotifier
       AppLogger.instance.error('סנכרון חנות התוספים נכשל', e, st);
       notifyListeners();
     }
+  }
+
+  /// סופר מחדש מה עוד חסר. כשל בבדיקה או ביטול בזמנה משאירים את התשובה הקודמת.
+  Future<void> _recountAfterPartialSync(
+    List<String> appVersions,
+    bool Function()? isCancelled,
+  ) async {
+    final PluginsOnlineStatus remaining;
+    try {
+      remaining = await _manager.peekOnlineUpdates(appVersions: appVersions);
+    } catch (e) {
+      AppLogger.instance.info('ספירת התוספים שנותרו לא הצליחה: $e');
+      return;
+    }
+    if (isCancelled?.call() ?? false) return;
+    onlineStatus = remaining;
+    onlineCheckedAt = DateTime.now();
+    onlineCheckError = null;
+    onlineClosedForShabbat = false;
   }
 
   /// מוריד את תוכנת החנות — **אך ורק** כשהבדיקה הקלה מצאה גרסה חדשה. בלי
