@@ -59,7 +59,10 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_coverage_avoids_the_broken_vm_service(self):
         tool = (ROOT / "tool/coverage.dart").read_text(encoding="utf-8")
-        self.assertIn("'--disable-experimental-vm-service'", tool)
+        self.assertRegex(
+            tool, r"if \(Platform\.version\.startsWith\('3\.14\.'\)\)\s+"
+            r"'--disable-experimental-vm-service'",
+        )
 
     def test_release_contract_and_artifact_names(self):
         release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
