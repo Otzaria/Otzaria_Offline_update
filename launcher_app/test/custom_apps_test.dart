@@ -592,6 +592,20 @@ void main() {
       expect(p.basename(found!), 'כתבי הקודש.exe');
     });
 
+    test('מוצר ששמו מסתיים ב-Setup עדיין מזוהה כקובץ הרצה', () async {
+      final dir = Directory(p.join(tempDir.path, 'InstalledSetup'))
+        ..createSync();
+      File(p.join(dir.path, 'MySetup.exe')).writeAsStringSync('x');
+
+      final found = await CustomAppsController.findInstalledExe(
+        dir.path,
+        ['mysetup'],
+        platform: OtzariaTargetPlatform.windows,
+      );
+      expect(found, isNotNull);
+      expect(p.basename(found!), 'MySetup.exe');
+    });
+
     test('כללים שנלמדו ולא נשמרו נרשמים כאזהרה בלוג', () async {
       AppLogger.resetForTest();
       final logger = await AppLogger.init(tempDir.path);

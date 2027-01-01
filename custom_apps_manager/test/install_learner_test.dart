@@ -998,6 +998,28 @@ void main() {
       );
     });
 
+    test('רישום שהשתנה מזוהה לפי המפתח גם מול שם קיים ועם זנב גרסה', () {
+      final old = entry('KleiKodesh', 'כלי קודש v11.1');
+      final updated = entry('KleiKodesh', 'כלי קודש v11.2');
+      final unrelated = entry('{A}', 'KleiKodesh Project Tools');
+      expect(
+        InstallLearner.pickEntry(
+          [updated, unrelated],
+          [old, unrelated],
+          ['kleikodesh'],
+        ),
+        same(updated),
+      );
+    });
+
+    test('שני מפתחות תואמים שנולדו בתיקיות שונות נשארים עמומים', () {
+      final now = [
+        entry('KleiKodesh', 'כלי קודש', installDir: 'a'),
+        entry('KleiKodesh_is1', 'כלי קודש', installDir: 'b'),
+      ];
+      expect(InstallLearner.pickEntry(now, [], ['kleikodesh']), isNull);
+    });
+
     test('מפתח תואם שנולד או שהשתנה נבחר', () {
       final old = entry('KleiKodesh', 'כלי קודש');
       final updated = entry('KleiKodesh', 'כלי קודש 2');

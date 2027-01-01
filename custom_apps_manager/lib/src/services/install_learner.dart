@@ -339,20 +339,19 @@ class InstallLearner {
     List<UninstallEntry> changed,
     List<String> hints,
   ) {
-    final matches = _hintMatchesWeak(now, changed, hints);
-    if (matches.isNotEmpty) {
-      return _distinctApps(matches) == 1 ? matches.first : null;
-    }
     final identityHints = _identityHints(hints);
-    final changedByKey = _keyMatches(changed, identityHints);
-    if (changedByKey.isNotEmpty) {
-      return _distinctApps(changedByKey) == 1 ? changedByKey.first : null;
+    for (final layer in [changed, now]) {
+      final displayMatches = _hintMatches(layer, identityHints);
+      if (displayMatches.isNotEmpty) return _unambiguous(displayMatches);
+      if (identical(layer, now) && fresh.length == 1) return fresh.single;
+      final keyMatches = _keyMatches(layer, identityHints);
+      if (keyMatches.isNotEmpty) return _unambiguous(keyMatches);
     }
-    // מפתח של רישום שלא זז חלש מרישום שנולד זה עתה.
-    if (fresh.length == 1) return fresh.single;
-    final byKey = _keyMatches(now, identityHints);
-    return byKey.isNotEmpty && _distinctApps(byKey) == 1 ? byKey.first : null;
+    return null;
   }
+
+  static UninstallEntry? _unambiguous(List<UninstallEntry> matches) =>
+      matches.isNotEmpty && _distinctApps(matches) == 1 ? matches.first : null;
 
   static List<String> _identityHints(List<String> hints) => [
         for (final hint in hints)
@@ -364,47 +363,36 @@ class InstallLearner {
     List<String> hints,
   ) =>
       _matchByHints(fresh, hints) ??
-      _keyMatches(fresh, _identityHints(hints)).firstOrNull;
+      _unambiguous(_keyMatches(fresh, _identityHints(hints)));
 
-  // DisplayName עברי אינו חולק מילה עם שם ריפו לועזי; שם המפתח בדרך כלל כן.
-  // רק בשם בלי אותיות לטיניות, אחרת המפתח "Notepad++" נתפס ל-NotepadNext.
+  // A localized display name may only share its product name with the key.
   static List<UninstallEntry> _keyMatches(
     List<UninstallEntry> candidates,
     List<String> hints,
   ) {
+    if (candidates.isEmpty || hints.isEmpty) return const [];
+    final keys = <(UninstallEntry, String)>[];
+    for (final entry in candidates) {
+      final product = entry.displayName.replaceFirst(_versionTail, '');
+      if (_latinLetter.hasMatch(product)) continue;
+      final key = normalize(entry.keyName.replaceFirst(_innoKeySuffix, ''));
+      if (!_ecosystemToken.hasMatch(key)) keys.add((entry, key));
+    }
     final ordered = [...hints]..sort((a, b) => b.length.compareTo(a.length));
     for (final hint in ordered) {
       final matches = [
-        for (final entry in candidates)
-          if (_keyMatchesHint(entry, hint)) entry,
+        for (final (entry, key) in keys)
+          if (_namePrefixesHint(key, hint)) entry,
       ];
       if (matches.isNotEmpty) return matches;
     }
     return const [];
   }
 
-  static bool _keyMatchesHint(UninstallEntry entry, String hint) {
-    if (_latinLetter.hasMatch(entry.displayName)) return false;
-    final key = normalize(entry.keyName.replaceFirst(_innoKeySuffix, ''));
-    return !_ecosystemToken.hasMatch(key) && _namePrefixesHint(key, hint);
-  }
-
+  static final RegExp _versionTail =
+      RegExp(r'\s+v\d+(?:\.\d+)*$', caseSensitive: false);
   static final RegExp _latinLetter = RegExp('[A-Za-z]');
   static final RegExp _innoKeySuffix = RegExp(r'_is1$', caseSensitive: false);
-
-  static List<UninstallEntry> _hintMatchesWeak(
-    List<UninstallEntry> now,
-    List<UninstallEntry> changed,
-    List<String> hints,
-  ) {
-    // "אוצריא" אינה זהות בשכבות החלשות; מפתח שנולד כן מקבל אותה כרמז.
-    final identityHints = _identityHints(hints);
-    for (final layer in [changed, now]) {
-      final matches = _hintMatches(layer, identityHints);
-      if (matches.isNotEmpty) return matches;
-    }
-    return const [];
-  }
 
   // אותה תוכנה תחת שני מפתחות (תצוגות 32/64 של MSI) אינה עמימות.
   static int _distinctApps(List<UninstallEntry> entries) => {
