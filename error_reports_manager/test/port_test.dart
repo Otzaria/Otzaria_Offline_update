@@ -232,13 +232,6 @@ void main() {
 
     for (final c in cases) {
       final payload = c['payload'] as Map<String, dynamic>;
-      if (payload['link_problem'] == 'missing_link') {
-        test('${c['name']} — האתר אינו מקבל אותו, ולכן אינו נקרא', () {
-          expect(() => DirectErrorReport.fromJson(storedFor(payload)),
-              throwsArgumentError);
-        });
-        continue;
-      }
       test('${c['name']} — גוף וחתימה כמו באוצריא', () {
         final report = DirectErrorReport.fromJson(storedFor(payload));
         expect(report.isSendable, isTrue);
@@ -252,6 +245,17 @@ void main() {
       (stored['linkTarget'] as Map).addAll(changes);
       return stored;
     }
+
+    test('תיקיית המקור של ספר היעד נשמרת בחוזה ובגוף הדיווח', () {
+      final stored = withLink({});
+      final context = (stored['linkTarget'] as Map)['link_context'] as Map;
+      (context['targetBook'] as Map)['sourceFolder'] = 'sefaria';
+      final report = DirectErrorReport.fromJson(stored);
+      expect(
+        report.toApiPayload()['link_context']['targetBook']['sourceFolder'],
+        'sefaria',
+      );
+    });
 
     test('target מפורש זהה לדיווח בלי השדה', () {
       final explicit =

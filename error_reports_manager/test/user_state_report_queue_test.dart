@@ -423,7 +423,7 @@ void main() {
       expect(rows(pending), isEmpty);
     });
 
-    test('"זה לא קישור" בלי יעד נאסף, ו"קישור חסר" נשאר בתור', () async {
+    test('דיווחים בלי יעד נאספים, ומבנה שגוי של קישור חסר נשאר בתור', () async {
       Map<String, dynamic> problem(String id, String kind) {
         final stored = linkStored(id);
         final link = Map<String, dynamic>.from(stored['linkTarget'] as Map)
@@ -434,16 +434,36 @@ void main() {
 
       final db = create();
       insert(db, link, problem('no', 'not_a_link'));
-      insert(db, link, problem('missing', 'missing_link'));
+      insert(db, link, problem('invalid', 'missing_link'));
+      final missing = problem('missing', 'missing_link');
+      final context = (missing['linkTarget'] as Map)['link_context'] as Map;
+      (missing['linkTarget'] as Map)['link_context'] = {
+        for (final field in [
+          'version',
+          'line_index_base',
+          'sourceBook',
+          'sourceLines'
+        ])
+          field: context[field],
+        'selectedText': 'ברכות',
+      };
+      insert(db, link, missing);
       db.close();
 
       final outbox = MemoryOutbox(const []);
       await UserStateReportQueue(dbPath).collectTo(outbox);
-      expect(outbox.reports.map((r) => r.reportId), ['no']);
-      final body = outbox.bodyOf(outbox.reports.single);
-      expect(body['link_problem'], 'not_a_link');
-      expect(body.containsKey('proposed_target'), isFalse);
-      expect(rows(link).map((r) => r['id']), ['missing']);
+      final reports = {
+        for (final report in outbox.reports) report.reportId: report
+      };
+      expect(reports.keys, unorderedEquals(['no', 'missing']));
+      expect(outbox.bodyOf(reports['no']!)['link_problem'], 'not_a_link');
+      expect(
+          outbox.bodyOf(reports['missing']!)['link_problem'], 'missing_link');
+      for (final report in reports.values) {
+        expect(report.hasLinkProblem, isTrue);
+        expect(outbox.bodyOf(report).containsKey('proposed_target'), isFalse);
+      }
+      expect(rows(link).map((r) => r['id']), ['invalid']);
     });
 
     test('הצעה פגומה או משודרגת נשארת בתור ואינה נספרת', () async {

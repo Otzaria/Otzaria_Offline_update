@@ -237,8 +237,13 @@ class UserStateReportQueue implements OtzariaReportQueue {
   Future<int?> _count({required bool whileOpen}) async {
     final path = dbPath;
     final format = reportsQueueFormat;
-    final counted =
-        await _run(() => _countSendable(path, format, whileOpen: whileOpen));
+    final countSkipped = onCounted != null;
+    final counted = await _run(() => _countSendable(
+          path,
+          format,
+          whileOpen: whileOpen,
+          countSkipped: countSkipped,
+        ));
     if (counted == null) return null;
     onCounted?.call(counted.skipped);
     return counted.sendable;
@@ -348,6 +353,7 @@ class UserStateReportQueue implements OtzariaReportQueue {
     String dbPath,
     int? queueFormat, {
     required bool whileOpen,
+    required bool countSkipped,
   }) {
     final db = _open(
       dbPath,
@@ -366,13 +372,14 @@ class UserStateReportQueue implements OtzariaReportQueue {
           .single['last_id'] as int?;
       if (lastId == null) return (sendable: 0, skipped: const {});
       final skipped = <String, int>{
-        for (final row in db.select(
-          'SELECT kind, COUNT(*) AS n FROM pending_reports '
-          "WHERE kind LIKE '%/pending%' AND kind NOT IN (?, ?, ?, ?, ?, ?) "
-          'GROUP BY kind',
-          _pendingKinds,
-        ))
-          row['kind'] as String: row['n'] as int,
+        if (countSkipped)
+          for (final row in db.select(
+            'SELECT kind, COUNT(*) AS n FROM pending_reports '
+            "WHERE id <= ? AND kind LIKE '%/pending%' "
+            'AND kind NOT IN (?, ?, ?, ?, ?, ?) GROUP BY kind',
+            [lastId, ..._pendingKinds],
+          ))
+            row['kind'] as String: row['n'] as int,
       };
       final statement = db.prepare(
         'SELECT id, kind, payload_json FROM pending_reports NOT INDEXED '
@@ -390,7 +397,7 @@ class UserStateReportQueue implements OtzariaReportQueue {
           id = row['id'] as int;
           if (_parseSendable(row) case final report?) {
             seen.add(report.kind.outboxId(report.id));
-          } else {
+          } else if (countSkipped) {
             skipped.update(row['kind'] as String, (n) => n + 1,
                 ifAbsent: () => 1);
           }

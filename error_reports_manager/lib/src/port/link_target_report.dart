@@ -15,8 +15,13 @@ class LinkTargetReportData {
   static const String notALink = 'not_a_link';
   static const String wrongTarget = 'wrong_target';
 
-  /// `missing_link` חסר בכוונה: האתר דוחה אותו, ולכן הוא נשאר בתור של אוצריא.
-  static const Set<String> linkProblems = {target, notALink, wrongTarget};
+  static const String missingLink = 'missing_link';
+  static const Set<String> linkProblems = {
+    target,
+    notALink,
+    wrongTarget,
+    missingLink,
+  };
 
   final Map<String, dynamic> context;
 
@@ -28,10 +33,7 @@ class LinkTargetReportData {
     required Map<String, dynamic> context,
     required this.proposedTarget,
     this.linkProblem = target,
-  }) : context = freezeContext(context) {
-    if (!linkProblems.contains(linkProblem)) {
-      throw ArgumentError.value(linkProblem, 'link_problem');
-    }
+  }) : context = freezeContext(context, linkProblem: linkProblem) {
     final proposal = proposedTarget;
     if ((linkProblem == target &&
             (proposal == null || proposal.trim().isEmpty)) ||
@@ -43,8 +45,18 @@ class LinkTargetReportData {
   }
 
   /// עותק עמוק וקפוא של זהות הקישור. אינו משנה/מקצר טקסט מדויק.
-  static Map<String, dynamic> freezeContext(Map<String, dynamic> context) {
-    _validateContext(context);
+  static Map<String, dynamic> freezeContext(
+    Map<String, dynamic> context, {
+    String linkProblem = target,
+  }) {
+    if (!linkProblems.contains(linkProblem)) {
+      throw ArgumentError.value(linkProblem, 'link_problem');
+    }
+    if (linkProblem == missingLink) {
+      _validateMissingLinkContext(context);
+    } else {
+      _validateContext(context);
+    }
     // בנוסף למגבלות המבניות: אין מספרים לא בטוחים או surrogate בודד.
     canonicalJsonEncode(context);
     return _freeze(context) as Map<String, dynamic>;
@@ -89,7 +101,8 @@ class LinkTargetReportData {
     );
   }
 
-  static void _validateContext(Map<String, dynamic> context) {
+  /// קישור חסר: אין קישור קיים, ולכן אין אף שדה של יעד או של קישור.
+  static void _validateMissingLinkContext(Map<String, dynamic> context) {
     _keys(
         context,
         {
@@ -100,21 +113,40 @@ class LinkTargetReportData {
           'sourceReference',
           'sourceText',
           'readerReference',
-          'linkedText',
-          'targetBook',
-          'targetLines',
-          'connectionType',
-          'anchor',
-          'targetAnchor',
-          'legacySpan',
-          'selectedAnchorIndex',
+          'selectedText',
+          'selection',
         },
         'link_context');
     if (context['version'] != contextVersion ||
         context['line_index_base'] != 1) {
       throw ArgumentError('Unsupported link context version or line base');
     }
-    final source = _map(context['sourceBook'], 'sourceBook');
+    _sourceBook(context['sourceBook']);
+    _lines(context['sourceLines'], 'sourceLines');
+    for (final field in ['sourceReference', 'readerReference']) {
+      _string(context[field], field, maxLength: 2000);
+    }
+    _string(
+      context['sourceText'],
+      'sourceText',
+      maxLength: maxSourceTextLength,
+    );
+    _string(
+      context['selectedText'],
+      'selectedText',
+      required: true,
+      maxLength: 20000,
+    );
+    final selection = context['selection'];
+    if (selection != null) {
+      final map = _map(selection, 'selection');
+      _keys(map, {'start', 'end', 'unit', 'coordinate_space'}, 'selection');
+      _offsets(map, 'selection', coordinateSpace: 'visible_text_with_notes');
+    }
+  }
+
+  static void _sourceBook(Object? raw) {
+    final source = _map(raw, 'sourceBook');
     _keys(
         source,
         {
@@ -156,6 +188,34 @@ class LinkTargetReportData {
         },
       );
     }
+  }
+
+  static void _validateContext(Map<String, dynamic> context) {
+    _keys(
+        context,
+        {
+          'version',
+          'line_index_base',
+          'sourceBook',
+          'sourceLines',
+          'sourceReference',
+          'sourceText',
+          'readerReference',
+          'linkedText',
+          'targetBook',
+          'targetLines',
+          'connectionType',
+          'anchor',
+          'targetAnchor',
+          'legacySpan',
+          'selectedAnchorIndex',
+        },
+        'link_context');
+    if (context['version'] != contextVersion ||
+        context['line_index_base'] != 1) {
+      throw ArgumentError('Unsupported link context version or line base');
+    }
+    _sourceBook(context['sourceBook']);
     final target = _map(context['targetBook'], 'targetBook');
     _keys(
         target,
@@ -166,6 +226,7 @@ class LinkTargetReportData {
           'source',
           'categoryId',
           'fileType',
+          'sourceFolder',
         },
         'targetBook');
     for (final field in ['title', 'path']) {
@@ -179,11 +240,11 @@ class LinkTargetReportData {
     for (final field in ['id', 'categoryId']) {
       _integer(target[field], 'targetBook.$field');
     }
-    for (final field in ['source', 'fileType']) {
+    for (final field in ['source', 'fileType', 'sourceFolder']) {
       _string(
         target[field],
         'targetBook.$field',
-        maxLength: field == 'source' ? 200 : 100,
+        maxLength: field == 'fileType' ? 100 : 200,
       );
     }
     _lines(context['sourceLines'], 'sourceLines');
