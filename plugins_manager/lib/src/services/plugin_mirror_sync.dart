@@ -134,9 +134,8 @@ class PluginMirrorSync {
     ];
 
     final fetched = <String, StorePlugin>{};
-    final failed = <String>[];
-    final failedIds = <String>{};
-    final incompleteMedia = <String>[];
+    final failed = <String, String>{};
+    final incompleteMedia = <String, String>{};
     final gate = _StorageGate();
     final versionMismatches = <String>[];
     final total = todo.where((plan) => plan.needsNetwork).length;
@@ -171,8 +170,7 @@ class PluginMirrorSync {
               gate.note(e, pluginDir);
               return;
             }
-            failed.add(plugin.name);
-            failedIds.add(plugin.id);
+            failed[plugin.id] = plugin.name;
             report(
               PluginSyncProgress(
                 phase: PluginSyncPhase.warning,
@@ -194,7 +192,7 @@ class PluginMirrorSync {
           );
           plugin = images.plugin;
           if (!images.complete && !cancelRequested()) {
-            incompleteMedia.add(plugin.name);
+            incompleteMedia[plugin.id] = plugin.name;
           }
           final files = await _syncPluginFiles(
             plan,
@@ -209,8 +207,7 @@ class PluginMirrorSync {
 
           fetched[plugin.id] = plugin;
           if (!files.ok) {
-            failed.add(plugin.name);
-            failedIds.add(plugin.id);
+            failed[plugin.id] = plugin.name;
           }
           versionMismatches.addAll(files.versionMismatches);
           if (plan.needsNetwork && !cancelRequested() && !gate.tripped) {
@@ -264,7 +261,7 @@ class PluginMirrorSync {
         final cleaned = <StorePlugin>[
           for (final plugin in merged.plugins)
             if (cancelRequested() ||
-                failedIds.contains(plugin.id) ||
+                failed.containsKey(plugin.id) ||
                 !plugin.hasValidId)
               plugin
             else
@@ -345,8 +342,9 @@ class PluginMirrorSync {
       catalog: catalog,
       fetched: done,
       skipped: skipped,
-      failed: failed,
-      incompleteMedia: incompleteMedia,
+      failed: failed.values.toList(),
+      incompleteMedia: incompleteMedia.values.toList(),
+      pendingPlugins: {...failed, ...incompleteMedia},
       storageFailure: storageFailure,
       versionMismatches: versionMismatches,
       cancelled: cancelled || cancelRequested(),

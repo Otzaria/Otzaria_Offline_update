@@ -12,6 +12,7 @@ class PluginSyncOutcome {
     this.serviceInstallersFetched = 0,
     this.failed = const [],
     this.incompleteMedia = const [],
+    this.pendingPlugins = const {},
     this.storageFailure,
     this.incompatible = const [],
     this.versionMismatches = const [],
@@ -52,6 +53,10 @@ class PluginSyncOutcome {
 
   /// תוספים שהתמונה או צילומי המסך שלהם לא ירדו; אינו כשל התקנה.
   final List<String> incompleteMedia;
+
+  /// תוספים עם קובץ, מדיה או מתקין שירות שחסרים, לפי מזהה הקטלוג.
+  /// בכשל אחסון גם תוכן שלא הגיעו אליו עשוי להיות חסר.
+  final Map<String, String> pendingPlugins;
 
   /// הכונן התמלא באמצע והמראה חלקית. [failed] אינו כולל תוספים שלא הגיעו אליהם.
   final StorageFullException? storageFailure;

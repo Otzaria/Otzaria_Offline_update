@@ -58,6 +58,9 @@ PluginSyncOutcome _outcome({
       skipped: 0,
       failed: failed,
       incompleteMedia: incompleteMedia,
+      pendingPlugins: {
+        for (final name in [...failed, ...incompleteMedia]) name: name
+      },
       storageFailure: storageFailure,
       cancelled: cancelled,
     );
@@ -108,12 +111,10 @@ void main() {
   });
 
   for (final (name, outcome) in [
-    ('כשל מדיה בלבד', _outcome(incompleteMedia: ['a'])),
     (
       'כשל אחסון',
       _outcome(storageFailure: const StorageFullException(dir: 'E:'))
     ),
-    ('תוסף שלא ירד', _outcome(failed: ['a'])),
     ('ביטול', _outcome(cancelled: true)),
   ]) {
     test('$name: התשובה שהייתה "יש עדכונים" נשמרת', () async {
@@ -158,34 +159,40 @@ void main() {
     for (final (name, outcome) in [
       ('תוסף שלא ירד', _outcome(failed: ['a'])),
       ('כשל מדיה', _outcome(incompleteMedia: ['a'])),
-      (
-        'כשל אחסון',
-        _outcome(storageFailure: const StorageFullException(dir: 'E:'))
-      ),
     ]) {
-      test('$name: נספר רק מה שעוד חסר', () async {
-        await sync(outcome, peek: () => oneLeft);
+      test('$name: נספר רק מה שעוד חסר, בלי בקשת רשת נוספת', () async {
+        final manager = await sync(outcome, peek: _OutcomeManager._offline);
+        expect(manager.peeks, 0);
         expect(shown(), 1);
         expect(controller.onlineCheckedAt!.isAfter(checkedBefore), isTrue);
       });
     }
 
+    test('כשל אחסון: בדיקה חוזרת כוללת גם תוספים שטרם התחילו לרדת', () async {
+      await sync(
+        _outcome(storageFailure: const StorageFullException(dir: 'E:')),
+        peek: () => oneLeft,
+      );
+      expect(shown(), 1);
+    });
+
     test('הבדיקה החוזרת נכשלה: התשובה הקודמת נשארת', () async {
-      await sync(_outcome(failed: ['a']), peek: _OutcomeManager._offline);
+      await sync(
+        _outcome(storageFailure: const StorageFullException(dir: 'E:')),
+        peek: _OutcomeManager._offline,
+      );
       expect(shown(), 13);
       expect(controller.onlineCheckedAt, checkedBefore);
       expect(controller.status, isNot(PluginsModuleStatus.error));
     });
 
-    test('בדיקה חוזרת שלא מצאה חוסר: אפס, וביטול מאוחר מזהה אותה', () async {
-      final started = DateTime.now();
+    test('בדיקה חוזרת ריקה אינה מסתירה סנכרון שנכשל', () async {
       await sync(
-        _outcome(failed: ['a']),
+        _outcome(storageFailure: const StorageFullException(dir: 'E:')),
         peek: () => PluginsOnlineStatus.empty,
       );
       expect(shown(), 0);
-      // `refreshAfterCancelledDownload` משחזר רק תשובה שנמדדה בזמן ההורדה.
-      expect(controller.onlineCheckedAt!.isBefore(started), isFalse);
+      expect(provenUpToDate(), isFalse);
     });
 
     test('סנכרון שבוטל אינו שואל את האתר שוב', () async {
@@ -198,7 +205,7 @@ void main() {
     test('ביטול בזמן הבדיקה החוזרת: התשובה הקודמת נשארת', () async {
       var cancelled = false;
       final manager = await sync(
-        _outcome(failed: ['a']),
+        _outcome(storageFailure: const StorageFullException(dir: 'E:')),
         peek: () {
           cancelled = true;
           return oneLeft;

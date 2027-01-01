@@ -902,19 +902,24 @@ class PluginsModuleController extends ChangeNotifier
           '${outcome.incompatible.join(', ')}',
         );
       }
-      // המראה השתנתה, והתשובה הישנה כבר לא מתארת אותה. בביטול היא נשארת,
-      // כי ההורדה הכוללת מחזירה את המראה לאחור.
       final cancelled = outcome.cancelled || (isCancelled?.call() ?? false);
       if (!outcome.provesMissingContent && !cancelled) {
         onlineStatus = PluginsOnlineStatus.empty;
         onlineCheckedAt = DateTime.now();
         onlineCheckError = null;
         onlineClosedForShabbat = false;
+      } else if (!cancelled &&
+          !outcome.hasStorageFailure &&
+          outcome.pendingPlugins.isNotEmpty) {
+        _applyRecount(PluginsOnlineStatus(
+          missingPlugins: outcome.pendingPlugins.values.toList(),
+          totalOnline: outcome.catalog.plugins.length,
+        ));
       } else if (!hasCatalogOnlineUpdate) {
-        // "אין שינוי" מלפני הסנכרון כבר אינו נכון: חסרה מדיה או קובץ.
         onlineStatus = null;
         onlineCheckedAt = null;
-      } else if (!cancelled) {
+      } else if (!cancelled && outcome.hasStorageFailure) {
+        // A full drive stops early, so the failures omit work never attempted.
         await _recountAfterPartialSync(appVersions, isCancelled);
       }
       await load();
@@ -935,7 +940,7 @@ class PluginsModuleController extends ChangeNotifier
     }
   }
 
-  /// סופר מחדש מה עוד חסר. כשל בבדיקה או ביטול בזמנה משאירים את התשובה הקודמת.
+  /// סופר גם עבודה שסנכרון שנעצר לא הגיע אליה.
   Future<void> _recountAfterPartialSync(
     List<String> appVersions,
     bool Function()? isCancelled,
@@ -948,8 +953,13 @@ class PluginsModuleController extends ChangeNotifier
       return;
     }
     if (isCancelled?.call() ?? false) return;
-    onlineStatus = remaining;
-    onlineCheckedAt = DateTime.now();
+    _applyRecount(remaining);
+  }
+
+  void _applyRecount(PluginsOnlineStatus remaining) {
+    // An empty recount cannot prove work skipped after a storage failure finished.
+    onlineStatus = remaining.hasUpdates ? remaining : null;
+    onlineCheckedAt = remaining.hasUpdates ? DateTime.now() : null;
     onlineCheckError = null;
     onlineClosedForShabbat = false;
   }

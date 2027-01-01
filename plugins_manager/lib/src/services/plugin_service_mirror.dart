@@ -100,6 +100,7 @@ class PluginServiceSyncOutcome {
   const PluginServiceSyncOutcome({
     this.fetched = 0,
     this.failed = const [],
+    this.failedPlugins = const {},
     this.cancelled = false,
     this.storageFailure,
   });
@@ -109,6 +110,7 @@ class PluginServiceSyncOutcome {
 
   /// שמות התוספים ששירות שלהם לא ירד במלואו.
   final List<String> failed;
+  final Map<String, String> failedPlugins;
   final bool cancelled;
 
   /// הכונן התמלא; ההורדה נעצרה.
@@ -137,7 +139,7 @@ class PluginServiceSync {
     bool cancelled() => isCancelled?.call() ?? false;
     final strings = AppL10n.strings.pluginsDomain;
     var fetched = 0;
-    final failed = <String>[];
+    final failed = <String, String>{};
     StorageFullException? storageFailure;
 
     final byId = {
@@ -176,14 +178,14 @@ class PluginServiceSync {
         if (remote == null ||
             (plugin.pluginUid != null &&
                 plugin.pluginUid != remote.serviceId)) {
-          failed.add(plugin.name);
+          failed[plugin.id] = plugin.name;
           onWarning?.call(strings.serviceInfoUnreadable(plugin.name));
           continue;
         }
         final result = await _syncOne(remote, cancelled, onProgress);
         fetched += result.fetched;
         if (result.error != null && !cancelled()) {
-          failed.add(plugin.name);
+          failed[plugin.id] = plugin.name;
           onWarning
               ?.call(strings.serviceDownloadFailed(plugin.name, result.error!));
         }
@@ -196,14 +198,15 @@ class PluginServiceSync {
           break;
         }
         if (cancelled()) break;
-        failed.add(plugin.name);
+        failed[plugin.id] = plugin.name;
         onWarning?.call(strings.serviceDownloadFailed(
             plugin.name, PluginStoreClient.describeError(e)));
       }
     }
     return PluginServiceSyncOutcome(
       fetched: fetched,
-      failed: failed,
+      failed: failed.values.toList(),
+      failedPlugins: failed,
       cancelled: cancelled(),
       storageFailure: storageFailure,
     );
