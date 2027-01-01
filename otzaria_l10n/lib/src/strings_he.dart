@@ -2701,6 +2701,13 @@ class _Plugins extends PluginsStrings {
   String get versionLatestTag => 'העדכנית';
   @override
   String get versionInstalledTag => 'מותקנת אצלך';
+
+  @override
+  String installVersionTooltip(String version) => 'התקנת גרסה ${_ltr(version)}';
+
+  @override
+  String get olderVersionBlockedNote =>
+      'אוצריא אינה מתקינה גרסה ישנה מזו שמותקנת אצלך.';
   @override
   String get infoDownloads => 'הורדות';
   @override

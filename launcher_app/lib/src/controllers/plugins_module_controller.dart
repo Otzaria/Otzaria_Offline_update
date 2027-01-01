@@ -1194,6 +1194,33 @@ class PluginsModuleController extends ChangeNotifier
   bool canDirectInstall(StorePlugin plugin) =>
       targetOf(plugin)?.supportsDirectInstall ?? plugin.supportsDirectInstall;
 
+  ({Set<String> installable, bool hasOlder}) storedInstallOptions(
+      StorePlugin plugin) {
+    final installable = <String>{};
+    var hasOlder = false;
+    if (plugin.hasService ||
+        isDevelopmentInOtzaria(plugin) ||
+        plugin.localFiles.length < 2) {
+      return (installable: installable, hasOlder: false);
+    }
+    final primary = targetOf(plugin)?.version;
+    final installed = installedVersionOf(plugin);
+    for (final entry in plugin.versions) {
+      if (entry.version == primary ||
+          plugin.localFileFor(entry.version) == null ||
+          !entry.supportsDirectInstall ||
+          !isCompatibleWithApp(entry, appVersion)) {
+        continue;
+      }
+      final comparison = installed == null
+          ? 1
+          : comparePluginVersions(entry.version, installed);
+      if (comparison > 0) installable.add(entry.version);
+      if (comparison < 0) hasOlder = true;
+    }
+    return (installable: installable, hasOlder: hasOlder);
+  }
+
   String suggestedFileName(StorePlugin plugin) =>
       _manager.suggestedFileName(plugin, appVersion: appVersion);
 
@@ -1242,7 +1269,14 @@ class PluginsModuleController extends ChangeNotifier
       _savingCopies > 0 ||
       _exportRun != null;
 
-  Future<PluginInstallResult> directInstall(StorePlugin plugin) async {
+  Future<PluginInstallResult> directInstall(StorePlugin plugin) =>
+      _directInstall(plugin, null);
+
+  /// [version] `null` = הבילד שהחנות מציעה; אחרת בילד מסוים שכבר בכונן.
+  Future<PluginInstallResult> _directInstall(
+    StorePlugin plugin,
+    String? version,
+  ) async {
     // Older portable runners forward links to the user folder (#196).
     if (Platform.isWindows &&
         appVersion != null &&
@@ -1260,14 +1294,20 @@ class PluginsModuleController extends ChangeNotifier
     }
     final handedOffAt = DateTime.now();
     var current = plugin;
-    final result = await _manager.directInstall(
-      plugin,
-      appVersion: appVersion,
-      onPluginUpdated: (updated) {
-        current = updated;
-        _replacePlugin(updated);
-      },
-    );
+    final result = version != null
+        ? await _manager.installStoredVersion(
+            plugin,
+            version,
+            appVersion: appVersion,
+          )
+        : await _manager.directInstall(
+            plugin,
+            appVersion: appVersion,
+            onPluginUpdated: (updated) {
+              current = updated;
+              _replacePlugin(updated);
+            },
+          );
     if (result.success) {
       watchForInstall(
         current,
@@ -1282,7 +1322,8 @@ class PluginsModuleController extends ChangeNotifier
     return result;
   }
 
-  final Map<String, Future<PluginInstallResult>> _delivering = {};
+  final _delivering =
+      <String, ({String? version, Future<PluginInstallResult> run})>{};
 
   /// התוסף נמסר לאוצריא ברגע זה — לכל תוסף בנפרד.
   bool isDelivering(StorePlugin plugin) => _delivering.containsKey(plugin.id);
@@ -1291,9 +1332,14 @@ class PluginsModuleController extends ChangeNotifier
   bool get isDeliveringAny => _delivering.isNotEmpty;
 
   /// [directInstall] עם סימון "בשליחה" עד שהמסירה חוזרת; חריגה היא כישלון של
-  /// התוסף הזה. מסירה של תוסף שכבר בשליחה מצטרפת אליה.
-  Future<PluginInstallResult> deliver(StorePlugin plugin) {
-    if (_delivering[plugin.id] case final running?) return running;
+  /// התוסף הזה. בקשות זהות מצטרפות למסירה שכבר רצה.
+  Future<PluginInstallResult> deliver(StorePlugin plugin, {String? version}) {
+    if (_delivering[plugin.id] case final running?) {
+      if (running.version == version) return running.run;
+      return Future.value(PluginInstallResult.failure(
+        AppL10n.strings.plugins.actionsBlockedDelivering,
+      ));
+    }
     if (_closing) return Future.value(const PluginInstallResult.failure(null));
     // מסירה עשויה גם להוריד קובץ חסר אל המראה — ולכן לא באמצע העתקה.
     final blocked = mirrorReadBlockedReason ??
@@ -1301,18 +1347,32 @@ class PluginsModuleController extends ChangeNotifier
     if (blocked != null) {
       return Future.value(PluginInstallResult.failure(blocked));
     }
-    final run = _delivering[plugin.id] = _deliver(plugin).whenComplete(() {
+    if (version != null) {
+      plugin = byId(plugin.id) ?? plugin;
+      if (!storedInstallOptions(plugin).installable.contains(version)) {
+        return Future.value(PluginInstallResult.failure(
+          AppL10n.strings.pluginsDomain.noCompatibleBuild,
+        ));
+      }
+    }
+    final run = _deliver(plugin, version).whenComplete(() {
       _delivering.remove(plugin.id);
       _signalIdle();
       if (!isDisposed) notifyListeners();
     });
+    _delivering[plugin.id] = (version: version, run: run);
     notifyListeners();
     return run;
   }
 
-  Future<PluginInstallResult> _deliver(StorePlugin plugin) async {
+  Future<PluginInstallResult> _deliver(
+    StorePlugin plugin,
+    String? version,
+  ) async {
     try {
-      return await directInstall(plugin);
+      return version == null
+          ? await directInstall(plugin)
+          : await _directInstall(plugin, version);
     } catch (error, stackTrace) {
       AppLogger.instance.error(
         'מסירת ${plugin.name} לאוצריא נכשלה',

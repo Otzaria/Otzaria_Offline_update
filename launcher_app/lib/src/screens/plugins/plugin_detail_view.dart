@@ -21,6 +21,7 @@ class PluginDetailView extends StatelessWidget {
     required this.controller,
     required this.onSave,
     required this.onInstall,
+    required this.onInstallVersion,
     required this.onTagSelected,
     required this.onCategorySelected,
     this.busy = false,
@@ -34,6 +35,7 @@ class PluginDetailView extends StatelessWidget {
   final PluginsModuleController controller;
   final VoidCallback onSave;
   final VoidCallback onInstall;
+  final ValueChanged<String> onInstallVersion;
   final ValueChanged<String> onTagSelected;
   final ValueChanged<String> onCategorySelected;
   final bool busy;
@@ -158,7 +160,14 @@ class PluginDetailView extends StatelessWidget {
             ],
             if (plugin.versions.isNotEmpty) ...[
               StoreSectionTitle(t.versionsTitle),
-              _Versions(controller: controller, plugin: plugin),
+              _Versions(
+                controller: controller,
+                plugin: plugin,
+                onInstall: otzariaInstalled ? onInstallVersion : null,
+                enabled: !busy &&
+                    !_blocked &&
+                    !controller.isAwaitingInstallOf(plugin),
+              ),
             ],
           ],
         ),
@@ -355,10 +364,19 @@ class PluginDetailView extends StatelessWidget {
 
 /// היסטוריית הגרסאות: גרסה, "העדכנית"/"מותקנת אצלך", תאריך וגודל.
 class _Versions extends StatelessWidget {
-  const _Versions({required this.controller, required this.plugin});
+  const _Versions({
+    required this.controller,
+    required this.plugin,
+    required this.onInstall,
+    required this.enabled,
+  });
 
   final PluginsModuleController controller;
   final StorePlugin plugin;
+
+  /// `null` = אין אוצריא להתקין אליה.
+  final ValueChanged<String>? onInstall;
+  final bool enabled;
 
   static const int _shown = 4;
 
@@ -368,22 +386,49 @@ class _Versions extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final installed = controller.installedVersionOf(plugin);
     final meta = AppTextStyles.meta.copyWith(color: cs.onSurfaceVariant);
-    return RowsCard(
+    final install = onInstall;
+    final options =
+        install == null ? null : controller.storedInstallOptions(plugin);
+    final offered = options?.installable ?? const <String>{};
+    final rows = RowsCard(
       children: [
-        for (final entry in plugin.versions.take(_shown))
-          AppRow(
-            title: entry.version,
-            titleDirection: TextDirection.ltr,
-            subtitle: [
-              if (entry.isLatest) t.versionLatestTag,
-              if (entry.version == installed) t.versionInstalledTag,
-              if (entry.releasedAt.isNotEmpty)
-                formatStoreDateRaw(entry.releasedAt),
-            ].join(' · '),
-            trailing: entry.fileSize > 0
-                ? Text(formatBytes(entry.fileSize), style: meta)
-                : null,
-          ),
+        for (final (index, entry) in plugin.versions.indexed)
+          if (index < _shown || offered.contains(entry.version))
+            AppRow(
+              title: entry.version,
+              titleDirection: TextDirection.ltr,
+              subtitle: [
+                if (entry.isLatest) t.versionLatestTag,
+                if (entry.version == installed) t.versionInstalledTag,
+                if (entry.releasedAt.isNotEmpty)
+                  formatStoreDateRaw(entry.releasedAt),
+              ].join(' · '),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (entry.fileSize > 0)
+                    Text(formatBytes(entry.fileSize), style: meta),
+                  if (offered.contains(entry.version))
+                    AppIconButton(
+                      icon: FluentIcons.arrow_download_20_regular,
+                      tooltip: t.installVersionTooltip(entry.version),
+                      small: true,
+                      onPressed: enabled ? () => install!(entry.version) : null,
+                    ),
+                ],
+              ),
+            ),
+      ],
+    );
+    if (options?.hasOlder != true) {
+      return rows;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        rows,
+        const SizedBox(height: 6),
+        Text(t.olderVersionBlockedNote, style: meta),
       ],
     );
   }

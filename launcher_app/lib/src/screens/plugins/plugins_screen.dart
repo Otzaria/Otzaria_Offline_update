@@ -205,9 +205,9 @@ class _PluginsScreenState extends State<PluginsScreen> {
     }
   }
 
-  Future<void> _install(StorePlugin plugin) async {
+  Future<void> _install(StorePlugin plugin, {String? version}) async {
     final t = context.strings.plugins;
-    final result = await _c.deliver(plugin);
+    final result = await _c.deliver(plugin, version: version);
     if (result.success) {
       UiSnack.show(t.installSentSnack(plugin.name));
     } else {
@@ -343,6 +343,7 @@ class _PluginsScreenState extends State<PluginsScreen> {
         online: widget.online,
         onSave: () => _save(selected),
         onInstall: () => _install(selected),
+        onInstallVersion: (version) => _install(selected, version: version),
         onReport: reportsBlockedFor(
                   readOnly: widget.readOnly,
                   mirrorLocked: widget.mirrorLocked,

@@ -18,6 +18,7 @@ import 'models/store_plugin.dart';
 import 'services/installed_plugins_registry.dart';
 import 'services/installed_plugins_scanner.dart';
 import 'services/plugin_build_check.dart';
+import 'services/plugin_compatibility.dart';
 import 'services/plugin_direct_installer.dart';
 import 'services/plugin_download_filter_store.dart';
 import 'services/plugin_manifest_reader.dart';
@@ -601,6 +602,43 @@ class PluginsManager {
       }
     }
 
+    return _installLocalBuild(store, plugin, local, target,
+        trustFromCatalog: true);
+  }
+
+  /// בילד שאינו ה-[installTarget], רק מהכונן ובלי הורדה. אוצריא דוחה בעצמה
+  /// גרסה ישנה מהמותקנת.
+  Future<PluginInstallResult> installStoredVersion(
+    StorePlugin plugin,
+    String version, {
+    String? appVersion,
+  }) async {
+    final store = await _store();
+    final strings = AppL10n.strings.pluginsDomain;
+    final target = plugin.versionEntries
+        .where((entry) => entry.version == version)
+        .firstOrNull;
+    if (target == null ||
+        plugin.hasService ||
+        !target.supportsDirectInstall ||
+        !isCompatibleWithApp(target, appVersion)) {
+      return PluginInstallResult.failure(strings.noCompatibleBuild);
+    }
+    final local = plugin.localFileFor(version);
+    if (local == null || !await store.hasFileFor(plugin, version)) {
+      return PluginInstallResult.failure(strings.pluginFileNotAvailable);
+    }
+    return _installLocalBuild(store, plugin, local, target,
+        trustFromCatalog: false);
+  }
+
+  Future<PluginInstallResult> _installLocalBuild(
+    PluginMirrorStore store,
+    StorePlugin plugin,
+    PluginLocalFile local,
+    PluginVersionEntry target, {
+    required bool trustFromCatalog,
+  }) async {
     final path = store.absolutePath(local.relativePath);
     if (!await PluginBuildCheck.verifyLocal(
       path,
@@ -608,15 +646,16 @@ class PluginsManager {
       target: target,
       expectedId: plugin.manifestId,
     )) {
-      return PluginInstallResult.failure(strings.localPluginFileCorrupt);
+      return PluginInstallResult.failure(
+          AppL10n.strings.pluginsDomain.localPluginFileCorrupt);
     }
 
     return PluginDirectInstaller.install(
       path,
       otzariaLaunchPath: await otzariaLaunchPath?.call(),
-      trustToken: plugin.trustToken,
+      trustToken: trustFromCatalog ? plugin.trustToken : null,
       trustVersion: target.version,
-      trustFromCatalog: true,
+      trustFromCatalog: trustFromCatalog,
     );
   }
 
