@@ -38,7 +38,8 @@ Future<void> refreshAfterCancelledDownload({
   }
   await library.checkForUpdate();
   if (reverted.contains(MirrorComponent.plugins)) {
-    if (before.answeredDuringDownload(plugins.onlineCheckedAt)) {
+    if (plugins.onlineCheckedAt == null ||
+        before.answeredDuringDownload(plugins.onlineCheckedAt)) {
       plugins.restoreCatalogOnlineAnswers(before.catalogAnswers);
     }
     if (before.answeredDuringDownload(plugins.storeAppCheckedAt)) {

@@ -818,6 +818,7 @@ void main() {
       final outcome = await syncOutcome(site, events: events);
 
       expect(outcome.incompleteMedia, ['אלף']);
+      expect(outcome.pendingPlugins.values, contains('אלף'));
       final finished = events.singleWhere((event) =>
           event.phase == PluginSyncPhase.pluginFinished &&
           event.message == 'אלף');

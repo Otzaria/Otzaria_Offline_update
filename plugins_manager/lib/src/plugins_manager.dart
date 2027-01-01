@@ -213,6 +213,7 @@ class PluginsManager {
       failed: {...outcome.failed, ...services.failed}.toList(),
       serviceInstallersFetched: services.fetched,
       incompleteMedia: outcome.incompleteMedia,
+      pendingPlugins: {...outcome.pendingPlugins, ...services.failedPlugins},
       storageFailure: outcome.storageFailure ?? services.storageFailure,
       incompatible: outcome.incompatible,
       versionMismatches: outcome.versionMismatches,

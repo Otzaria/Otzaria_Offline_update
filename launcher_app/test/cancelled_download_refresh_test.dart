@@ -408,6 +408,22 @@ void main() {
     expect(pluginsProvenUpToDate(), isFalse);
   });
 
+  test('a reverted partial sync restores a cleared catalog answer', () async {
+    const original = PluginsOnlineStatus(missingPlugins: ['a']);
+    plugins
+      ..onlineStatus = original
+      ..onlineCheckedAt = DateTime.now().subtract(const Duration(minutes: 1));
+    startDownload();
+    plugins
+      ..onlineStatus = null
+      ..onlineCheckedAt = null;
+
+    await refresh(MirrorComponent.plugins);
+
+    expect(plugins.onlineStatus, same(original));
+    expect(plugins.onlineCheckedAt, before.catalogAnswers.checkedAt);
+  });
+
   test('a store app downloaded during the download is pending again', () async {
     plugins.storeAppOnline = storeAppRelease;
     startDownload();

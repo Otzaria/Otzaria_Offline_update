@@ -393,6 +393,7 @@ void main() {
     final outcome = await manager.sync(
         onProgress: (progress) => phases.add(progress.phase));
     expect(outcome.failed, contains('Acme'));
+    expect(outcome.pendingPlugins.values, contains('Acme'));
     expect(outcome.hasIncompleteSync, isTrue);
     expect(phases.indexOf(PluginSyncPhase.serviceDownload),
         greaterThanOrEqualTo(0));
