@@ -1,17 +1,14 @@
-import 'dart:convert';
-
 import 'package:http/http.dart' as http;
 import 'package:otzaria_l10n/otzaria_l10n.dart';
 import 'package:seforim_library_updater/seforim_library_updater.dart';
 
-/// מסנן רשת שענה 200 עם עמוד HTML במקום JSON. תת-מחלקה, כי המנוע מעביר
-/// הלאה כמות שהיא רק חסימה מסוג [LibraryHttpException].
-class LibraryHtmlBlockException extends LibraryHttpException {
-  LibraryHtmlBlockException({required super.uri, required List<int> body})
+class _LibraryHtmlBlockException extends LibraryHttpException {
+  _LibraryHtmlBlockException(http.Response response, Uri uri)
     : super.fromResponse(
-        http.Response.bytes(body, 200),
+        response,
+        uri: uri,
         message: AppL10n.strings.appDomain.networkBlockedByFilter(
-          200,
+          response.statusCode,
           uri.host,
         ),
       );
@@ -20,12 +17,71 @@ class LibraryHtmlBlockException extends LibraryHttpException {
   bool get isBlockedByFilter => true;
 }
 
+class _LibraryJsonClient extends http.BaseClient {
+  _LibraryJsonClient(http.Client? client)
+    : _transport = client ?? http.Client(),
+      _ownsTransport = client == null;
+
+  final http.Client _transport;
+  final bool _ownsTransport;
+
+  @override
+  Future<http.Response> get(Uri url, {Map<String, String>? headers}) async {
+    final response = await _transport.get(url, headers: headers);
+    if (response.statusCode == 200 && _startsWithMarkup(response.bodyBytes)) {
+      throw _LibraryHtmlBlockException(response, url);
+    }
+    return response;
+  }
+
+  // Check the prefix without decoding the catalog before the updater reads it.
+  static bool _startsWithMarkup(List<int> bytes) {
+    var i =
+        bytes.length >= 3 &&
+            bytes[0] == 0xef &&
+            bytes[1] == 0xbb &&
+            bytes[2] == 0xbf
+        ? 3
+        : 0;
+    for (; i < bytes.length; i++) {
+      final byte = bytes[i];
+      if (byte == 0x20 || (byte >= 0x09 && byte <= 0x0d)) continue;
+      return byte == 0x3c;
+    }
+    return false;
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) =>
+      _transport.send(request);
+
+  @override
+  void close() {
+    if (_ownsTransport) _transport.close();
+  }
+}
+
 class RecentLibraryReleasesClient extends GithubLibraryReleaseClient {
   RecentLibraryReleasesClient({
-    super.httpClient,
-    this.reuseWindow = const Duration(minutes: 10),
+    http.Client? httpClient,
+    Duration reuseWindow = const Duration(minutes: 10),
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+  }) : this._(_LibraryJsonClient(httpClient), reuseWindow, clock);
+
+  RecentLibraryReleasesClient._(
+    this._jsonClient,
+    this.reuseWindow,
+    DateTime Function()? clock,
+  ) : _clock = clock ?? DateTime.now,
+      super(httpClient: _jsonClient);
+
+  final _LibraryJsonClient _jsonClient;
+
+  @override
+  void dispose() {
+    _jsonClient.close();
+    super.dispose();
+  }
 
   final Duration reuseWindow;
   final DateTime Function() _clock;
@@ -33,10 +89,7 @@ class RecentLibraryReleasesClient extends GithubLibraryReleaseClient {
 
   Future<List<LibraryRelease>> fetchFreshReleases() async {
     final releases = List<LibraryRelease>.unmodifiable(
-      await _detectHtml(
-        Uri.https('api.github.com', '/repos/$owner/$repository/releases'),
-        super.fetchReleases,
-      ),
+      await super.fetchReleases(),
     );
     _recent = (at: _clock(), releases: releases);
     return releases;
@@ -51,40 +104,6 @@ class RecentLibraryReleasesClient extends GithubLibraryReleaseClient {
     }
     return fetchFreshReleases();
   }
-
-  @override
-  Future<DeltaManifest> fetchManifest(String url) =>
-      _detectHtml(Uri.parse(url), () => super.fetchManifest(url));
-
-  @override
-  Future<ReleaseAsset> resolveSplitAsset(
-    LibraryRelease release,
-    ReleaseAsset manifestAsset,
-  ) => _detectHtml(
-    Uri.parse(manifestAsset.downloadUrl),
-    () => super.resolveSplitAsset(release, manifestAsset),
-  );
-
-  static Future<T> _detectHtml<T>(Uri uri, Future<T> Function() fetch) async {
-    try {
-      return await fetch();
-    } on FormatException catch (error, stack) {
-      // בכשל jsonDecode ה-source הוא טקסט, ובכשל utf8.decode הוא בתים.
-      final body = switch (error.source) {
-        final String text => utf8.encode(text),
-        final List<int> bytes => bytes,
-        _ => null,
-      };
-      if (body == null || !_looksLikeHtml(body)) rethrow;
-      Error.throwWithStackTrace(
-        LibraryHtmlBlockException(uri: uri, body: body),
-        stack,
-      );
-    }
-  }
-
-  static bool _looksLikeHtml(List<int> body) =>
-      utf8.decode(body, allowMalformed: true).trimLeft().startsWith('<');
 
   void forgetReleases() => _recent = null;
 

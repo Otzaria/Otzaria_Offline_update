@@ -53,6 +53,25 @@ void main() {
     expect(await client.fetchReleases(), isEmpty);
   });
 
+  test('filter diagnostics retain the response headers and page URL', () async {
+    final transport = MockClient((request) async {
+      if (request.url.queryParameters['page'] == '1') {
+        return http.Response(jsonEncode(List.filled(100, {})), 200);
+      }
+      return http.Response(_html, 200, headers: {'via': 'test-filter'});
+    });
+    addTearDown(transport.close);
+    final releases = RecentLibraryReleasesClient(httpClient: transport);
+    await expectLater(
+      releases.fetchFreshReleases(),
+      throwsA(
+        isA<LibraryHttpException>()
+            .having((e) => e.uri.queryParameters['page'], 'page', '2')
+            .having((e) => e.responseHeaders['via'], 'via', 'test-filter'),
+      ),
+    );
+  });
+
   test('broken JSON and an empty body stay format errors', () async {
     for (final broken in ['', '{oops', '{}']) {
       body = broken;
