@@ -164,6 +164,9 @@ abstract interface class OtzariaReportQueue {
   Future<QueueCollectResult> collectTo(ReportOutbox outbox);
 }
 
+/// דיווחים ממתינים שלא ייאספו (סוג לא מוכר או רשומה פסולה), לפי סוג התור.
+typedef SkippedReports = Map<String, int>;
+
 /// מריץ חישוב ב-isolate נפרד; מוזרק כדי שבדיקה תראה שהעבודה עוברת בו.
 typedef IsolateRunner = Future<R> Function<R>(
   FutureOr<R> Function() computation,
@@ -175,6 +178,7 @@ class UserStateReportQueue implements OtzariaReportQueue {
   UserStateReportQueue(
     this.dbPath, {
     this.reportsQueueFormat,
+    this.onCounted,
     DateTime Function()? clock,
     IsolateRunner? runIsolated,
   })  : _clock = clock ?? DateTime.now,
@@ -218,21 +222,31 @@ class UserStateReportQueue implements OtzariaReportQueue {
   /// `reportsQueueFormat` מ-`otzaria_capabilities.json`; `null` = הקובץ חסר.
   /// גם כשהוא מוכר, `PRAGMA user_version` חייב להיות מוכר.
   final int? reportsQueueFormat;
+
+  /// נקרא אחרי כל ספירה שהצליחה, גם כשלא דולג דבר.
+  final void Function(SkippedReports skipped)? onCounted;
   final DateTime Function() _clock;
   final IsolateRunner _run;
 
   @override
-  Future<int> countSendable() {
-    final path = dbPath;
-    final format = reportsQueueFormat;
-    return _run(() => _countSendable(path, format, whileOpen: false) ?? 0);
-  }
+  Future<int> countSendable() async => await _count(whileOpen: false) ?? 0;
 
   @override
-  Future<int?> countSendableWhileOpen() {
+  Future<int?> countSendableWhileOpen() => _count(whileOpen: true);
+
+  Future<int?> _count({required bool whileOpen}) async {
     final path = dbPath;
     final format = reportsQueueFormat;
-    return _run(() => _countSendable(path, format, whileOpen: true));
+    final countSkipped = onCounted != null;
+    final counted = await _run(() => _countSendable(
+          path,
+          format,
+          whileOpen: whileOpen,
+          countSkipped: countSkipped,
+        ));
+    if (counted == null) return null;
+    onCounted?.call(counted.skipped);
+    return counted.sendable;
   }
 
   @override
@@ -335,10 +349,11 @@ class UserStateReportQueue implements OtzariaReportQueue {
     }
   }
 
-  static int? _countSendable(
+  static ({int sendable, SkippedReports skipped})? _countSendable(
     String dbPath,
     int? queueFormat, {
     required bool whileOpen,
+    required bool countSkipped,
   }) {
     final db = _open(
       dbPath,
@@ -346,7 +361,7 @@ class UserStateReportQueue implements OtzariaReportQueue {
       readOnly: true,
       busyTimeoutMs: whileOpen ? 0 : 5000,
     );
-    if (db == null) return 0;
+    if (db == null) return (sendable: 0, skipped: const {});
     try {
       if (whileOpen &&
           db.select('PRAGMA journal_mode').single['journal_mode'] != 'wal') {
@@ -355,7 +370,17 @@ class UserStateReportQueue implements OtzariaReportQueue {
       final lastId = db
           .select('SELECT max(id) AS last_id FROM pending_reports')
           .single['last_id'] as int?;
-      if (lastId == null) return 0;
+      if (lastId == null) return (sendable: 0, skipped: const {});
+      final skipped = <String, int>{
+        if (countSkipped)
+          for (final row in db.select(
+            'SELECT kind, COUNT(*) AS n FROM pending_reports '
+            "WHERE id <= ? AND kind LIKE '%/pending%' "
+            'AND kind NOT IN (?, ?, ?, ?, ?, ?) GROUP BY kind',
+            [lastId, ..._pendingKinds],
+          ))
+            row['kind'] as String: row['n'] as int,
+      };
       final statement = db.prepare(
         'SELECT id, kind, payload_json FROM pending_reports NOT INDEXED '
         'WHERE id > ? AND id <= ? AND kind IN (?, ?, ?, ?, ?, ?) ORDER BY id LIMIT 1',
@@ -372,9 +397,12 @@ class UserStateReportQueue implements OtzariaReportQueue {
           id = row['id'] as int;
           if (_parseSendable(row) case final report?) {
             seen.add(report.kind.outboxId(report.id));
+          } else if (countSkipped) {
+            skipped.update(row['kind'] as String, (n) => n + 1,
+                ifAbsent: () => 1);
           }
         }
-        return seen.length;
+        return (sendable: seen.length, skipped: skipped);
       } finally {
         statement.close();
       }

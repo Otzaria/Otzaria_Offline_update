@@ -187,6 +187,97 @@ void main() {
     });
   });
 
+  group('סוג הבעיה בקישור (link_problem)', () {
+    final cases = (_fixture('link_problem_golden.json')['cases'] as List)
+        .cast<Map<String, dynamic>>();
+    final base = (_fixture('link_target_golden.json')['cases'] as List)
+        .first['stored'] as Map<String, dynamic>;
+
+    Map<String, dynamic> storedFor(Map<String, dynamic> payload) {
+      final location = payload['location'] as Map;
+      final client = payload['client'] as Map;
+      return jsonDecode(jsonEncode({
+        ...base,
+        'id': payload['report_id'],
+        'senderEmail': payload['sender_email'],
+        'subject': payload['subject'],
+        'bookTitle': payload['book_title'],
+        'currentRef': payload['current_ref'],
+        'lineNumber': payload['line_number'],
+        'selectedText': payload['selected_text'],
+        'errorDetails': payload['error_details'],
+        'contextText': payload['context_text'],
+        'filePath': payload['file_path'],
+        'sourceFolder': payload['source_folder'],
+        'libraryVersion': payload['library_version'],
+        'createdAt': payload['created_at'],
+        'location': {
+          'lineIndex': location['line_index'],
+          'bookId': location['book_id'],
+          'libraryBuildId': location['library_build_id'],
+          'heRef': location['he_ref'],
+        },
+        'client': {
+          'appVersion': client['app_version'],
+          'platform': client['platform'],
+        },
+        'linkTarget': {
+          'link_context': payload['link_context'],
+          'link_problem': payload['link_problem'],
+          if (payload.containsKey('proposed_target'))
+            'proposed_target': payload['proposed_target'],
+        },
+      })) as Map<String, dynamic>;
+    }
+
+    for (final c in cases) {
+      final payload = c['payload'] as Map<String, dynamic>;
+      test('${c['name']} — גוף וחתימה כמו באוצריא', () {
+        final report = DirectErrorReport.fromJson(storedFor(payload));
+        expect(report.isSendable, isTrue);
+        expect(report.contentDigest, c['sha256']);
+        expect(jsonDecode(report.apiBody), payload);
+      });
+    }
+
+    Map<String, dynamic> withLink(Map<String, dynamic> changes) {
+      final stored = jsonDecode(jsonEncode(base)) as Map<String, dynamic>;
+      (stored['linkTarget'] as Map).addAll(changes);
+      return stored;
+    }
+
+    test('תיקיית המקור של ספר היעד נשמרת בחוזה ובגוף הדיווח', () {
+      final stored = withLink({});
+      final context = (stored['linkTarget'] as Map)['link_context'] as Map;
+      (context['targetBook'] as Map)['sourceFolder'] = 'sefaria';
+      final report = DirectErrorReport.fromJson(stored);
+      expect(
+        report.toApiPayload()['link_context']['targetBook']['sourceFolder'],
+        'sefaria',
+      );
+    });
+
+    test('target מפורש זהה לדיווח בלי השדה', () {
+      final explicit =
+          DirectErrorReport.fromJson(withLink({'link_problem': 'target'}));
+      expect(explicit.apiBody, DirectErrorReport.fromJson(base).apiBody);
+    });
+
+    test('יעד חסר מותר רק כשהסוג אינו target, וסוג לא מוכר נדחה', () {
+      for (final bad in <Map<String, dynamic>>[
+        {'proposed_target': null},
+        {'proposed_target': ' '},
+        {'link_problem': 'future'},
+        {'link_problem': 7},
+        {'link_problem': 'not_a_link', 'proposed_target': 'א' * 2001},
+      ]) {
+        expect(() => DirectErrorReport.fromJson(withLink(bad)),
+            throwsArgumentError,
+            reason: '${bad.keys}');
+      }
+    });
+  });
+
   group('isSendable', () {
     Map<String, dynamic> base() => {
           'id': 'x',

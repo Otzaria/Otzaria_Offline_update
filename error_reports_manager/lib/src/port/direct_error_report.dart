@@ -337,7 +337,7 @@ class DirectErrorReport {
       'file_path': filePath,
       'library_version': libraryVersion,
       'correction': correction?.toDigestMap(),
-      if (isLinkTarget) ...linkTarget!.toJson(),
+      if (isLinkTarget) ...linkTarget!.toDigestMap(),
     });
   }
 

@@ -218,6 +218,33 @@ void main() {
       );
     });
 
+    test('אחרי 409 ומזהה חדש עדיין נדרש link_problem_supported', () async {
+      final dir = Directory.systemTemp.createTempSync('outbox_409_link_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final outbox = DirectoryReportOutbox(dir.path);
+      await outbox.write(
+        'old',
+        OutboxReport.encodeFile(withBody('old', {
+          'report_id': 'old',
+          'report_kind': 'link_target',
+          'link_problem': 'not_a_link',
+        })),
+      );
+      var requests = 0;
+      final result = await uploader((_) async {
+        requests++;
+        return requests == 1
+            ? http.Response('', 409)
+            : http.Response(
+                jsonEncode({'success': true, 'link_target_supported': true}),
+                200);
+      }).upload(outbox);
+
+      expect(requests, 2);
+      expect(result.sent, 0);
+      expect(await outbox.list(), hasLength(1));
+    });
+
     test('409 שני על המזהה החדש — נדחה סופית', () async {
       final outbox = MemoryOutbox(const []);
       outbox.add(withBody('old', {'report_id': 'old'}), filePath: 'old.json');
@@ -410,6 +437,26 @@ void main() {
           result.error,
           AppL10n.strings.errorReportsDomain.uploadReportKept(
               AppL10n.strings.errorReportsDomain.uploadLinkTargetUnsupported));
+    });
+
+    test('סוג בעיה בקישור נמחק מהתיבה רק עם link_problem_supported', () async {
+      for (final supported in [false, true]) {
+        final outbox = MemoryOutbox(const []);
+        final json = reportJson('l1');
+        (json['body'] as Map<String, dynamic>)
+          ..['report_kind'] = 'link_target'
+          ..['link_problem'] = 'not_a_link';
+        outbox.add(json, filePath: 'l1.json');
+        final result = await uploader((_) async => http.Response(
+            jsonEncode({
+              'success': true,
+              'link_target_supported': true,
+              if (supported) 'link_problem_supported': true,
+            }),
+            200)).upload(outbox);
+        expect(result.sent, supported ? 1 : 0);
+        expect(outbox.reports, hasLength(supported ? 0 : 1));
+      }
     });
 
     test('דחיית report_kind — נשארת בכונן, ולא נמחקת כדחויה', () async {

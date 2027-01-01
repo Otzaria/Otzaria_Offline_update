@@ -16,6 +16,7 @@ class OutboxReport {
     this.imageCount = 0,
     this.hasMinidump = false,
     this.isLinkTarget = false,
+    this.hasLinkProblem = false,
     this.autoUpload = false,
   });
 
@@ -60,6 +61,9 @@ class OutboxReport {
   final int imageCount;
   final bool hasMinidump;
   final bool isLinkTarget;
+
+  /// סוג בעיה שאינו `target`, שהאתר חייב לאשר בנפרד.
+  final bool hasLinkProblem;
   final bool autoUpload;
 
   /// הקובץ בתיבת היציאה — נמחק כשהדיווח נשלח או נדחה סופית.
@@ -98,6 +102,9 @@ class OutboxReport {
       imageCount: images is List ? images.length : 0,
       hasMinidump: attachments is Map && attachments['minidump'] != null,
       isLinkTarget: body['report_kind'] == 'link_target',
+      hasLinkProblem: body['report_kind'] == 'link_target' &&
+          body['link_problem'] != null &&
+          body['link_problem'] != 'target',
       autoUpload: json['auto_upload'] == true,
     );
   }

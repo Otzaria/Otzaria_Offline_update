@@ -35,6 +35,17 @@ class ErrorReportsController extends ChangeNotifier
           launchPath: launch,
           dataDir: dataDir ?? stateDir,
         );
+    var lastSkipped = '';
+    void logSkipped(SkippedReports skipped) {
+      final text =
+          skipped.entries.map((e) => '${e.key} (${e.value})').join(', ');
+      if (text == lastSkipped) return;
+      lastSkipped = text;
+      if (text.isEmpty) return;
+      AppLogger.maybeInstance
+          ?.info('דיווחים שנשארים בתור של אוצריא ולא ייאספו: $text');
+    }
+
     return ErrorReportsController(
       outbox: DirectoryReportOutbox(
         DirectoryReportOutbox.dirIn(stateDir),
@@ -47,6 +58,7 @@ class ErrorReportsController extends ChangeNotifier
         return resolveOtzariaReportQueue(
           launchPath: launch,
           locator: locatorFor(launch),
+          onCounted: logSkipped,
         );
       },
       findUnmigratedLegacy: () async {
@@ -64,6 +76,7 @@ class ErrorReportsController extends ChangeNotifier
   static Future<OtzariaReportQueue?> resolveOtzariaReportQueue({
     required String launchPath,
     required LibraryDbLocator locator,
+    void Function(SkippedReports skipped)? onCounted,
   }) async {
     final dataRoot = await locator.otzariaSettingsRoot(launchPath);
     if (dataRoot == null) return null;
@@ -73,6 +86,7 @@ class ErrorReportsController extends ChangeNotifier
     return UserStateReportQueue(
       db,
       reportsQueueFormat: capabilities?.reportsQueueFormat,
+      onCounted: onCounted,
     );
   }
 
