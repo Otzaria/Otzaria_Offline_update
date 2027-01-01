@@ -1194,32 +1194,32 @@ class PluginsModuleController extends ChangeNotifier
   bool canDirectInstall(StorePlugin plugin) =>
       targetOf(plugin)?.supportsDirectInstall ?? plugin.supportsDirectInstall;
 
-  /// בילד מההיסטוריה שיש טעם להציע: בכונן, תואם, אינו ה-[targetOf], ואוצריא
-  /// תקבל אותו — היא דוחה גרסה ישנה מהמותקנת.
-  bool canInstallStored(StorePlugin plugin, PluginVersionEntry entry) {
-    if (!_isStoredAlternative(plugin, entry)) return false;
+  ({Set<String> installable, bool hasOlder}) storedInstallOptions(
+      StorePlugin plugin) {
+    final installable = <String>{};
+    var hasOlder = false;
+    if (plugin.hasService ||
+        isDevelopmentInOtzaria(plugin) ||
+        plugin.localFiles.length < 2) {
+      return (installable: installable, hasOlder: false);
+    }
+    final primary = targetOf(plugin)?.version;
     final installed = installedVersionOf(plugin);
-    return installed == null ||
-        comparePluginVersions(entry.version, installed) > 0;
+    for (final entry in plugin.versions) {
+      if (entry.version == primary ||
+          plugin.localFileFor(entry.version) == null ||
+          !entry.supportsDirectInstall ||
+          !isCompatibleWithApp(entry, appVersion)) {
+        continue;
+      }
+      final comparison = installed == null
+          ? 1
+          : comparePluginVersions(entry.version, installed);
+      if (comparison > 0) installable.add(entry.version);
+      if (comparison < 0) hasOlder = true;
+    }
+    return (installable: installable, hasOlder: hasOlder);
   }
-
-  /// יש בכונן בילד ישן שלא מוצע רק כי המותקן חדש ממנו.
-  bool hasStoredOlderThanInstalled(StorePlugin plugin) {
-    final installed = installedVersionOf(plugin);
-    return installed != null &&
-        plugin.versions.any((entry) =>
-            _isStoredAlternative(plugin, entry) &&
-            comparePluginVersions(entry.version, installed) < 0);
-  }
-
-  bool _isStoredAlternative(StorePlugin plugin, PluginVersionEntry entry) =>
-      // שער השירות ומידע השירות שבכונן שייכים לבילד הראשי בלבד.
-      !plugin.hasService &&
-      plugin.localFileFor(entry.version) != null &&
-      entry.version != targetOf(plugin)?.version &&
-      entry.supportsDirectInstall &&
-      !isDevelopmentInOtzaria(plugin) &&
-      isCompatibleWithApp(entry, appVersion);
 
   String suggestedFileName(StorePlugin plugin) =>
       _manager.suggestedFileName(plugin, appVersion: appVersion);
@@ -1322,7 +1322,8 @@ class PluginsModuleController extends ChangeNotifier
     return result;
   }
 
-  final Map<String, Future<PluginInstallResult>> _delivering = {};
+  final _delivering =
+      <String, ({String? version, Future<PluginInstallResult> run})>{};
 
   /// התוסף נמסר לאוצריא ברגע זה — לכל תוסף בנפרד.
   bool isDelivering(StorePlugin plugin) => _delivering.containsKey(plugin.id);
@@ -1331,9 +1332,14 @@ class PluginsModuleController extends ChangeNotifier
   bool get isDeliveringAny => _delivering.isNotEmpty;
 
   /// [directInstall] עם סימון "בשליחה" עד שהמסירה חוזרת; חריגה היא כישלון של
-  /// התוסף הזה. מסירה של תוסף שכבר בשליחה מצטרפת אליה.
+  /// התוסף הזה. בקשות זהות מצטרפות למסירה שכבר רצה.
   Future<PluginInstallResult> deliver(StorePlugin plugin, {String? version}) {
-    if (_delivering[plugin.id] case final running?) return running;
+    if (_delivering[plugin.id] case final running?) {
+      if (running.version == version) return running.run;
+      return Future.value(PluginInstallResult.failure(
+        AppL10n.strings.plugins.actionsBlockedDelivering,
+      ));
+    }
     if (_closing) return Future.value(const PluginInstallResult.failure(null));
     // מסירה עשויה גם להוריד קובץ חסר אל המראה — ולכן לא באמצע העתקה.
     final blocked = mirrorReadBlockedReason ??
@@ -1341,12 +1347,20 @@ class PluginsModuleController extends ChangeNotifier
     if (blocked != null) {
       return Future.value(PluginInstallResult.failure(blocked));
     }
-    final run =
-        _delivering[plugin.id] = _deliver(plugin, version).whenComplete(() {
+    if (version != null) {
+      plugin = byId(plugin.id) ?? plugin;
+      if (!storedInstallOptions(plugin).installable.contains(version)) {
+        return Future.value(PluginInstallResult.failure(
+          AppL10n.strings.pluginsDomain.noCompatibleBuild,
+        ));
+      }
+    }
+    final run = _deliver(plugin, version).whenComplete(() {
       _delivering.remove(plugin.id);
       _signalIdle();
       if (!isDisposed) notifyListeners();
     });
+    _delivering[plugin.id] = (version: version, run: run);
     notifyListeners();
     return run;
   }

@@ -1626,12 +1626,11 @@ void main() {
       final c = PluginsModuleController(mirrorRootDir: 'unused');
       addTearDown(c.dispose);
       final plugin = withHistory();
-      final [latest, stored, missing] = plugin.versions;
+      final stored = plugin.versions[1];
 
-      expect(c.canInstallStored(plugin, latest), isFalse);
-      expect(c.canInstallStored(plugin, stored), isTrue);
-      expect(c.canInstallStored(plugin, missing), isFalse);
-      expect(c.hasStoredOlderThanInstalled(plugin), isFalse);
+      final options = c.storedInstallOptions(plugin);
+      expect(options.installable, {stored.version});
+      expect(options.hasOlder, isFalse);
     });
 
     test('תוסף עם שירות חיצוני אינו מוצע', () {
@@ -1639,7 +1638,7 @@ void main() {
       addTearDown(c.dispose);
       final plugin = withHistory(hasService: true);
 
-      expect(c.canInstallStored(plugin, plugin.versions[1]), isFalse);
+      expect(c.storedInstallOptions(plugin).installable, isEmpty);
     });
 
     test('גרסה ישנה מהמותקנת אינה מוצעת', () {
@@ -1648,8 +1647,38 @@ void main() {
       addTearDown(c.dispose);
       final plugin = withHistory();
 
-      expect(c.canInstallStored(plugin, plugin.versions[1]), isFalse);
-      expect(c.hasStoredOlderThanInstalled(plugin), isTrue);
+      expect(c.storedInstallOptions(plugin).installable, isEmpty);
+      expect(c.storedInstallOptions(plugin).hasOlder, isTrue);
+    });
+
+    test('מסירה חוזרת בודקת את הגרסה המותקנת לפני פתיחת אוצריא', () async {
+      final manager = _StoredVersionManager();
+      final c = PluginsModuleController(
+        mirrorRootDir: 'unused',
+        manager: manager,
+      )..installed = {'manifest-a': '2.5.0'};
+      addTearDown(c.dispose);
+
+      final result = await c.deliver(withHistory(), version: '2.0.0');
+
+      expect(result.success, isFalse);
+      expect(manager.versions, isEmpty);
+    });
+
+    test('מסירה של גרסה אחרת אינה מצטרפת למסירה פעילה', () async {
+      final manager = _StoredVersionManager();
+      final c = PluginsModuleController(
+        mirrorRootDir: 'unused',
+        manager: manager,
+      );
+      addTearDown(c.dispose);
+      final plugin = withHistory();
+      final first = c.deliver(plugin, version: '2.0.0');
+      final second = c.deliver(plugin);
+
+      expect((await first).success, isTrue);
+      expect((await second).success, isFalse);
+      expect(manager.versions, ['2.0.0']);
     });
 
     test('deliver עם גרסה מגיע להתקנה מהכונן ולא לרגילה', () async {

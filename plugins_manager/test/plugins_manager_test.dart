@@ -234,9 +234,12 @@ void main() {
   });
 
   group('installStoredVersion', () {
+    StorePlugin storedPlugin() =>
+        withLocalFile().copyWith(supportsDirectInstall: true);
+
     test('בילד ישן שבכונן מגיע למסירה', () async {
       var reachedInstall = false;
-      final entry = withLocalFile();
+      final entry = storedPlugin();
 
       await expectLater(
         PluginsManager(
@@ -253,13 +256,19 @@ void main() {
     });
 
     test('קובץ פגום נדחה', () async {
-      final entry = withLocalFile();
+      final entry = storedPlugin();
       File(store.absolutePath(entry.anyLocalFile!.relativePath))
           .writeAsStringSync('x');
 
       final result = await manager().installStoredVersion(entry, '1.0.0');
 
       expect(result.error, strings.localPluginFileCorrupt);
+    });
+
+    test('בילד ללא התקנה ישירה אינו נמסר לאוצריא', () async {
+      final result =
+          await manager().installStoredVersion(withLocalFile(), '1.0.0');
+      expect(result.error, strings.noCompatibleBuild);
     });
 
     test('גרסה שאינה בקטלוג נדחית', () async {
@@ -277,7 +286,8 @@ void main() {
           return http.Response('', 404);
         }),
       ).installStoredVersion(
-        plugin(downloadUrl: '/api/plugins/a/download'),
+        plugin(downloadUrl: '/api/plugins/a/download')
+            .copyWith(supportsDirectInstall: true),
         '1.0.0',
       );
 

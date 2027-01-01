@@ -602,23 +602,8 @@ class PluginsManager {
       }
     }
 
-    final path = store.absolutePath(local.relativePath);
-    if (!await PluginBuildCheck.verifyLocal(
-      path,
-      local: local,
-      target: target,
-      expectedId: plugin.manifestId,
-    )) {
-      return PluginInstallResult.failure(strings.localPluginFileCorrupt);
-    }
-
-    return PluginDirectInstaller.install(
-      path,
-      otzariaLaunchPath: await otzariaLaunchPath?.call(),
-      trustToken: plugin.trustToken,
-      trustVersion: target.version,
-      trustFromCatalog: true,
-    );
+    return _installLocalBuild(store, plugin, local, target,
+        trustFromCatalog: true);
   }
 
   /// בילד שאינו ה-[installTarget], רק מהכונן ובלי הורדה. אוצריא דוחה בעצמה
@@ -633,13 +618,27 @@ class PluginsManager {
     final target = plugin.versionEntries
         .where((entry) => entry.version == version)
         .firstOrNull;
-    if (target == null || !isCompatibleWithApp(target, appVersion)) {
+    if (target == null ||
+        plugin.hasService ||
+        !target.supportsDirectInstall ||
+        !isCompatibleWithApp(target, appVersion)) {
       return PluginInstallResult.failure(strings.noCompatibleBuild);
     }
     final local = plugin.localFileFor(version);
     if (local == null || !await store.hasFileFor(plugin, version)) {
       return PluginInstallResult.failure(strings.pluginFileNotAvailable);
     }
+    return _installLocalBuild(store, plugin, local, target,
+        trustFromCatalog: false);
+  }
+
+  Future<PluginInstallResult> _installLocalBuild(
+    PluginMirrorStore store,
+    StorePlugin plugin,
+    PluginLocalFile local,
+    PluginVersionEntry target, {
+    required bool trustFromCatalog,
+  }) async {
     final path = store.absolutePath(local.relativePath);
     if (!await PluginBuildCheck.verifyLocal(
       path,
@@ -647,13 +646,16 @@ class PluginsManager {
       target: target,
       expectedId: plugin.manifestId,
     )) {
-      return PluginInstallResult.failure(strings.localPluginFileCorrupt);
+      return PluginInstallResult.failure(
+          AppL10n.strings.pluginsDomain.localPluginFileCorrupt);
     }
-    // האסימון שבקטלוג קשור לגרסה החיה; לבילד ישן תקף רק קובץ שלידו.
+
     return PluginDirectInstaller.install(
       path,
       otzariaLaunchPath: await otzariaLaunchPath?.call(),
-      trustVersion: version,
+      trustToken: trustFromCatalog ? plugin.trustToken : null,
+      trustVersion: target.version,
+      trustFromCatalog: trustFromCatalog,
     );
   }
 

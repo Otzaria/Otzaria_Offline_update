@@ -164,7 +164,9 @@ class PluginDetailView extends StatelessWidget {
                 controller: controller,
                 plugin: plugin,
                 onInstall: otzariaInstalled ? onInstallVersion : null,
-                enabled: !busy && !_blocked,
+                enabled: !busy &&
+                    !_blocked &&
+                    !controller.isAwaitingInstallOf(plugin),
               ),
             ],
           ],
@@ -385,11 +387,9 @@ class _Versions extends StatelessWidget {
     final installed = controller.installedVersionOf(plugin);
     final meta = AppTextStyles.meta.copyWith(color: cs.onSurfaceVariant);
     final install = onInstall;
-    final offered = {
-      if (install != null)
-        for (final entry in plugin.versions)
-          if (controller.canInstallStored(plugin, entry)) entry.version,
-    };
+    final options =
+        install == null ? null : controller.storedInstallOptions(plugin);
+    final offered = options?.installable ?? const <String>{};
     final rows = RowsCard(
       children: [
         for (final (index, entry) in plugin.versions.indexed)
@@ -420,7 +420,7 @@ class _Versions extends StatelessWidget {
             ),
       ],
     );
-    if (install == null || !controller.hasStoredOlderThanInstalled(plugin)) {
+    if (options?.hasOlder != true) {
       return rows;
     }
     return Column(
