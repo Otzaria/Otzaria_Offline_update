@@ -120,10 +120,11 @@ Future<void> collect(Directory directory, bool flutter) async {
         '--reporter=expanded'
       ]);
     } else {
-      // Dart 3.14's new VM service drops random coverage connections, which
-      // fails to load suites (dart-lang/sdk#65333).
+      // Dart 3.14's new VM service can drop coverage connections
+      // (dart-lang/sdk#65333). Earlier SDKs already use the legacy service.
       await command(directory, 'dart', [
-        '--disable-experimental-vm-service',
+        if (Platform.version.startsWith('3.14.'))
+          '--disable-experimental-vm-service',
         'test',
         '--coverage=build/coverage/raw',
         '--reporter=expanded'
