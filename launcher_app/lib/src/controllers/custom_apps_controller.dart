@@ -294,6 +294,18 @@ class CustomAppsController extends ChangeNotifier
   }) =>
       OtzariaAppLocator(platform: platform).findIn(
         dir,
+        accept: (candidate) {
+          if (p.extension(candidate).toLowerCase() != '.exe') return true;
+          final name = InstallLearner.normalize(
+            p.basenameWithoutExtension(candidate),
+          );
+          if (!name.endsWith('setup')) return true;
+          final product = name.substring(0, name.length - 'setup'.length);
+          return product.isNotEmpty &&
+              nameHints.contains(name) &&
+              !nameHints.any(
+                  (hint) => hint.startsWith(product) && !hint.startsWith(name));
+        },
         nameMatches: (candidate) => _nameMatchesHint(candidate, nameHints),
       );
 

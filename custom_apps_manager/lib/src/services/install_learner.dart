@@ -272,7 +272,7 @@ class InstallLearner {
         return null;
       }
       final (fresh, changed) = _diff(now, before);
-      final born = _matchByHints(fresh, hints);
+      final born = _matchBorn(fresh, hints);
       if (born != null) return born;
       final tentative = _pickWeak(now, fresh, changed, hints);
 
@@ -306,7 +306,7 @@ class InstallLearner {
   ) {
     if (now.isEmpty) return null;
     final (fresh, changed) = _diff(now, before);
-    return _matchByHints(fresh, hints) ?? _pickWeak(now, fresh, changed, hints);
+    return _matchBorn(fresh, hints) ?? _pickWeak(now, fresh, changed, hints);
   }
 
   static (List<UninstallEntry>, List<UninstallEntry>) _diff(
@@ -339,29 +339,60 @@ class InstallLearner {
     List<UninstallEntry> changed,
     List<String> hints,
   ) {
-    final matches = _hintMatchesWeak(now, changed, hints);
-    if (matches.isNotEmpty) {
-      return _distinctApps(matches) == 1 ? matches.first : null;
+    final identityHints = _identityHints(hints);
+    for (final layer in [changed, now]) {
+      final displayMatches = _hintMatches(layer, identityHints);
+      if (displayMatches.isNotEmpty) return _unambiguous(displayMatches);
+      if (identical(layer, now) && fresh.length == 1) return fresh.single;
+      final keyMatches = _keyMatches(layer, identityHints);
+      if (keyMatches.isNotEmpty) return _unambiguous(keyMatches);
     }
-    return fresh.length == 1 ? fresh.single : null;
+    return null;
   }
 
-  static List<UninstallEntry> _hintMatchesWeak(
-    List<UninstallEntry> now,
-    List<UninstallEntry> changed,
+  static UninstallEntry? _unambiguous(List<UninstallEntry> matches) =>
+      matches.isNotEmpty && _distinctApps(matches) == 1 ? matches.first : null;
+
+  static List<String> _identityHints(List<String> hints) => [
+        for (final hint in hints)
+          if (!_ecosystemToken.hasMatch(hint)) hint,
+      ];
+
+  static UninstallEntry? _matchBorn(
+    List<UninstallEntry> fresh,
+    List<String> hints,
+  ) =>
+      _matchByHints(fresh, hints) ??
+      _unambiguous(_keyMatches(fresh, _identityHints(hints)));
+
+  // A localized display name may only share its product name with the key.
+  static List<UninstallEntry> _keyMatches(
+    List<UninstallEntry> candidates,
     List<String> hints,
   ) {
-    // "אוצריא" אינה זהות בשכבות החלשות; מפתח שנולד כן מקבל אותה כרמז.
-    final identityHints = [
-      for (final hint in hints)
-        if (!_ecosystemToken.hasMatch(hint)) hint,
-    ];
-    for (final layer in [changed, now]) {
-      final matches = _hintMatches(layer, identityHints);
+    if (candidates.isEmpty || hints.isEmpty) return const [];
+    final keys = <(UninstallEntry, String)>[];
+    for (final entry in candidates) {
+      final product = entry.displayName.replaceFirst(_versionTail, '');
+      if (_latinLetter.hasMatch(product)) continue;
+      final key = normalize(entry.keyName.replaceFirst(_innoKeySuffix, ''));
+      if (!_ecosystemToken.hasMatch(key)) keys.add((entry, key));
+    }
+    final ordered = [...hints]..sort((a, b) => b.length.compareTo(a.length));
+    for (final hint in ordered) {
+      final matches = [
+        for (final (entry, key) in keys)
+          if (_namePrefixesHint(key, hint)) entry,
+      ];
       if (matches.isNotEmpty) return matches;
     }
     return const [];
   }
+
+  static final RegExp _versionTail =
+      RegExp(r'\s+v\d+(?:\.\d+)*$', caseSensitive: false);
+  static final RegExp _latinLetter = RegExp('[A-Za-z]');
+  static final RegExp _innoKeySuffix = RegExp(r'_is1$', caseSensitive: false);
 
   // אותה תוכנה תחת שני מפתחות (תצוגות 32/64 של MSI) אינה עמימות.
   static int _distinctApps(List<UninstallEntry> entries) => {

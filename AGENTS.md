@@ -1981,6 +1981,11 @@ load-bearing details:
   the program's own updated entry. The name match runs both ways (`KleiKodesh` is a
   prefix of the repo hint `kleikodeshproject`), but the reverse direction counts only
   as a prefix covering more than half the hint, or `Git` would match `digital`.
+  **The registry key can identify a localized `DisplayName` (#507).** Match its
+  prefix only when the display name has no Latin letters after dropping a
+  trailing `v1.2` version. `OtzariaResponsa` otherwise waited 60s and learned
+  nothing. A key match must identify one app, and an untouched key ranks below
+  a single born entry. See `InstallLearner`.
 - **Exit code 0 does not mean the install finished.** Inno's `setup.exe` extracts a
   temp copy and launches a second process (certainly when it elevates), so the entry
   can be written after the process we ran returned. Hence a **bounded re-poll** (60s,

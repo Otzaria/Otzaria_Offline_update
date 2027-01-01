@@ -106,6 +106,30 @@ void main() {
     );
 
     test(
+      'רגרסיה #507: InstallLocation במירכאות (Tauri) — התיקייה מוחזרת',
+      () {
+        final dir = Directory.systemTemp.createTempSync('tauri reg-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        if (!writeEntry('quoted', {
+          'DisplayName': 'Quoted location test',
+          'InstallLocation': '"${dir.path}"',
+          'UninstallString': '"${p.join(dir.path, 'uninstall.exe')}"',
+        })) {
+          markTestSkipped('אין הרשאת כתיבה לרג׳יסטרי');
+          return;
+        }
+
+        expect(
+          registry.installDirs(
+            matchesDisplayName: (name) => name == 'Quoted location test',
+          ),
+          [p.normalize(dir.path)],
+        );
+      },
+      testOn: 'windows',
+    );
+
+    test(
       'DisplayName שאינו של אוצריא אינו מוחזר — גם כשהנתיב מזכיר אותה',
       () {
         final dir =
